@@ -7,7 +7,7 @@ import { api, q } from '../lib/api'
 import { md, enhance } from '../lib/markdown'
 import { enhance as enhanceSelect } from '../lib/select'
 import { persist } from '../lib/store'
-import { items, savedRect, centerOn, spotBeside, changed, type Rect } from '../canvas/canvas'
+import { items, savedRect, centerOn, spotBeside, W, changed, type Rect } from '../canvas/canvas'
 import { makeWindow } from '../canvas/window'
 import { forget } from '../canvas/graph'
 import { referable } from '../canvas/refs'
@@ -35,7 +35,7 @@ export function openGitHub(at?: { tab?: 'pr' | 'issue'; n?: number; sub?: View['
   if (!win) {
     const { el, head, body } = makeWindow({
       kind: 'github', cls: 'ghnode', title: 'GitHub', minW: 320, minH: 240,
-      rect: r ?? spotBeside(items('git')[0], Math.min(520, innerWidth - 32), 600, 60), // phones: fits the screen
+      rect: r ?? spotBeside(items('git')[0], W.L, 608),
       actions: [iconButton(ICON.x, 'Close', () => { forget(el); el.remove(); win = undefined; changed() }, 'closebtn')],
     })
     el.dataset.id = 'github'

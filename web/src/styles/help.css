@@ -7,7 +7,7 @@
 .kh-bar input:focus{border-color:var(--accent)}
 .kh-body{overflow:auto;padding:6px 16px 14px;columns:2 300px;column-gap:28px}
 .kh-g{break-inside:avoid;padding-top:10px}
-.kh-g h3{margin:0 0 4px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.kh-g h3{margin:0 0 4px;font-size:11px;font-weight:400;color:var(--muted)}
 .kh-r{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:3px 0;font-size:13px;border-bottom:1px solid color-mix(in oklab,var(--line) 55%,transparent)}
 .kh-r>span:first-child{color:var(--ink-2)}
 .kh-r .k{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;flex:none}

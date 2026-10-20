@@ -4,7 +4,7 @@
 import { tipText } from '../lib/tooltip'
 import { make, ping, iconButton } from '../lib/dom'
 import { persist } from '../lib/store'
-import { addItem, place, rect, savedRect, draggable, spotBeside, changed, type Rect } from './canvas'
+import { addItem, place, rect, savedRect, draggable, spotBeside, W, changed, type Rect } from './canvas'
 import { makeWindow } from './window'
 import { referable } from './refs'
 import { redraw, forget, type Act } from './graph' // used only inside functions (graph.ts imports this module)
@@ -80,7 +80,7 @@ export function fileList(S: Session): FileList {
     reads.title = hide ? 'Show files that were only read' : 'Hide files that were only read'
   })
   // collapsed to its tab by default, like commands: the count says enough until you want the list (your choice is saved)
-  const { el, head, body } = makeWindow({ kind: 'files', cls: 'lnode', title: 'files', rect: { min: true, ...spotBeside(S.card, 300, 380, 150, 0), ...saved }, minW: 220, minH: 120, actions: [reads] })
+  const { el, head, body } = makeWindow({ kind: 'files', cls: 'lnode', title: 'files', rect: { min: true, ...(saved ?? spotBeside(S.card, W.S, 384)) }, minW: 220, minH: 120, actions: [reads] })
   el.dataset.id = 'l:' + S.cid // stable across reloads (the card's id is saved), so arrows and pins come back
   head.querySelector('.t')!.after(count)
   body.append(list)
@@ -151,8 +151,8 @@ function fileNode(f: FileInfo): HTMLElement {
 export function termNode(S: Session): TermNode {
   const have = terms.get(S)
   if (have) return have
-  const r = rect(S.card), saved = S.sid ? savedPos['t:' + S.sid] as Rect | undefined : undefined
-  const at = saved ?? spotBeside(S.card, 420, 240, 40 - r.w, r.h + 90) // below the card (inside its group, if it's in one)
+  const saved = S.sid ? savedPos['t:' + S.sid] as Rect | undefined : undefined
+  const at = saved ?? spotBeside(S.card, W.M, 240) // in the card's lane (inside its group, if it's in one)
   const count = make('span', 'm'), list = make('div', 'cmds-list')
   // collapsed to its tab by default: the run count says enough until you want the output (your choice is saved)
   const { el, head, body } = makeWindow({ kind: 'run', cls: 'tnode', title: 'commands', rect: { min: true, ...at, ...saved }, minW: 240, minH: 120 })

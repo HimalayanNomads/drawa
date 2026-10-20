@@ -29,8 +29,8 @@
 .sess:hover,.sessrow:hover .sess{background:var(--hover)}
 .sess .t{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;color:var(--ink-2)}
 .sess .d{display:flex;gap:8px;margin-top:2px;font-size:11.5px;color:var(--muted)}
-.sess .d .agent{padding:0 5px;border:1px solid var(--line);border-radius:var(--r-tag);font:11px var(--mono)}
-.sess.open .d::after{content:"on canvas";color:var(--accent-text);font-weight:500}
+.sess .d .agent{font:11px var(--mono)}
+.sess.open .d::after{content:"on canvas";color:var(--accent-text)}
 .sessrow{position:relative}
 .sessrow .sess{padding-right:38px}
 .sessrow .copybtn{position:absolute;top:6px;right:6px;opacity:0}
@@ -60,10 +60,10 @@
 .chg.folded .diff{display:none}
 .chg.folded .h{border-bottom:0}
 .chg .who{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--ink-2)}
-.chg .who b{font:500 11px var(--mono);margin-right:6px;padding:1px 6px;border-radius:var(--r-tag);text-transform:uppercase;color:var(--edit);background:color-mix(in oklab,var(--edit) 14%,transparent)}
-.chg .who b.write{color:var(--write);background:color-mix(in oklab,var(--write) 14%,transparent)}
+.chg .who b{font:500 11px var(--mono);margin-right:6px;color:var(--edit)}
+.chg .who b.write{color:var(--write)}
 .chg .stat{font:12px var(--mono);white-space:nowrap}.stat .a{color:var(--add)}.stat .r{color:var(--del)}
-.chg .state{font-size:11.5px;font-weight:500;color:var(--muted)}
+.chg .state{font-size:11.5px;color:var(--muted)}
 .chg.failed .state{color:var(--danger)}
 .chg.failed .diff{opacity:.45}
 .chg.flash .h{background:var(--sel)}

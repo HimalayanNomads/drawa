@@ -5,7 +5,7 @@
 import { tipText } from '../lib/tooltip'
 import { make, button, ICON, copyButton, ping, perFrame, EDITABLE, keepOnScreen, clip, uuid } from '../lib/dom'
 import { persist, each } from '../lib/store'
-import { items, savedRect, dragOut, changed, nearestFree, onCanvas, rect, viewCenter, centerOn, type Rect } from '../canvas/canvas'
+import { items, savedRect, dragOut, changed, spotBeside, onCanvas, centerOn, type Rect } from '../canvas/canvas'
 import { makeWindow, winTitle, removeButton } from '../canvas/window'
 import { referable } from '../canvas/refs'
 import { highlighter } from '../lib/markdown'
@@ -135,10 +135,8 @@ document.addEventListener('click', e => { // (a drag's closing click is swallowe
 
 function pin(src: Source, mark?: ReturnType<typeof markOf>) {
   const size = sizeFor(src.text)
-  // right beside where it came from, in the nearest gap: nothing else moves or gets covered
-  const h = src.host && onCanvas(src.host) ? rect(src.host) : null, c = viewCenter()
-  const want = h ? { x: h.x + h.w + 40, y: h.y, ...size } : { x: c.x - size.w / 2, y: c.y - size.h / 2, ...size }
-  const el = snippet({ ...src, text: src.text.replace(/\n+$/, ''), rect: nearestFree(want) })
+  // in the lane of the window it came from, in the nearest gap: nothing else moves or gets covered
+  const el = snippet({ ...src, text: src.text.replace(/\n+$/, ''), rect: spotBeside(src.host && onCanvas(src.host) ? src.host : null, size.w, size.h) })
   if (mark) addMark(el, mark) // the text it came from stays marked; click it to come back here
   centerOn(el)
   ping(el)

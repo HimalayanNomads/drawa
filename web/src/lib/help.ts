@@ -1,6 +1,6 @@
 // The ? sheet (every registered shortcut, grouped) and the launch tip (one shortcut worth knowing, per launch).
 // Both read lib/keys.ts when they open, so they list whatever the imported modules registered.
-import { $, make, iconButton, button, ICON } from './dom'
+import { make, iconButton, button, ICON } from './dom'
 import { command, commands, keysOf, MOD, type Command } from './keys'
 
 const ORDER = ['Canvas', 'Items', 'Windows', 'Selection', 'Draw', 'Message box']
@@ -62,7 +62,6 @@ export function showHelp() {
   d.showModal()
   input.focus()
 }
-$('#btn-help').onclick = () => showHelp()
 command({ label: 'Keyboard shortcuts', group: 'Items', keys: ['?'], run: showHelp })
 
 /* ---------- launch tip ---------- */

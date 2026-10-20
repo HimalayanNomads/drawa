@@ -5,7 +5,7 @@ import { persist, each } from '../lib/store'
 import { onRendered } from '../lib/markdown'
 import { openZoom } from '../lib/zoom'
 import { isDark, onTheme } from '../lib/theme'
-import { items, savedRect, dragOut, spotBeside, changed, type Rect } from '../canvas/canvas'
+import { items, savedRect, dragOut, spotBeside, W, changed, type Rect } from '../canvas/canvas'
 import { makeWindow, removeButton } from '../canvas/window'
 import { toggleFull, isFull } from '../canvas/fullview'
 import { referable } from '../canvas/refs'
@@ -136,7 +136,7 @@ const origin = (d: HTMLElement) =>
   d.closest('.card')?.querySelector('.t')?.textContent ?? (d.closest('#inspector') ? $('#ipath').textContent ?? '' : '')
 
 /** Pin button: next to the diagram's card, else the middle of the view. */
-const spotFor = (d: HTMLElement): Rect => spotBeside(d.closest<HTMLElement>('.card'), 440, 320)
+const spotFor = (d: HTMLElement): Rect => spotBeside(d.closest<HTMLElement>('.card'), W.L, 320)
 
 /** Drag a rendered diagram out of a card or the inspector: a pinned copy follows the pointer. A plain click still enlarges. */
 function pullOut(d: HTMLElement) {
@@ -236,7 +236,7 @@ persist('diagrams',
   () => items('diagram').map(n => ({ id: n.dataset.id!, src: n.dataset.src!, title: n.querySelector('.t')!.textContent ?? '', ...savedRect(n), draft: draftOf(n) })),
   (list: (Rect & { src: string; title: string; id?: string; draft?: string })[]) => each(list, d => pin(d.src, d.title, d, d.id, d.draft)))
 creatable('diagram', {
-  size: () => ({ w: 440, h: 320 }),
+  size: () => ({ w: W.L, h: 320 }),
   create: async (a, r) => {
     const src = String(a.text)
     try { await (await load()).parse(src) } catch (e) { throw new Error(bareError(e) + ' Fix the Mermaid and try again.') }

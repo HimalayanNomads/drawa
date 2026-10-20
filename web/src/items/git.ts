@@ -4,7 +4,7 @@
 import { make, ICON, iconButton, button, confirmBox, ping, project } from '../lib/dom'
 import { api, post } from '../lib/api'
 import { persist } from '../lib/store'
-import { savedRect, centerOn, spotBeside, changed, watched, type Rect } from '../canvas/canvas'
+import { savedRect, centerOn, spotBeside, W, changed, watched, type Rect } from '../canvas/canvas'
 import { makeWindow } from '../canvas/window'
 import { forget } from '../canvas/graph'
 import { referable } from '../canvas/refs'
@@ -21,7 +21,7 @@ export function openGit(r?: Rect) {
   const meta = make('span', 'm')
   const { el, head, body } = makeWindow({
     kind: 'git', cls: 'gnode', title: 'git', minW: 300, minH: 200,
-    rect: r ?? spotBeside(null, 380, 520),
+    rect: r ?? spotBeside(null, W.M, 528),
     actions: [iconButton(GH_ICON, 'GitHub: pull requests and issues (Shift+G)', () => openGitHub()),
       iconButton(ICON.x, 'Close', () => { clearInterval(win!.gh); clearTimeout(win!.poll); win!.stop.abort(); forget(el); el.remove(); win = undefined; changed() }, 'closebtn')],
   })

@@ -22,6 +22,7 @@ interface Agent {
   type: string; prompt: string; result: string; done: boolean; bg: boolean; rows: Map<string, HTMLDetailsElement>
   back?: () => void // puts its window back where it was, while it's off the canvas
   moved?: boolean // you dragged it somewhere: you're keeping it around
+  t0: number; took?: number // when it started and how long it ran (ms), for its chip; 0: replayed, unknown
 }
 const agents = new Map<string, Agent>() // Agent call id -> its agent (kept after its window leaves, so the row can reopen it)
 const ids = new Map<string, string>() // Agent call id -> the agent's own id, which SendMessage addresses
@@ -36,9 +37,40 @@ function setState(a: Agent, s: 'running' | 'background' | 'done' | 'failed') {
   const set = running.get(a.S) ?? running.set(a.S, new Set()).get(a.S)!
   if (s === 'running' || s === 'background') set.add(a.call); else set.delete(a.call)
   renderCard(a.S) // its card's agent badge counts the running ones
+  drawChips(a.S)
   a.state.textContent = s === 'running' ? 'running' : s === 'background' ? 'bg' : s === 'failed' ? 'failed' : 'done'
   a.state.title = s === 'background' ? 'Running in the background' : s[0].toUpperCase() + s.slice(1)
 }
+/** The card's sub-agents as small chips above its message box ("✓ explore · 2m", "● reviewer · running"); each
+ *  brings its window back. */
+// ponytail: only the last few; older ones keep their row in the card's log, which reopens them the same way
+const CHIPS = 6, strips = new WeakMap<Session, HTMLElement>()
+const ago = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))}s` : `${Math.round(ms / 60_000)}m`)
+function drawChips(S: Session) {
+  let strip = strips.get(S)
+  if (!strip) {
+    if (!S.chips) return
+    strips.set(S, (strip = make('div', 'achips')))
+    strip.setAttribute('role', 'group')
+    strip.setAttribute('aria-label', 'Sub-agents')
+    S.chips.after(strip)
+  }
+  const list = [...agents.values()].filter(a => a.S === S).slice(-CHIPS)
+  strip.hidden = !list.length
+  strip.replaceChildren(...list.map(a => {
+    const st = a.el.dataset.state ?? 'running', name = winTitle(a.el)
+    const note = st === 'running' ? 'running' : st === 'background' ? 'background' : st === 'failed' ? 'failed' : a.took ? ago(a.took) : ''
+    const b = make('button', 'achip')
+    b.type = 'button'
+    b.dataset.state = st
+    b.title = `${name}: ${st === 'done' ? 'finished' : st}. Open its window`
+    b.append(make('span', '', name))
+    if (note) b.append(make('small', '', note))
+    b.onclick = () => showAgent(a.call)
+    return b
+  }))
+}
+
 /** The message box: usable once the CLI has told us the agent's id (it arrives a moment after it starts). */
 function syncBox(a: Agent, call: string) {
   const ready = ids.has(call)
@@ -66,7 +98,7 @@ export function agentWindow(S: Session, call: string, inp: Record<string, any>, 
   const state = make('span', 'm')
   const { el, head, body } = makeWindow({
     kind: 'agent', cls: 'anode', title: String(inp.description ?? type), minW: 300, minH: 180,
-    rect: { min: !live, ...(saved ?? spotBeside(S.card, 440, 440, 520, 0)) },
+    rect: { min: !live, ...(saved ?? spotBeside(S.card, 460, 448)) },
     actions: [iconButton(ICON.x, "Close window (the session's Agent row reopens it)", () => hide(call), 'closebtn')],
   })
   el.dataset.id = 'a:' + call
@@ -81,7 +113,7 @@ export function agentWindow(S: Session, call: string, inp: Record<string, any>, 
   if (type === 'workflow') ta.parentElement!.hidden = true // SendMessage can't reach a workflow's agents
   ta.rows = 1
   ta.setAttribute('aria-label', 'Message this agent')
-  const a: Agent = { call, S, el, log, state, ta, type, prompt, result: '', done: false, bg: false, rows: new Map() }
+  const a: Agent = { call, S, el, log, state, ta, type, prompt, result: '', done: false, bg: false, rows: new Map(), t0: live ? Date.now() : 0 }
   ta.onkeydown = async e => {
     e.stopPropagation() // typing isn't a canvas shortcut
     if (!isSend(e)) return
@@ -150,6 +182,7 @@ export function dropAgents(S: Session) {
     for (const [k, c] of alias) if (c === call) alias.delete(k)
   }
   running.delete(S)
+  drawChips(S)
 }
 /** The card's process ended: agents still running can't finish any more. */
 export function agentsStopped(S: Session) {
@@ -209,6 +242,7 @@ export function agentMsg(parent: string, m: Record<string, any>) { // the CLI's 
   if (!a || !Array.isArray(content)) return []
   if (a.done && !a.S.replaying && !filling) { // resumed by a message: working again, so back on the canvas
     a.done = false
+    a.t0 = Date.now()
     setState(a, 'running')
     syncBox(a, call)
     if (!a.el.isConnected) showAgent(call)
@@ -244,6 +278,7 @@ export function agentDone(call: string, text: string, failed: boolean, backgroun
   if (background) { a.bg = true; syncBox(a, call); return setState(a, 'background') }
   a.result = text
   a.done = true
+  if (a.t0) a.took = Date.now() - a.t0
   a.log.querySelectorAll('details.run').forEach(d => d.classList.remove('run')) // nothing is still running inside it
   // its last words are the result; show it on its own only when they aren't there (yet, on replay) or it failed
   if (failed || !a.log.querySelector(':scope > .md')) {

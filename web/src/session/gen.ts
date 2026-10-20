@@ -136,8 +136,8 @@ function ringWrap(label: string) {
   return { wrap, el, pct }
 }
 
-/** "N tools loaded · M/T MCP servers · P% context" plus the two usage rings, all in one row: a full-width flex
- *  item forces it below the model/effort dropdowns, right-aligned under the effort one. */
+/** "N tools loaded · M/T MCP servers · P% context" plus the two usage rings, all in one row: it shares the
+ *  model/effort row, right-aligned, and wraps below them only when the card is too narrow. */
 export function infoBadge(S: Session) {
   const el = make('div', 'status'), text = make('span', 'stext')
   const r5 = ringWrap('5h'), r7 = ringWrap('7d')

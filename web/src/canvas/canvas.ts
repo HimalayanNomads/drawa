@@ -3,7 +3,8 @@
 // Every item carries class "item" and data-kind (session, file, run, diagram, sketch, plan, note, ...):
 // that's all the canvas, the minimap and the saved layout need to know about it.
 import { $, make, perFrame, EDITABLE, uuid } from '../lib/dom'
-import { persist, each, saveSoon } from '../lib/store'
+import { persist, each, saveSoon, loading } from '../lib/store'
+import { GRID, snap, laneSlot } from './placegeom'
 
 export const stage = $('#stage')
 export const world = $('#world')
@@ -38,7 +39,7 @@ export function apply(glide = false) {
   for (const el of [world, inkworld, stage]) el.classList.toggle('glide', glide)
   if (glide) setTimeout(() => { for (const el of [world, inkworld, stage]) el.classList.remove('glide') }, 460)
   world.style.transform = inkworld.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`
-  const g = 24 * view.k, mod = (a: number) => ((a % g) + g) % g - g
+  const g = 16 * view.k, mod = (a: number) => ((a % g) + g) % g - g
   if (g !== gridG) { grid.style.backgroundSize = `${g}px ${g}px`; gridG = g; zLabel.textContent = Math.round(view.k * 100) + '%'; grid.hidden = view.k < MIN } // (under MIN the dots are a grey haze)
   grid.style.transform = `translate(${mod(view.x)}px, ${mod(view.y)}px)`
   changed(true)
@@ -114,9 +115,9 @@ export function liveRect(el: HTMLElement): Rect {
   let r: Rect
   if (on) r = rect(el) // world geometry: no screen read needed
   else { const b = el.getBoundingClientRect(), p = toWorld(b.left, b.top); r = { x: p.x, y: p.y, w: b.width / view.k, h: b.height / view.k } }
-  // collapsed: only its tab is showing, so that's what arrows attach to (not its full width)
+  // collapsed: only its tab is showing, so that's what arrows attach to and frames wrap (not its full size)
   const tab = el.classList.contains('min') ? el.querySelector<HTMLElement>(':scope > .win-h') : null
-  if (tab) r.w = (tab.offsetLeft + tab.offsetWidth) / (on ? 1 : view.k)
+  if (tab) { r.w = (tab.offsetLeft + tab.offsetWidth) / (on ? 1 : view.k); r.h = (tab.offsetTop + tab.offsetHeight) / (on ? 1 : view.k) }
   return r
 }
 /** Is it laid out on the canvas right now (not pinned to the sidebar, not in full view)? */
@@ -181,7 +182,7 @@ export function draggable(el: HTMLElement, handle: HTMLElement, onMove: () => vo
     // (off the canvas too: a pinned window's canvas spot, what it comes back to, moves with its group)
     const group = movesWith(el).filter(g => g !== el), starts = group.map(rect), along = moveAlong(el)
     const alone = !group.length && !along // a group isn't dropped onto a card
-    let moved = false, done = false
+    let moved = false, done = false, ox = 0, oy = 0 // ox, oy: how far it's moved, in canvas units
     // the pointer is captured only once it really drags: capturing on press would re-target a double-click to the
     // handle, and the tab's title couldn't be double-clicked to rename it. Until then the window follows the pointer.
     const step = (ev: PointerEvent) => {
@@ -191,12 +192,16 @@ export function draggable(el: HTMLElement, handle: HTMLElement, onMove: () => vo
       if (!moved) { handle.setPointerCapture(ev.pointerId); getSelection()?.removeAllRanges() } // a drag, not a text selection
       moved = true
       el.classList.add('dragging')
-      place(el, o.x + dx / view.k, o.y + dy / view.k)
-      group.forEach((g, i) => place(g, starts[i].x + dx / view.k, starts[i].y + dy / view.k))
-      along?.(dx / view.k, dy / view.k)
+      ox = dx / view.k; oy = dy / view.k
+      shift(0, 0)
       if (alone) dropHandler?.(el, ev.clientX, ev.clientY, false)
       onMove()
       if (!alone) changed() // other items' arrows follow too
+    }
+    const shift = (ax: number, ay: number) => { // ax, ay: extra, onto the grid
+      place(el, o.x + ox + ax, o.y + oy + ay)
+      group.forEach((g, i) => place(g, starts[i].x + ox + ax, starts[i].y + oy + ay))
+      along?.(ox + ax, oy + ay)
     }
     const move = perFrame(step) // high-rate mice send several moves a frame: place and hit-test once
     const up = (ev: PointerEvent) => {
@@ -207,6 +212,8 @@ export function draggable(el: HTMLElement, handle: HTMLElement, onMove: () => vo
       removeEventListener('pointercancel', up)
       el.classList.remove('dragging')
       if (moved && alone && dropHandler?.(el, ev.clientX, ev.clientY, true)) { place(el, o.x, o.y); onMove() }
+      // lands on the grid (what comes along keeps its distance); Alt drops it exactly where the pointer let go
+      else if (moved && !ev.altKey && !el.dataset.locked) { const x = o.x + ox, y = o.y + oy; shift(snap(x) - x, snap(y) - y); onMove() }
       along?.end()
       if (moved) { changed(); el.dispatchEvent(new CustomEvent('moved', { bubbles: true })) } // e.g. taken out of a gathered pile
       else if (ev.type === 'pointerup') onClick?.() // a cancelled touch isn't a click
@@ -332,14 +339,29 @@ export function resizable(el: HTMLElement, minW: number, minH: number, onResize:
           else el.style.top = `${Math.round(y + h - nh)}px`
         }
         onResize()
-      }, () => { el.classList.remove('resizing'); el.style.removeProperty('--resize-cursor'); changed() })
+      }, ev => {
+        el.classList.remove('resizing'); el.style.removeProperty('--resize-cursor')
+        // the edges you dragged land on the grid (not a picture's: it keeps its shape); Alt leaves them where they are
+        if (!ev.altKey && !ar && !el.dataset.locked && onCanvas(el)) { snapEdges(el, { left, right, down, up }, minW, minH); onResize() }
+        changed()
+      })
     })
   }
 }
 
+/** Put the dragged edges of a window on the grid, keeping the others where they are. */
+function snapEdges(el: HTMLElement, e: { left: boolean; right: boolean; down: boolean; up: boolean }, minW: number, minH: number) {
+  const r = rect(el), x1 = r.x + r.w, y1 = r.y + r.h
+  if (e.right) el.style.width = `${Math.max(minW, snap(x1) - r.x)}px`
+  if (e.left) { const x = Math.min(snap(r.x), x1 - minW); place(el, x, r.y); el.style.width = `${x1 - x}px` }
+  if (e.down) el.style.height = `${Math.max(minH, snap(y1) - r.y)}px`
+  if (e.up) { const y = Math.min(snap(r.y), y1 - minH); place(el, parseFloat(el.style.left) || 0, y); el.style.height = `${y1 - y}px` }
+}
+
 export const hits = (a: Rect, b: Rect, pad = 16) => a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad
 
-/* ---------- placing new items: a free spot that overlaps nothing ---------- */
+/* ---------- placing new items: one rule (canvas/placegeom.ts) ---------- */
+export { GRID, GAP, W, snap } from './placegeom'
 // Bulk mode (a transcript replaying makes many windows at once): the canvas is measured once and every spot handed
 // out is added to that list, instead of reading layout after each window is written. ponytail: a spot handed out
 // but not used (a saved position won) still counts as taken until bulk mode ends.
@@ -348,15 +370,10 @@ let inBulk = false, taken: Rect[] | null = null
 export const bulk = (on: boolean) => { inBulk = on; taken = null }
 const occupied = () => (inBulk ? (taken ??= placed().map(rect)) : placed().map(rect))
 const take = (r: Rect) => { taken?.push(r); return r }
-/** Move `r` down (then right) until it overlaps nothing on the canvas. */
-export function freeSpot(r: Rect, step = 56): Rect {
-  const others = occupied()
-  for (let i = 0; i < 400 && others.some(o => hits(r, o)); i++) r = i % 12 === 11 ? { ...r, x: r.x + r.w + 40, y: r.y - step * 11 } : { ...r, y: r.y + step }
-  return take(r)
-}
-/** The free spot nearest to `r` (in any direction) where it overlaps nothing: for things that should land right
- *  by where they came from. Searches rings outward and stops at the first ring with a free spot. */
-export function nearestFree(r: Rect, step = 24, reach = 60): Rect {
+/** The free spot nearest to `r` (in any direction, on the grid) where it overlaps nothing. Searches rings outward
+ *  and stops at the first ring with a free spot. */
+export function nearestFree(r: Rect, step = GRID, reach = 90): Rect {
+  r = { ...r, x: snap(r.x), y: snap(r.y) }
   const near = { x: r.x - reach * step, y: r.y - reach * step, w: r.w + 2 * reach * step, h: r.h + 2 * reach * step }
   const others = occupied().filter(o => hits(near, o)) // only what the search can bump into
   if (!others.some(o => hits(r, o))) return take(r)
@@ -371,23 +388,35 @@ export function nearestFree(r: Rect, step = 24, reach = 60): Rect {
     }
     if (best) return take(best)
   }
-  return freeSpot(r)
+  return take(r) // ponytail: a canvas packed solid for ~1500px round the spot gets an overlap; search wider if that happens
 }
-/** Just right of everything on the canvas, top-aligned with the current view. */
-export function nextColumn(w: number, h: number): Rect {
-  const all = occupied()
-  const x = all.length ? Math.max(...all.map(r => r.x + r.w)) + 160 : 0
-  const y = all.length ? Math.min(...all.map(r => r.y)) : 0
-  return freeSpot({ x, y, w, h })
-}
-/** Where a window made beside `from` goes instead of a free spot, or null (items/group.ts: inside `from`'s group). */
+/** Where a window made beside `from` goes instead of its lane, or null (items/group.ts: inside `from`'s group). */
 let spawnHook: (from: HTMLElement, w: number, h: number) => Rect | null = () => null
 export const spawnIn = (f: typeof spawnHook) => { spawnHook = f }
-/** Beside an item (right of it, top-aligned), or the middle of the view when there's none. */
-export function spotBeside(el: HTMLElement | null | undefined, w: number, h: number, dx = 150, dy = 0): Rect {
-  if (!el) { const c = viewCenter(); return freeSpot({ x: c.x - w / 2, y: c.y - h / 2, w, h }) }
-  const r = rect(el)
-  return spawnHook(el, w, h) ?? freeSpot({ x: r.x + r.w + dx, y: r.y + dy, w, h })
+/** Where a new window goes. Made by an item (a card, the window it came from): the next slot in that item's lane, a
+ *  column to its right (placegeom.ts), or inside its group (spawnIn). Made from nothing: the middle of the view. Then
+ *  the nearest free spot, on the grid, and (outside bulk work) the view moves to show it if you were looking at its
+ *  source. `w`: one of W's widths, clamped to a phone's screen. Saved rects skip this: callers pass `saved ?? spot…`. */
+export function spotBeside(from: HTMLElement | null | undefined, w: number, h: number): Rect {
+  w = Math.min(w, innerWidth - 32)
+  const src = from ? rect(from) : null
+  const r = src ? spawnHook(from!, w, h) ?? nearestFree(laneSlot(src, occupied(), w, h))
+    : nearestFree({ x: viewCenter().x - w / 2, y: viewCenter().y - h / 2, w, h })
+  if (!inBulk && !loading() && (!src || !onCanvas(from!) || inView(src))) reveal(r)
+  return r
+}
+/** Is any of `r` (canvas units) on screen? View math only, no layout read. */
+const inView = (r: Rect) => r.x * view.k + view.x < innerWidth && (r.x + r.w) * view.k + view.x > 0 && r.y * view.k + view.y < innerHeight && (r.y + r.h) * view.k + view.y > 0
+/** Pan (no zoom) just enough to show `r`'s top-left part, clear of the toolbar; nothing when it's already in view. */
+export function reveal(r: Rect, pad = 32, top = 64) {
+  const L = r.x * view.k + view.x, T = r.y * view.k + view.y
+  const R = Math.min(L + r.w * view.k, L + innerWidth - 2 * pad), B = Math.min(T + r.h * view.k, T + innerHeight - top - pad) // too big: its top-left
+  const dx = L < pad ? pad - L : R > innerWidth - pad ? innerWidth - pad - R : 0
+  const dy = T < top ? top - T : B > innerHeight - pad ? innerHeight - pad - B : 0
+  if (!dx && !dy) return
+  view.x += dx
+  view.y += dy
+  apply(true)
 }
 export const toWorld = (cx: number, cy: number) => ({ x: (cx - view.x) / view.k, y: (cy - view.y) / view.k })
 export const viewCenter = () => ({ x: (innerWidth / 2 - view.x) / view.k, y: (innerHeight / 2 - view.y) / view.k })

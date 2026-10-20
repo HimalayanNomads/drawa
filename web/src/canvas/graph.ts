@@ -41,7 +41,7 @@ function edge(S: Session, target: HTMLElement): Edge {
 function paintEdge(e: Edge) {
   const act = RANK.find(a => e.counts[a]) ?? 'read'
   e.path.setAttribute('class', `edge ${act}${e.live ? ' live' : ''}`)
-  e.label.className = `elabel ${act}`
+  e.label.className = `elabel ${act}${e.live ? ' live' : ''}`
   e.label.textContent = RANK.filter(a => e.counts[a]).map(a => (e.counts[a]! > 1 ? `${a} ×${e.counts[a]}` : a)).join(' · ')
 }
 
@@ -90,7 +90,7 @@ function measure(e: Edge): () => void {
   if (below) { // commands-style: leave from the card's bottom edge, down onto the tab
     tx = hx + hw / 2; ty = b.y
     sx = Math.min(Math.max(tx, a.x + 40), a.x + a.w - 40); sy = a.y + a.h
-    const d = Math.max(40, (ty - sy) / 2)
+    const d = Math.max(16, (ty - sy) / 2)
     c1x = sx; c1y = sy + d; c2x = tx; c2y = ty - d
   } else { // leave from the side facing the node, at the node's height when possible
     const right = b.x + b.w / 2 >= a.x + a.w / 2
@@ -98,7 +98,7 @@ function measure(e: Edge): () => void {
     tx = right ? hx - 4 : hx + hw + 4
     ty = b.y + (head ? (head.offsetTop + head.offsetHeight / 2) * s : b.h / 2)
     sy = Math.min(Math.max(ty, a.y + Math.min(60, a.h / 2)), a.y + a.h - Math.min(40, a.h / 2)) // a collapsed card: its tab's middle
-    const d = Math.max(60, Math.abs(tx - sx) / 2) * (right ? 1 : -1)
+    const d = Math.max(16, Math.abs(tx - sx) / 2) * (right ? 1 : -1) // a gentle bend: a short lane arrow stays nearly straight
     c1x = sx + d; c1y = sy; c2x = tx - d; c2y = ty
   }
   const d = `M${sx},${sy} C${c1x},${c1y} ${c2x},${c2y} ${tx},${ty}`
@@ -197,6 +197,11 @@ export function link(S: Session, el: HTMLElement, act: Act) {
 
 /* ---------- a session's own windows (Files, commands, plans, what its Claude made) fold with it ---------- */
 const owned = (e: Edge) => !!(e.counts.made || e.counts.plan || e.counts.agent) || ['files', 'run'].includes(e.target.dataset.kind ?? '')
+/** A card's lane: the windows it owns that are laid out on the canvas (not gathered under its tab). For Tidy. */
+export const lane = (card: HTMLElement) => [...edges].filter(([S]) => S.card === card).flatMap(([, m]) => [...m.values()])
+  .filter(e => owned(e) && onCanvas(e.target) && !hidden(e.target) && !e.target.dataset.home).map(e => e.target)
+/** The card whose lane `el` is in, if any. */
+export const ownerOf = (el: HTMLElement) => [...edges].find(([, m]) => { const e = m.get(el); return !!e && owned(e) })?.[0].card
 const minBtn = (el: HTMLElement) => el.querySelector<HTMLElement>(':scope > .win-h .minbtn')
 document.addEventListener('collapse', ev => {
   const S = [...edges.keys()].find(s => s.card === ev.target), min = (ev as CustomEvent<boolean>).detail

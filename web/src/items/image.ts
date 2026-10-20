@@ -7,7 +7,7 @@ import { make, ping, toast, typing, uuid, button, iconButton, confirmBox, ICON }
 import { post } from '../lib/api'
 import { persist, each } from '../lib/store'
 import { getBlob, putBlob, dropBlob, base64 } from '../lib/blobs'
-import { items, rect, savedRect, spotBeside, toWorld, changed, freeSpot, type Rect } from '../canvas/canvas'
+import { items, rect, savedRect, spotBeside, toWorld, changed, nearestFree, W, type Rect } from '../canvas/canvas'
 import { makeWindow, winTitle, removeButton } from '../canvas/window'
 import { onReconnect } from '../lib/connection'
 import { toggleFull, isFull } from '../canvas/fullview'
@@ -121,7 +121,7 @@ export async function addImage(blob: Blob, title: string, at?: { x: number; y: n
   const size = fit(img.w!, img.h!), id = uuid()
   const src = await upload(img.data) ?? undefined
   if (!src) await putBlob(id, img.blob!) // the server is unreachable: keep it in this browser for now
-  const r = at ? freeSpot({ ...at, ...size }) : spotBeside(near, size.w, size.h, 80)
+  const r = at ? nearestFree({ ...at, ...size }) : spotBeside(near, size.w, size.h)
   const el = imageWindow({ id, title, rect: r, src })
   changed()
   return el
@@ -146,7 +146,7 @@ addEventListener('drop', e => {
 /* ---------- Claude, saving, sending ---------- */
 creatable('image', {
   needs: 'path',
-  size: () => ({ w: 480, h: 360 }),
+  size: () => ({ w: W.L, h: 352 }),
   create: async (a, r) => {
     // the server already stored Claude's file (a.image is its key); addImage scales it to what Claude can take back,
     // storing that copy (the same key when no scaling was needed)

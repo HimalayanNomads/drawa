@@ -6,17 +6,16 @@
 .card[data-state=asking]>.win-h{box-shadow:inset 0 2px 0 var(--run)}
 /* waiting on you: its tab (status dot, state line) stays up even when the card isn't hovered or focused */
 .card[data-state=asking]>.win-h{opacity:1;visibility:visible}
-.card>.win-h{min-width:min(240px,100%);padding-left:13px}
-.card>.win-h .t{font-size:13px}
+.card>.win-h{min-width:min(240px,100%)} /* room for the status dot and the context meter */
 .card .dot{width:8px;height:8px;margin-right:6px;border-radius:50%;background:var(--line-2);flex:none;transition:background .2s}
 .card[data-state=busy] .dot{background:var(--accent);animation:pulse 1s ease-in-out infinite alternate}
 .card[data-state=asking] .dot{background:var(--run-hue);animation:pulse .7s ease-in-out infinite alternate}
 .card[data-state=done] .dot{background:var(--add-hue)}
 /* context meter in the tab: fills as the conversation uses up the context window */
-.ctx{flex:none;position:relative;cursor:pointer;height:18px;min-width:40px;margin-right:4px;padding:0 6px;border:1px solid var(--line);border-radius:var(--r-tag);font:600 10.5px/16px var(--mono);color:var(--muted);overflow:hidden;
+.ctx{flex:none;position:relative;cursor:pointer;height:18px;min-width:40px;margin-right:4px;padding:0 6px;border-radius:var(--r-tag);font:10.5px/18px var(--mono);color:var(--muted);overflow:hidden;
   background:linear-gradient(90deg,color-mix(in oklab,var(--c,var(--muted)) 22%,transparent) var(--p),transparent var(--p))}
-.ctx[data-level=mid]{--c:var(--run);color:var(--run)}.ctx[data-level=high]{--c:var(--danger);color:var(--danger);border-color:color-mix(in oklab,var(--danger) 45%,var(--line))}
-.ctx:hover{border-color:var(--line-2);color:var(--ink)}
+.ctx[data-level=mid]{--c:var(--run);color:var(--run)}.ctx[data-level=high]{--c:var(--danger);color:var(--danger)}
+.ctx:hover{color:var(--ink)}
 
 .card .log{position:relative;flex:1;min-height:0;overflow-y:auto;padding:16px 18px 24px;cursor:auto}
 /* back to the latest message: floats over the log's bottom edge (a negative margin, so the log keeps its height) */
@@ -38,22 +37,21 @@
 .card .gensel .xsel-label{max-width:110px}
 /* status line: tools/context text and the two usage rings together, one row. A full-width flex item forces it
    below the model/effort dropdowns; its content hugs the right edge, under the effort dropdown. */
-.card .gensel .status{flex-basis:100%;display:flex;flex-wrap:nowrap;justify-content:flex-end;align-items:center;gap:10px;margin-top:2px;font:11px/1.4 var(--mono);color:var(--muted);cursor:default;min-width:0}
+.card .gensel .status{flex:1 1 140px;display:flex;flex-wrap:nowrap;justify-content:flex-end;align-items:center;gap:10px;font:11px/1.4 var(--mono);color:var(--muted);cursor:default;min-width:0}
 .card .gensel .status .stext{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card .gensel .status .ringwrap{display:flex;align-items:center;gap:5px;flex:none}
-.card .gensel .status .ring{position:relative;flex:none;width:26px;height:26px;border-radius:50%;cursor:default;
+.card .gensel .status .ring{position:relative;flex:none;width:22px;height:22px;border-radius:50%;cursor:default;
   background:conic-gradient(var(--accent) calc(var(--p,0)*1%),color-mix(in oklab,var(--muted) 25%,transparent) 0)}
-.card .gensel .status .ring::before{content:attr(data-label);position:absolute;inset:4px;display:grid;place-items:center;border-radius:50%;background:var(--rail);font-size:10px;color:var(--ink)}
+.card .gensel .status .ring::before{content:attr(data-label);position:absolute;inset:3px;display:grid;place-items:center;border-radius:50%;background:var(--rail);font-size:10px;color:var(--ink)}
 .card .gensel .status .pct{font:11px var(--mono);color:var(--ink)}
 .card .compose{display:flex;align-items:flex-end;gap:8px;margin:0;padding:6px 6px 6px 10px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);cursor:text;transition:border-color .15s,box-shadow .15s}
-.card .compose::before{content:"\203A";content:"\203A" / "";align-self:flex-start;flex:none;padding-top:3px;color:var(--accent-text);font:600 16px/1.35 var(--mono)}
+.card .compose::before{content:"\203A";content:"\203A" / "";align-self:flex-start;flex:none;padding-top:3px;color:var(--muted);font:16px/1.35 var(--mono)}
 .card .compose:hover{border-color:color-mix(in oklab,var(--accent) 45%,var(--field-edge))}
 .card .compose:focus-within{border-color:var(--focus)}
 .card .compose .xsel{flex:none;align-self:flex-end;height:30px;padding:0 6px 0 9px;gap:4px;border-color:transparent;background:none;font-size:12px;color:var(--muted)}
 .card .compose .xsel:hover,.card .compose .xsel[aria-expanded=true]{border-color:var(--line);background:var(--hover)}
 .card .compose .xsel .xsel-label{max-width:120px}
 .card .compose .xsel[data-mode=plan]{color:var(--accent-text)}.card .compose .xsel[data-mode=acceptEdits]{color:var(--edit)}.card .compose .xsel[data-mode=auto]{color:var(--write)}.card .compose .xsel[data-mode=bypassPermissions]{color:var(--danger)}
-.card .compose .xsel[data-mode=acceptEdits],.card .compose .xsel[data-mode=auto],.card .compose .xsel[data-mode=bypassPermissions],.card .compose .xsel[data-mode=plan]{border-color:color-mix(in oklab,currentColor 40%,var(--line))}
 .card .compose.shell{border-color:var(--run)}
 /* how to send (the key is a setting): only while typing in the box, so an idle card stays compact */
 .card .compose.shell::before{content:"$";color:var(--run)}
@@ -68,7 +66,7 @@
 /* Claude's task list, pinned above the message box */
 .card .tasks{margin:0 0 8px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--bg)}
 .tasks>summary{position:relative;height:32px;gap:8px;padding:0 10px;border-radius:0;overflow:hidden}
-.tasks>summary b{flex:none;font:600 12px var(--sans);color:var(--ink)}
+.tasks>summary b{flex:none;font:500 12px var(--sans);color:var(--ink)}
 .tasks>summary .now{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--muted)}
 .tasks>summary .bar{position:absolute;left:0;bottom:0;height:2px;width:var(--p);background:var(--add-hue);transition:width .3s var(--ease)}
 .tasks ol{margin:0;padding:4px 10px 8px;list-style:none;max-height:180px;overflow:auto;font-size:12.5px}
@@ -90,7 +88,7 @@
 
 /* references to canvas items: chips above the composer, and inside sent bubbles */
 .card .refs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
-.chip{display:inline-flex;align-items:center;max-width:100%;height:26px;border:1px solid color-mix(in oklab,var(--kind,var(--line-2)) 50%,var(--line));border-radius:var(--r-ctl);background:var(--bg);font-size:12px;overflow:hidden}
+.chip{display:inline-flex;align-items:center;max-width:100%;height:26px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--bg);font-size:12px;overflow:hidden}
 .chip>button:first-child{height:100%;padding:0 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
 .chip>button:first-child:hover{background:var(--hover)}
 .chip .x{width:24px;height:100%;color:var(--muted);border-left:1px solid var(--line)}
@@ -112,8 +110,8 @@
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 
 /* ---------- the conversation ---------- */
-/* your turns are a tinted block with an accent edge, so they stand out on a scroll-through; the marker reads "You" to screen readers */
-.me{display:grid;grid-template-columns:22px 1fr;margin:20px 0 12px;padding:9px 12px 9px 0;border-left:2px solid var(--accent);background:var(--sel);font-size:14.5px;font-weight:500;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+/* your turns have an accent edge, so they stand out on a scroll-through; the marker reads "You" to screen readers */
+.me{display:grid;grid-template-columns:22px 1fr;margin:20px 0 12px;padding:6px 12px 6px 0;border-left:2px solid var(--accent);font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .log>.me:first-child{margin-top:0}
 .me::before{content:"\203A";content:"\203A" / "You:";text-align:center;color:var(--accent-text);font:600 16px/1.35 var(--mono)}
 .me.queued{opacity:.55}.me.queued::after{content:"queued";grid-column:2;margin-top:2px;font:500 11px var(--sans);color:var(--muted)}.me.queued[data-state=sending]::after{content:"sending\2026"}
@@ -125,7 +123,7 @@
 .me>.refdump pre{margin:4px 0 0;padding:8px 10px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-box);background:var(--code);white-space:pre-wrap;font-size:12px;color:var(--ink-2)}
 .err>.btn{margin-left:4px;vertical-align:middle}
 .note{margin:8px 0;font-size:12.5px;color:var(--muted)}
-.note::before{content:"\25C6  ";color:var(--write)}
+.note::before{content:"\25C6  "}
 .err{margin:10px 0;padding:9px 12px;border-radius:var(--r-box);background:var(--warn-bg);color:var(--warn);font-size:13px;white-space:pre-wrap}
 .foot{margin:10px 0 0;font:11.5px var(--mono);color:var(--muted)}
 
@@ -136,7 +134,6 @@ summary:hover{background:var(--hover)}
 summary::before{content:"";flex:none;width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);opacity:.7;transition:transform .15s var(--ease)}
 details[open]>summary::before{transform:rotate(45deg)}
 summary b{font:500 12.5px var(--mono);color:var(--ink)}
-.tool.canvas>summary b{color:var(--accent-text)}
 .tool.act-read>summary b{color:var(--read)}.tool.act-edit>summary b{color:var(--edit)}.tool.act-write>summary b{color:var(--write)}.tool.act-run>summary b{color:var(--run)}
 summary .arg{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12.5px var(--mono)}
 summary .jump{font-size:12px;font-weight:500;color:var(--accent-text);padding:2px 6px;border-radius:var(--r-ctl)}
@@ -166,16 +163,16 @@ summary .jump:hover{background:var(--sel)}
 .tool.bg>summary .st{width:auto;height:auto;border:0;animation:none;color:var(--write)}
 
 /* ---------- Claude asking: permission prompts and questions ---------- */
-.ask{margin:10px 0;padding:12px;border:1px solid color-mix(in oklab,var(--accent) 55%,var(--line));border-radius:var(--r-box);background:color-mix(in oklab,var(--accent) 6%,var(--bg))}
+.ask{margin:10px 0;padding:12px;border:1px solid color-mix(in oklab,var(--accent) 55%,var(--line));border-radius:var(--r-box)}
 .ask p{margin:6px 0 0;font-size:12.5px;color:var(--ink-2)}
 .ask .row{display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-top:10px}
 .ask .answered{font-size:12.5px;color:var(--muted)}
-.ask.done{border-color:var(--line);background:none;padding:8px 12px}
+.ask.done{border-color:var(--line);padding:8px 12px}
 .ask.done .row{margin-top:4px;justify-content:flex-start}
 .ask fieldset{margin:0 0 12px;padding:0;border:0}
-.ask legend{padding:0;margin-bottom:2px;font-size:13.5px;font-weight:600}
+.ask legend{padding:0;margin-bottom:2px;font-size:13.5px;font-weight:500}
 .ask .hint{display:block;margin-bottom:8px;font-size:11.5px;color:var(--muted)}
-.ask .chip{display:inline-block;height:auto;margin-bottom:6px;padding:1px 8px;border:0;background:var(--hover);font-size:11px;font-weight:500;color:var(--muted)}
+.ask .chip{display:block;height:auto;margin-bottom:4px;border:0;background:none;font-size:12px;color:var(--muted)}
 .opt{display:flex;flex-direction:column;align-items:flex-start;width:100%;margin:0 0 6px;padding:8px 12px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--bg);text-align:left;transition:border-color .15s,background .15s}
 .opt:hover{border-color:var(--line-2)}
 .opt b{font-size:13.5px;font-weight:500}
@@ -185,10 +182,10 @@ summary .jump:hover{background:var(--sel)}
 .ask input:focus{border-color:var(--focus)}
 
 /* permission prompt: compact, neutral surface, amber only as a signal */
-.ask.perm{margin:8px 0;padding:10px 12px;border-color:color-mix(in oklab,var(--run) 50%,var(--line));background:var(--rail)}
+.ask.perm{margin:8px 0;padding:10px 12px;border-color:color-mix(in oklab,var(--run) 50%,var(--line))}
 .ask.perm .top{display:flex;align-items:center;gap:8px;margin-bottom:8px}
-.ask.perm .need{padding:1px 7px;border-radius:var(--r-tag);font-size:11px;font-weight:600;color:var(--run);background:color-mix(in oklab,var(--run) 15%,transparent)}
-.ask.perm .top b{font:600 12.5px var(--mono);color:var(--ink)}
+.ask.perm .need{font-size:12px;color:var(--run)}
+.ask.perm .top b{font:500 12.5px var(--mono);color:var(--ink)}
 .ask.perm code{display:block;margin:0;padding:7px 10px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--bg);font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto;color:var(--ink)}
 .ask.perm p{font-size:12px;color:var(--muted)}
 /* the proposed change, in a permission prompt */
@@ -200,21 +197,32 @@ summary .jump:hover{background:var(--sel)}
 .ask.perm.done .chg{display:none}
 .ask .keys{margin-right:auto;font-size:11.5px;color:var(--muted)}
 .ask.perm .row .btn{height:28px;padding:0 11px;font-size:12.5px}
-.ask.perm.done{display:flex;align-items:baseline;gap:8px;padding:4px 8px;border:0;background:none}
-.ask.perm.done .answered{flex:none;font-size:12px;font-weight:500}
+.ask.perm.done{display:flex;align-items:baseline;gap:8px;padding:4px 8px;border:0}
+.ask.perm.done .answered{flex:none;font-size:12px}
 .ask.perm.done.yes .answered{color:var(--add)}.ask.perm.done.no .answered{color:var(--danger)}
 .ask.perm.done code{flex:1;min-width:0;padding:0;border:0;background:none;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:none}
 
+/* the card's sub-agents (items/agent.ts), small square-cut chips above the message box; each reopens its window */
+.card .achips{display:flex;gap:6px;margin:0 0 8px;overflow-x:auto;scrollbar-width:none}
+.card .achips[hidden]{display:none}
+.achip{flex:none;display:inline-flex;align-items:center;gap:5px;max-width:200px;height:22px;padding:0 7px;border:1px solid var(--line);border-radius:var(--r-tag);background:var(--bg);font-size:12px;color:var(--ink-2)}
+.achip:hover{border-color:var(--line-2);background:var(--hover)}
+.achip>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.achip>small{flex:none;font-size:11px;color:var(--muted)}
+.achip>small::before{content:"\00B7";margin-right:5px}
+.achip::before{flex:none;content:"\2713";color:var(--add)}
+.achip:is([data-state=running],[data-state=background])::before{content:"\25CF";color:var(--accent-text)}
+.achip[data-state=failed]::before{content:"\2715";color:var(--danger)}
 /* running sub-agents: the agent glyph, a count, and a pulsing dot while any run */
-.card .win-h .agents{flex:none;display:inline-flex;align-items:center;gap:5px;height:20px;margin-right:4px;padding:0 7px 0 6px;border:1px solid color-mix(in oklab,var(--k-agent) 45%,var(--line));border-radius:var(--r-ctl);background:color-mix(in oklab,var(--k-agent) 10%,var(--bg));color:var(--k-agent);font:600 11px/1 var(--mono);cursor:pointer}
+.card .win-h .agents{flex:none;display:inline-flex;align-items:center;gap:5px;height:20px;margin-right:4px;padding:0 6px;border-radius:var(--r-ctl);color:var(--muted);font:11px/1 var(--mono);cursor:pointer}
 .card .win-h .agents::before{content:"\29C9";font-size:12px}
-.card .win-h .agents::after{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;animation:agentpulse 1.4s ease-in-out infinite}
-.card .win-h .agents:hover{border-color:var(--k-agent)}
+.card .win-h .agents::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--write-hue);animation:agentpulse 1.4s ease-in-out infinite}
+.card .win-h .agents:hover{background:var(--hover);color:var(--ink)}
 @keyframes agentpulse{50%{opacity:.25}}
 /* text Claude Code added itself (a skill's instructions): a quiet row, its Markdown in a scrollable box when opened */
 .meta>summary b{font:500 13px var(--sans);color:var(--muted)}
 .meta>.md{margin:4px 0 10px 21px;padding:10px 14px;max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-box);background:var(--bg);font-size:13px}
 /* an agent's report to this session: the report itself, rendered, under who sent it (not a bubble you typed) */
-.handoff>summary b{font:600 13px var(--sans);color:var(--kind)}
-.handoff>summary b::before{content:attr(data-glyph);margin-right:7px;font-weight:500}
-.handoff>.md{margin:4px 0 10px 21px;padding:10px 14px;border:1px solid color-mix(in oklab,var(--kind) 30%,var(--line));border-radius:var(--r-box);background:var(--bg);font-size:13.5px}
+.handoff>summary b{font:500 13px var(--sans);color:var(--ink)}
+.handoff>summary b::before{content:attr(data-glyph);margin-right:7px;color:var(--muted)}
+.handoff>.md{margin:4px 0 10px 21px;padding:10px 14px;border:1px solid var(--line);border-radius:var(--r-box);font-size:13.5px}

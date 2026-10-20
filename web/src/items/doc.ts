@@ -6,7 +6,7 @@ import { make, ICON, iconButton, clip, uuid } from '../lib/dom'
 import { persist, each } from '../lib/store'
 import { md, enhance } from '../lib/markdown'
 import { onTheme } from '../lib/theme'
-import { items, savedRect, freeSpot, viewCenter, centerOn, changed, type Rect } from '../canvas/canvas'
+import { items, savedRect, spotBeside, W, centerOn, changed, type Rect } from '../canvas/canvas'
 import { makeWindow, removeButton, winTitle } from '../canvas/window'
 import { referable } from '../canvas/refs'
 import { creatable } from '../canvas/tools'
@@ -48,12 +48,12 @@ function checked(a: Record<string, any>) {
 }
 
 export function doc(o: { id?: string; title?: string; text?: string; rect?: Rect; edit?: boolean } = {}) {
-  const id = o.id ?? uuid(), c = viewCenter()
+  const id = o.id ?? uuid()
   const view = make('div', 'mdoc-b'), out = make('div', 'md mdoc-md'), ta = make('textarea', 'mdoc-ed')
   const pencil = iconButton(ICON.pencil, 'Edit (double-click the text too)', () => toggle())
   const { el, body } = makeWindow({
     kind: 'doc', cls: 'mdoc', title: o.title ?? 'Scratchpad', minW: 220, minH: 140,
-    rect: o.rect ?? freeSpot({ x: c.x - 210, y: c.y - 180, w: 420, h: 360 }),
+    rect: o.rect ?? spotBeside(null, W.M, 368),
     actions: [pencil, removeButton('Remove from canvas')],
   })
   el.dataset.id = id
@@ -89,7 +89,7 @@ export function doc(o: { id?: string; title?: string; text?: string; rect?: Rect
 onTheme(() => items('doc').forEach(render))
 
 creatable('doc', {
-  size: () => ({ w: 420, h: 360 }),
+  size: () => ({ w: W.M, h: 368 }),
   create: (a, r) => doc({ text: checked(a), title: a.title == null ? undefined : String(a.title), rect: r }), // untitled: setSrc names it from its heading
   update: (el, a) => {
     const text = checked(a), ta = el.querySelector<HTMLTextAreaElement>('.mdoc-ed')

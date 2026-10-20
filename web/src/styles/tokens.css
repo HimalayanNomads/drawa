@@ -39,9 +39,9 @@
   --r-box:3px;  /* surfaces: window bodies, panels, toolbar, dialogs, menus, callouts */
   --r-ctl:4px;  /* controls: buttons, inputs, list rows */
   --r-tag:2px;  /* small labels inside text: inline code, badges, swatches */
-  --tab-h:34px;
+  --tab-h:28px; /* every kind's tab: one height, so windows line up */
 
-  /* what each kind of canvas item is colored by (tab glyph, focus line, minimap, reference chips) */
+  /* what each kind of canvas item is colored by (Ctrl+K glyph, minimap) */
   --k-session:var(--accent);--k-run:var(--run);--k-diagram:var(--write);--k-sketch:var(--run);--k-plan:var(--accent);--k-note:var(--ink-2);--k-file:var(--read);--k-git:var(--write);--k-snippet:var(--run);--k-image:var(--read);--k-github:var(--accent);--k-agent:var(--write);--k-doc:var(--ink-2);--k-group:var(--ink-2);--k-preview:var(--read);
 
   /* z scale: canvas items stack inside #world's own context; these are the overlays above it */

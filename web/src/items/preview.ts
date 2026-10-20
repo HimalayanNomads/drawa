@@ -6,7 +6,7 @@ import { api, q } from '../lib/api'
 import { make, iconButton, ICON, revealIn } from '../lib/dom'
 import { enhanceMarked } from '../lib/markdown'
 import { persist, each } from '../lib/store'
-import { items, savedRect, freeSpot, viewCenter, changed, type Rect } from '../canvas/canvas'
+import { items, savedRect, spotBeside, W, changed, type Rect } from '../canvas/canvas'
 import { makeWindow, removeButton, winTitle } from '../canvas/window'
 import { referable } from '../canvas/refs'
 import { inkBox } from '../canvas/ink'
@@ -94,7 +94,7 @@ export function preview(o: { path: string; title?: string; rect: Rect; line?: nu
 fileOpener((path, line) => {
   const open = items('preview').find(el => el.dataset.path === path)
   if (open) { if (line) toLine.get(open)?.(line); return open } // a file already open is flown to rather than opened twice
-  const c = viewCenter(), el = preview({ path, line, rect: freeSpot({ x: c.x - 260, y: c.y - 200, w: 520, h: 400 }) })
+  const el = preview({ path, line, rect: spotBeside(null, W.L, 400) })
   changed()
   return el
 }, async (path, line) => IMAGE.test(path) ? Object.assign(make('img', 'finder-img'), { src: '/api/raw?path=' + q(path), alt: '' }) : textView(path, 200, line))

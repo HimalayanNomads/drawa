@@ -6,6 +6,7 @@
 import { make, ICON, iconButton, button, confirmBox, notice, uuid, perFrame } from '../lib/dom'
 import { persist, each } from '../lib/store'
 import { world, toWorld, items, byIds, rect, liveRect, savedRect, place, changed, onChange, onCanvas, moveWith, movesWith, viewCenter, parked, onGone, draggable, nearestFree, spawnIn, type Rect } from '../canvas/canvas'
+import { laneSlot } from '../canvas/placegeom'
 import { makeWindow, winTitle, titleOf, removeUndoably, undoable } from '../canvas/window'
 import { referable } from '../canvas/refs'
 import { setToggle } from '../canvas/dock'
@@ -251,7 +252,7 @@ onChange(viewOnly => {
   gs.forEach(g => adopt(g, found))
   const fits = gs.filter(g => onCanvas(g) && !g.classList.contains('min')).map(g => {
     // pinned windows (sidebar, floating) count too: rect() gives their spot on the canvas, kept for their return
-    const ms = members(g, found).map(el => ({ el, r: rect(el) }))
+    const ms = members(g, found).map(el => ({ el, r: onCanvas(el) ? liveRect(el) : rect(el) })) // a collapsed window: just its tab
     const r = frameAround([...ms.map(m => m.r), ...inkRects(g)], PAD, tabH())
     return { g, r, pinned: ms.filter(m => !onCanvas(m.el)) }
   })
@@ -379,7 +380,7 @@ const spawning: { g: HTMLElement; x: number; y: number }[] = []
 spawnIn((from, w, h) => {
   const g = groupOf(from)
   if (!g || !onCanvas(g) || g.classList.contains('min')) return null
-  const f = rect(from), r = placeIn(members(g).map(sizeOf), { x: f.x + f.w + GAP, y: f.y, w, h }, inner(styleRect(g), PAD, tabH()), GAP)
+  const r = laneSlot(rect(from), members(g).filter(m => m !== from).map(sizeOf), w, h) // same lane rule as off a group; the frame grows to fit
   const at = { g, x: Math.round(r.x), y: Math.round(r.y) }
   spawning.push(at)
   setTimeout(() => spawning.splice(spawning.indexOf(at) >>> 0, 1), 10000) // made elsewhere after all (a saved spot won)

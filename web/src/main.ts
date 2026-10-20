@@ -9,7 +9,7 @@ import './lib/tooltip' // the app's own tooltips for every title="…"
 import './lib/update' // checks GitHub for a newer release and offers to install it
 import { api } from './lib/api'
 import { $, make, ICON, project, shortcutOk, typing, pressed } from './lib/dom'
-import { command } from './lib/keys'
+import { command, MOD } from './lib/keys'
 import { showHelp, showTip } from './lib/help'
 import { persist, restore, saveSoon } from './lib/store'
 import { onReconnect } from './lib/connection'
@@ -36,6 +36,7 @@ import { openFinder } from './canvas/find'
 import { menuSection } from './canvas/menu' // the right-click menu: a window's tab, the empty canvas
 import './canvas/winkeys' // W steps through windows, M collapses, Shift+F full view...
 import './canvas/layers' // bring forward / send back: the tab's right-click menu, the selection bar, ] / [
+import './canvas/tidy' // Tidy lane: re-flow a card's windows into a column on demand
 import { openGit } from './items/git'
 import { openGitHub } from './items/github'
 import { tree, closeInspector, showTab } from './panels/files'
@@ -45,43 +46,45 @@ import { refreshModels, seedInfo } from './session/gen'
 import { loadSessions } from './session/history'
 import { agentsReady, installed, lastAgent, setLastAgent, title, blurb, chooser } from './lib/agents'
 
-const drawer = $('#drawer'), inspector = $('#inspector'), drawerBtn = $('#btn-drawer')
-const toggleDrawer = (open = drawer.hidden) => { drawer.hidden = !open; drawerBtn.setAttribute('aria-expanded', String(open)) }
+const drawer = $('#drawer'), inspector = $('#inspector')
+const toggleDrawer = (open = drawer.hidden) => { drawer.hidden = !open }
 
-$('#btn-new').onclick = () => newSession()
-
-// Phones: the toolbar's tail folds into a ⋯ menu rather than scrolling off the edge. The wrapper is display:contents
-// on wider screens (chrome.css), so the buttons sit in the bar as before.
-const more = make('button', 'btn'), tail = make('div')
+// Phones: the toolbar's right group (Git, theme, Settings) folds into a ⋯ menu rather than crowding the bar.
+const more = make('button', 'icon'), tail = $('#bar-more')
 more.id = 'btn-more'
-tail.id = 'bar-more'
 more.innerHTML = ICON.more
 more.title = 'More'
 more.setAttribute('aria-label', 'More')
 more.setAttribute('aria-controls', 'bar-more')
 const showMore = (open: boolean) => { tail.classList.toggle('open', open); more.setAttribute('aria-expanded', String(open)) }
 showMore(false)
-tail.append(...['#btn-scratch', '#btn-git', '#btn-drawer', '#btn-theme', '#btn-settings'].map(s => $(s)))
-$('#bar').append(more, tail)
+tail.before(more)
 more.onclick = () => showMore(!tail.classList.contains('open'))
 tail.addEventListener('click', () => showMore(false)) // picking one closes the menu
 addEventListener('pointerdown', e => { if (!more.contains(e.target as Node) && !tail.contains(e.target as Node)) showMore(false) })
 
-/** New session ▾: which agent a new card runs. The button itself (and N) starts the last one picked; with only one
- *  agent installed there's nothing to pick, so no chevron. */
+/** Which agent a new card runs: N starts the last one picked; with more than one installed, Ctrl+K and the
+ *  right-click menu can start each one (and remember it for N). */
+const newWith = (name: string) => { setLastAgent(name); newSession({ backend: name }) }
+const agentSessions = () => (installed().length < 2 ? [] : installed())
+function agentCommands() {
+  for (const a of agentSessions()) command({ label: `New ${a.title} session`, group: 'Items', run: () => newWith(a.name) })
+}
+$('#btn-new').onclick = () => newSession()
+/** New session ▾ beside the button: which agent a new card runs (none with only one agent installed). */
 function newSessionMenu() {
-  const list = installed(), btn = $('#btn-new')
-  if (list.length < 2) return
+  const list = agentSessions(), btn = $('#btn-new')
+  if (!list.length) return
   const label = () => { btn.title = `New ${title(lastAgent())} session (N)`; btn.setAttribute('aria-label', btn.title) }
   const menu = chooser('Agent for a new session', list.map(a => ({ value: a.name, text: a.title, desc: blurb(a.name) })), lastAgent(),
-    v => { setLastAgent(v); label(); newSession({ backend: v }) }, true)
+    v => { newWith(v); label() }, true)
   menu.classList.add('newagent')
   btn.after(menu)
   label()
 }
-$('#btn-scratch').onclick = () => doc({ edit: true })
 $('#btn-git').onclick = () => openGit()
-drawerBtn.onclick = () => toggleDrawer()
+$('#tool-rect').onclick = () => useTool('rect')
+$('#tool-arrow').onclick = () => useTool('arrow')
 $('#dclose').onclick = () => toggleDrawer(false)
 $('#iclose').onclick = closeInspector
 $('#refresh').onclick = () => { tree(); loadSessions() }
@@ -127,16 +130,21 @@ for (const c of [
 ]) command({ ...c, group: 'Items' })
 // the right-click menu's New and Open sections (canvas/menu.ts), with the toolbar's own icons
 const iconOf = (sel: string) => $(sel).querySelector('svg')?.outerHTML
+const SCRATCH = '<svg viewBox="0 0 16 16"><path d="M3.5 2.5h7l2 2v9h-9zM5.5 6h5M5.5 8.5h5M5.5 11h3"/></svg>'
+const DRAWER = '<svg viewBox="0 0 16 16"><path d="M2.5 4h11M2.5 8h11M2.5 12h7"/></svg>'
 const NOTE = '<svg viewBox="0 0 16 16"><path d="M2.5 2.5h11v7l-4 4h-7zM13.5 9.5h-4v4"/></svg>'
 const PR = '<svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.5"/><circle cx="4" cy="12.5" r="1.5"/><circle cx="12" cy="12.5" r="1.5"/><path d="M4 5v6M12 11V6.5a2 2 0 0 0-2-2H7.5M9 3 7.5 4.5 9 6"/></svg>'
 menuSection('New', () => [
-  { label: 'Session', icon: ICON.plus, keys: 'N', run: () => newSession() },
+  ...(agentSessions().length
+    ? agentSessions().map(a => ({ label: `${a.title} session`, icon: ICON.plus, keys: a.name === lastAgent() ? 'N' : undefined, run: () => newWith(a.name) }))
+    : [{ label: 'Session', icon: ICON.plus, keys: 'N', run: () => newSession() }]),
   { label: 'Sticky note', icon: NOTE, keys: 'T', run: noteHere },
-  { label: 'Scratchpad', icon: iconOf('#btn-scratch'), keys: 'S', run: () => doc({ edit: true }) },
+  { label: 'Scratchpad', icon: SCRATCH, keys: 'S', run: () => doc({ edit: true }) },
 ])
 menuSection('Open', () => [
   { label: 'Git', icon: iconOf('#btn-git'), keys: 'G', run: () => openGit() },
   { label: 'GitHub', icon: PR, keys: 'Shift+G', run: () => openGitHub() },
+  { label: 'History & files', icon: DRAWER, keys: 'Shift+H', run: () => toggleDrawer() },
   { label: symbolsOn() ? 'Search files & symbols' : 'Search files & windows', icon: iconOf('#btn-find'), keys: 'Ctrl+K', run: openFinder },
 ])
 command({ label: 'Draw mode', group: 'Draw', keys: ['D'], run: () => setDrawing(!drawing), tip: '`D` draws on the canvas; `A` draws an arrow between two items' })
@@ -212,8 +220,8 @@ setTimeout(dismiss, 12000)
 project.root = (await api<{ root: string }>('info')).root
 project.name = project.root.split('/').pop() || project.root
 document.title = `${project.name} · Drawa`
-$('#pname').textContent = project.name
-$('#ppath').textContent = project.root
+$('#btn-find').title = `Search ${project.root}: files, windows and commands (${MOD}+K)`
+for (const k of $('#btn-find').querySelectorAll('kbd')) if (k.textContent === 'Ctrl') k.textContent = MOD
 
 // Models and skills / slash commands come from Claude itself (slow the first time: the server asks a fresh process).
 api<typeof meta>('meta').then(m => {
@@ -223,6 +231,7 @@ api<typeof meta>('meta').then(m => {
 }).catch(() => {})
 
 await agentsReady // which agents there are: cards restore with theirs, and the New session menu lists them
+agentCommands()
 newSessionMenu()
 await restore()
 apply()

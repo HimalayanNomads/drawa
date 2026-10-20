@@ -50,6 +50,7 @@ The app scales through these registration points. A new feature should plug into
 | A button on the bar by a selection | `selectionAction(label, tip, fn, when?)` (`when(els)`: shown only for selections it applies to) | `canvas/select.ts` |
 | Drawings that move along when an item is dragged (the selection's, a group's) | `inkWith(fn)` (`fn(el)` returns canvas strokes; `inkOf(els)` gathers them, each once) | `canvas/inksel.ts` |
 | React to drawings just drawn, written or dragged (a group taking in what lands in its frame) | `onInkPlaced(fn)` | `canvas/ink.ts` |
+| Where a new window goes | `spotBeside(from, w, h)`: made by an item (`from`: a card, the window it came from), the next slot in that item's lane, a column one `GAP` to its right filled downward (`canvas/placegeom.ts`, checked by `placegeom.check.ts`); `from` null: the middle of the view; then `nearestFree()`, on the 16px `GRID`. Widths come from `W` (S 256 / M 416 / L 460, clamped on phones). Saved rects always win: `saved ?? spotBeside(…)`. Outside bulk work and restore, the view pans to it if you were looking at `from`. Drags and resizes end on the grid (Alt: not). Tidy (`canvas/tidy.ts`) re-flows a card's lane (`lane(card)` in `graph.ts`: the windows it owns) on demand only | `canvas/canvas.ts` |
 | Windows made beside an item land somewhere else (inside the item's group) | `spawnIn(fn)` (`fn(from, w, h)` returns the spot or null; `spotBeside()` asks it) | `canvas/canvas.ts` |
 | An item whose empty space is canvas (a group's frame): pans in Hand mode, with the middle button or when locked; Shift+drag draws a selection box; a selection box picks it only when it holds all of it | class `frame` on the item | `canvas/nav.ts`, `canvas/select.ts` |
 
@@ -64,7 +65,7 @@ The app scales through these registration points. A new feature should plug into
 - Call `creatable()` if Claude should be able to create it with `canvas_create` (add the kind to that tool's `enum` in `Tools` in `internal/canvastools/canvastools.go`), with an `update` if Claude should be able to edit it with `canvas_update`.
 - Its × is `removeButton(label, also?)` from `canvas/window.ts`: it offers Undo instead of asking first, and runs `also` (stored data) only once Undo is gone. Don't add a per-kind delete confirm.
 - Windows get renaming, pinning (sidebar or screen) and full view from `makeWindow()`; don't rebuild these per kind. Anything that asks "where is this item on screen" should use `liveRect()` (handles pinned, floating and collapsed windows); `rect()` is the canvas geometry that gets saved.
-- Add a `--k-<kind>` color in `tokens.css` and one `[data-kind=<kind>]` entry in the kind map at the top of `canvas.css` (it colors windows, Ctrl+K rows, chips and minimap boxes alike). The tab's glyph is the kind's `referable` icon; don't add a per-kind `::before` rule.
+- Add a `--k-<kind>` color in `tokens.css` and one `[data-kind=<kind>]` entry in the kind map at the top of `canvas.css` (it colors Ctrl+K rows and minimap boxes; windows, tab glyphs and chips stay neutral). The tab's glyph is the kind's `referable` icon; don't add a per-kind `::before` rule.
 
 If you find yourself adding the new kind to a list in `canvas.ts`, the minimap, `main.ts` restore code or a CSS `:not(...)` selector, stop: that list should be a registry or a `data-kind` rule.
 

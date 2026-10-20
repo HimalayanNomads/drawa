@@ -7,7 +7,7 @@ import { imageBlock } from '../lib/blobs'
 import { persist } from '../lib/store'
 import { md, enhance } from '../lib/markdown'
 import { markChanges } from './plandiff'
-import { savedRect, spotBeside, changed, centerOn, type Rect } from '../canvas/canvas'
+import { savedRect, spotBeside, W, changed, centerOn, type Rect } from '../canvas/canvas'
 import { makeWindow } from '../canvas/window'
 import { link, savedPos, forget } from '../canvas/graph'
 import { setDrawing, clearInk } from '../canvas/ink'
@@ -63,7 +63,7 @@ function create(S: Session, key: string): Plan {
   }, 'closebtn')
   const { el, head } = makeWindow({
     kind: 'plan', cls: 'pnode', title: 'Plan', minW: 320, minH: 280, actions: [close],
-    rect: (savedPos['p:' + key] as Rect | undefined) ?? spotBeside(S.card, 560, 680, 150, -20), // beside the card (inside its group, if it's in one)
+    rect: (savedPos['p:' + key] as Rect | undefined) ?? spotBeside(S.card, W.L, 688), // in the card's lane (inside its group, if it's in one)
   })
   el.dataset.id = 'p:' + key // stable across reloads, so arrows and pins come back
   head.querySelector('.t')!.after(state)

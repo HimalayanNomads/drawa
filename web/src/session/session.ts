@@ -4,7 +4,7 @@
 import { make, ICON, iconButton, copyButton, project, ping, uuid, perFrame, EDITABLE, confirmBox } from '../lib/dom'
 import { api, post } from '../lib/api'
 import { persist, save, saveSoon, each } from '../lib/store'
-import { front, savedRect, nextColumn, centerOn, fit, byIds, type Rect, onCanvas } from '../canvas/canvas'
+import { front, savedRect, spotBeside, W, centerOn, fit, byIds, type Rect, onCanvas } from '../canvas/canvas'
 import { makeWindow, expand } from '../canvas/window'
 import { dropSession, redraw, link, itemLinks } from '../canvas/graph'
 import { clearInk } from '../canvas/ink'
@@ -208,7 +208,7 @@ function emptyState(S: Session) {
 }
 
 export function newSession(opts: { rect?: Rect; cid?: string; backend?: string } = {}) {
-  const r = opts.rect ?? nextColumn(Math.max(340, Math.min(460, innerWidth - 32)), 600) // phones: fits the screen
+  const r = opts.rect ?? spotBeside(null, W.L, 608)
   const close = iconButton(ICON.x, 'Close session', () => askClose(S), 'closebtn')
   // Claude Code's own resume list hides -p sessions, so this is how you open a card's session in a terminal
   const sidBtn = copyButton(() => S.sid ?? '', 'Copy session ID')

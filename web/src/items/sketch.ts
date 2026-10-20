@@ -5,7 +5,7 @@ import { $, make, ICON, iconButton, project, uuid } from '../lib/dom'
 import { persist, each } from '../lib/store'
 import { isDark, onTheme } from '../lib/theme'
 import { forget } from '../canvas/graph'
-import { items, savedRect, freeSpot, viewCenter, centerOn, changed, type Rect } from '../canvas/canvas'
+import { items, savedRect, spotBeside, W, centerOn, changed, type Rect } from '../canvas/canvas'
 import { makeWindow, removeButton } from '../canvas/window'
 import { referable } from '../canvas/refs'
 import { inkBox, fitInk } from '../canvas/ink'
@@ -37,10 +37,9 @@ const dark = isDark
 const nextName = () => `Whiteboard ${Math.max(0, ...items('sketch').map(n => Number(/^Whiteboard (\d+)$/.exec(n.querySelector('.t')?.textContent ?? '')?.[1] ?? 0))) + 1}`
 export function sketch(opts: { id?: string; title?: string; rect?: Rect; edit?: boolean } = {}) {
   const id = opts.id ?? uuid()
-  const c = viewCenter()
   const { el: node, body } = makeWindow({
     kind: 'sketch', cls: 'snode', title: opts.title ?? nextName(), minW: 220, minH: 160,
-    rect: opts.rect ?? freeSpot({ x: c.x - 210, y: c.y - 150, w: 420, h: 300 }),
+    rect: opts.rect ?? spotBeside(null, W.M, 304),
     actions: [
       iconButton(ICON.pencil, 'Edit whiteboard', () => edit(node)),
       removeButton('Delete whiteboard', n => forgetScene(n.dataset.id!)), // the drawing stays stored while Undo is offered
