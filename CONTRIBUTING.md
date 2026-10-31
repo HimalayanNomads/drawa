@@ -1,6 +1,6 @@
 # Contributing to Drawa
 
-Thanks for helping out. This page covers running Drawa from source and finding your way around the code. [`CLAUDE.md`](CLAUDE.md) holds the rules the codebase follows (where things go, the registries, styling and performance rules). Read it before a non-trivial change, whether you write the code yourself or an agent does.
+Thanks for helping out. This page covers running Drawa from source and finding your way around the code. [`CLAUDE.md`](CLAUDE.md) holds the rules the codebase follows (the checks before you finish, performance and the server), [`web/CLAUDE.md`](web/CLAUDE.md) the frontend's (where things go, the registries) and [`web/DESIGN.md`](web/DESIGN.md) its styling rules. Read them before a non-trivial change, whether you write the code yourself or an agent does.
 
 Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -38,22 +38,24 @@ An enhancement makes something Drawa already does better: faster, clearer, easie
 
 ## Development setup
 
-You need Go 1.22+, Node 20.19+ (or 22.12+) and [Claude Code](https://claude.com/claude-code) on `PATH`.
+You need Go 1.22+, Node 20.19+ (or 22.12+), [pnpm](https://pnpm.io/installation) (the version in `web/package.json`'s `packageManager`; pnpm switches to it on its own) and [Claude Code](https://claude.com/claude-code) on `PATH`.
 
 Work on your own fork (see [Making a change](#making-a-change)): only maintainers can push to this repository.
 
 ```sh
 git clone https://github.com/<your-username>/drawa.git
-cd drawa/web && npm install && npm run build
+cd drawa/web && pnpm install && pnpm run build
 cd .. && go run . /path/to/project
 ```
+
+`pnpm install` also turns on the pre-commit hook in `.githooks/`: it runs Biome on the frontend files you commit, fixing formatting and safe lint issues in files you staged whole (skip it once with `git commit --no-verify`). The same checks run on every pull request (`.github/workflows/checks.yml`).
 
 When run from source, the server rebuilds and restarts itself whenever a `.go` file changes. A build that fails to compile keeps the old server running.
 
 For hot reload of the UI:
 
 ```sh
-cd web && DRAWA_ROOT=/path/to/project npm run dev
+cd web && DRAWA_ROOT=/path/to/project pnpm run dev
 ```
 
 Open http://localhost:5173. This also builds and starts the Go server, unless one is already running on port 8765. It starts it with `DRAWA_DEV=1`, which makes the server trust the Vite dev origin (port 5173); without it the server refuses requests from that page. If you run the Go server yourself for dev, set `DRAWA_DEV=1` too.
@@ -93,14 +95,15 @@ sequenceDiagram
    Push the branch to your fork (`git push -u origin fix/short-name`) and open the pull request from there. Never work on your fork's `main`. When `main` moves on while you work, merge it in with `git fetch upstream && git merge upstream/main`.
 2. Keep one change per pull request. A bug fix doesn't need to bring a refactor along.
 3. Follow [`CLAUDE.md`](CLAUDE.md). A new feature plugs into the existing registries (`persist()`, `referable()`, `creatable()`...) instead of adding special cases. Go code uses the standard library only, and the frontend gets no new dependency for something a few lines can do.
-4. Update the docs in the same pull request when you change behavior, a shortcut or a setting (`README.md`), or add a folder or a registry (`CLAUDE.md`).
+4. Update the docs in the same pull request when you change behavior, a shortcut or a setting (`README.md`), or add a folder or a registry (`CLAUDE.md`, or `web/CLAUDE.md` for the frontend).
 5. Write commit messages as a short sentence in the imperative that says what changes, the way the history does: `Git window: say git isn't installed instead of offering git init`.
 
 ## Before you open a pull request
 
 ```sh
-(cd web && npm run build)   # tsc + Vite build, must pass with no new errors
-(cd web && for f in src/*/*.check.ts; do npx --yes tsx "$f"; done)   # pure-logic checks, e.g. the window-group geometry
+(cd web && pnpm run lint)    # Biome: formatting and lint (pnpm run fix applies the safe fixes)
+(cd web && pnpm run build)   # tsc + Vite build, must pass with no new errors
+(cd web && for f in $(find src -name '*.check.ts'); do pnpm dlx tsx "$f"; done)   # pure-logic checks, e.g. the window-group geometry
 go vet ./... && go test ./...
 ```
 
@@ -146,7 +149,7 @@ flowchart TB
   go <-- "stream-json · HTTP and events · JSON-RPC · MCP · subprocesses" --> tools
 ```
 
-Arrows inside the frontend show which way imports go. The rules for where code goes are in [`CLAUDE.md`](CLAUDE.md).
+Arrows inside the frontend show which way imports go. The rules for where code goes are in [`web/CLAUDE.md`](web/CLAUDE.md).
 
 ## License
 

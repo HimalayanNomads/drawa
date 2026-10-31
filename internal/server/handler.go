@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -19,8 +20,10 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"drawa/internal/config"
@@ -105,7 +108,7 @@ var getRoutes = map[string]routeFunc{
 		}
 		return ok(filesx.Get(p))
 	},
-	"/api/git":       func(q url.Values) (any, int, error) { return gitx.GitState(), 200, nil },
+	"/api/git":       gitRoute,
 	"/api/git/repos": func(q url.Values) (any, int, error) { return gitx.NonNil(gitx.Repos()), 200, nil },
 	"/api/git/diff": func(q url.Values) (any, int, error) {
 		p, err := need(q, "path")
@@ -121,10 +124,29 @@ var getRoutes = map[string]routeFunc{
 		}
 		return ok(gitx.GitShow(q.Get("repo"), h))
 	},
+	"/api/git/blob": func(q url.Values) (any, int, error) {
+		p, err := need(q, "path")
+		if err != nil {
+			return nil, 0, err
+		}
+		return ok(gitx.Blob(q.Get("repo"), q.Get("rev"), p, q.Get("top") == "1")) // top: a commit's paths, from the repo's top
+	},
+	"/api/gh/blob": func(q url.Values) (any, int, error) {
+		p, err := need(q, "path")
+		if err != nil {
+			return nil, 0, err
+		}
+		ref, err := need(q, "ref") // none would read the index, not the pull request's head
+		if err != nil {
+			return nil, 0, err
+		}
+		return ok(github.Blob(q.Get("repo"), ref, p))
+	},
 	"/api/files":     func(q url.Values) (any, int, error) { return filesx.Find(q.Get("q"), 40), 200, nil },
 	"/api/symbols":   symbolsRoute,
+	"/api/refs":      refsRoute,
 	"/api/meta":      func(q url.Values) (any, int, error) { return live.Meta(q.Get("backend")), 200, nil },
-	"/api/sessions":  func(q url.Values) (any, int, error) { return allSessions(), 200, nil },
+	"/api/sessions":  func(q url.Values) (any, int, error) { return allSessions(q.Get("q")), 200, nil },
 	"/api/agents":    func(q url.Values) (any, int, error) { return agents(), 200, nil },
 	"/api/prefs":     func(q url.Values) (any, int, error) { return prefsAnswer(prefs.Load()), 200, nil },
 	"/api/session":   sessionRoute,
@@ -185,27 +207,79 @@ func agents() []map[string]any {
 		}
 		sort.Strings(modes)
 		out = append(out, map[string]any{"name": name, "title": k.Title, "blurb": k.Blurb, "installed": err == nil, "install": k.Install,
-			"modes": modes, "canWrite": k.OneShot != nil, "canUnsend": k.Unsend, "resume": k.Resume})
+			"modes": modes, "canWrite": k.OneShot != nil, "canUnsend": k.Unsend, "resume": k.Resume, "sid": sidPattern(k), "noEffort": k.NoEffort, "textOnly": k.TextOnly})
 	}
 	return out
 }
 
-// allSessions is every backend's history list, newest first, each entry tagged with its backend.
-// ponytail: each list is its newest 50, and so is the merged one; paginate if needed.
-func allSessions() []sessions.Info {
-	out := []sessions.Info{}
-	for _, name := range live.Names() {
+// sidPattern is the shape of a backend's session ids, as a regex the page can use too ("": it takes none).
+func sidPattern(k live.Kind) string {
+	if k.Sid == nil {
+		return ""
+	}
+	return k.Sid.String()
+}
+
+// allSessions is every backend's history list, newest first, each entry tagged with its backend. With a query: the
+// sessions whose title or id has every word of it, from all of a backend's sessions when it can search them.
+// ponytail: each list is its newest sessions.MaxListed, and so is the merged one; paginate if needed.
+func allSessions(query string) []sessions.Info {
+	query = strings.TrimSpace(query)
+	// every backend at once: the ones that ask their CLI can each take seconds, which shouldn't add up
+	names := live.Names()
+	each := make([][]sessions.Info, len(names))
+	var wg sync.WaitGroup
+	for index, name := range names {
 		k, _ := live.Lookup(name)
 		if k.History == nil {
 			continue
 		}
-		for _, s := range k.History.List() {
-			s.Backend = name
-			out = append(out, s)
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			each[index] = historyOfBackend(name, k.History, query)
+		}()
+	}
+	wg.Wait()
+	out := []sessions.Info{}
+	for _, found := range each {
+		out = append(out, found...)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Mtime > out[j].Mtime })
-	return out[:min(len(out), 50)]
+	return out[:min(len(out), sessions.MaxListed)]
+}
+
+// historyOfBackend is historyOf tagged with the backend's name. It runs off the request's goroutine, which
+// net/http's recover doesn't reach: a backend that panics is left out of the list, not the server brought down.
+func historyOfBackend(name string, history live.History, query string) (found []sessions.Info) {
+	defer func() {
+		if failed := recover(); failed != nil {
+			log.Printf("%s history: %v\n%s", name, failed, debug.Stack())
+			found = nil
+		}
+	}()
+	for _, session := range historyOf(history, query) {
+		session.Backend = name // on a copy: what a backend returns may be its cache, which other requests share
+		found = append(found, session)
+	}
+	return found
+}
+
+// historyOf is a backend's sessions matching query ("" is its list).
+func historyOf(history live.History, query string) []sessions.Info {
+	if query == "" {
+		return history.List()
+	}
+	if searcher, ok := history.(live.Searcher); ok {
+		return searcher.Search(query)
+	}
+	matched := []sessions.Info{}
+	for _, s := range history.List() {
+		if sessions.Matches(s.Title+"\n"+s.ID, query) {
+			matched = append(matched, s)
+		}
+	}
+	return matched
 }
 
 // sessionRoute is one saved session (?id=, ?backend=, optionally one sub-agent's ?agent=).
@@ -329,7 +403,7 @@ func serveRaw(w http.ResponseWriter, r *http.Request, rel string) {
 	http.ServeContent(w, r, "", info.ModTime(), f)
 }
 
-var errNoUI = errors.New("UI not built: run `npm install && npm run build` in web/")
+var errNoUI = errors.New("UI not built: run `pnpm install && pnpm run build` in web/")
 
 func static(w http.ResponseWriter, r *http.Request) {
 	rel := strings.TrimPrefix(r.URL.Path, "/")
@@ -455,6 +529,13 @@ func doPOST(w http.ResponseWriter, r *http.Request) {
 			sendJSON(w, map[string]any{"prefs": p}, 200)
 		}
 		return
+	case "/api/file":
+		if err := filesx.Save(str(body["path"]), str(body["base"]), str(body["text"])); err != nil {
+			sendJSON(w, map[string]any{"error": err.Error()}, saveStatus(err))
+		} else {
+			sendJSON(w, map[string]any{"ok": true}, 200)
+		}
+		return
 	case "/api/git":
 		out, err := gitx.GitOp(body)
 		if err != nil {
@@ -492,4 +573,37 @@ func restartNow(w http.ResponseWriter) {
 		time.Sleep(300 * time.Millisecond) // let the answer reach the page first
 		update.Restart()
 	}()
+}
+
+// saveStatus: 409 tells the page its copy is stale (it then checks whether its save landed after all); 403 is a
+// file it may not write; 404 one that's gone; 413 text too big to open again; anything else went wrong on the way.
+func saveStatus(err error) int {
+	switch {
+	case errors.Is(err, filesx.ErrChanged):
+		return 409
+	case errors.Is(err, config.ErrOutside), errors.Is(err, filesx.ErrReadOnly), errors.Is(err, os.ErrPermission):
+		return 403
+	case errors.Is(err, os.ErrNotExist):
+		return 404 // deleted since it was opened
+	case errors.Is(err, filesx.ErrTooBig):
+		return 413
+	}
+	return 500
+}
+
+// refsRoute is where a name is used; more: the list stops before the last of them.
+func refsRoute(q url.Values) (any, int, error) {
+	refs, more, outside, err := gitx.Refs(q.Get("repo"), q.Get("name"))
+	if err != nil {
+		return nil, 0, err
+	}
+	return map[string]any{"refs": refs, "more": more, "outside": outside}, 200, nil
+}
+
+// gitRoute is the shared git status; fresh=1 (the Git window's refresh button) reads it all again first.
+func gitRoute(q url.Values) (any, int, error) {
+	if q.Get("fresh") == "1" {
+		gitx.Fresh()
+	}
+	return gitx.GitState(), 200, nil
 }

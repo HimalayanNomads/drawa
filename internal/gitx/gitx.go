@@ -19,6 +19,7 @@ type Opts struct {
 	Timeout time.Duration
 	Stdin   string
 	Repo    string // the repo git runs in: "" for Root, else one of Nested (checked by repoDir first)
+	Env     []string
 }
 
 // Git runs git in the project; returns (ok, output). Paths always come after `--` (never read as options).
@@ -32,6 +33,7 @@ func GitOpts(o Opts, args ...string) (bool, string) {
 		return false, err.Error()
 	}
 	env, argv := command(o.Repo, args)
+	env = append(env, o.Env...)
 	r, err := procx.RunEnv(o.Timeout, o.Stdin, env, argv...)
 	if err != nil {
 		return false, err.Error()
@@ -90,10 +92,7 @@ func GitDiff(repo, rel string, staged bool) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if rel, err = rootRel(rel); err != nil {
-		return nil, err
-	}
-	if rel, err = inRepo(repo, rel); err != nil {
+	if rel, err = pathIn(repo, rel, isWorktree(repo)); err != nil {
 		return nil, err
 	}
 	args := []string{"diff"}
@@ -188,12 +187,9 @@ func GitOp(body map[string]any) (map[string]any, error) {
 			}
 		}
 	}
+	wt := isWorktree(repo)
 	for i, p := range paths {
-		rel, err := rootRel(p)
-		if err != nil {
-			return nil, err
-		}
-		if paths[i], err = inRepo(repo, rel); err != nil {
+		if paths[i], err = pathIn(repo, p, wt); err != nil {
 			return nil, err
 		}
 	}
@@ -213,6 +209,21 @@ func GitOp(body map[string]any) (map[string]any, error) {
 		} else {
 			ok, out = git(Opts{}, "reset", "-q", "--", ".")
 		}
+	case "discard": // git restore: a Changes row back to what's staged (or HEAD); a Staged row, and its edits, to HEAD
+		if len(paths) == 0 {
+			return map[string]any{"ok": false, "out": "Name the files to discard."}, nil
+		}
+		staged, _ := body["staged"].(bool)
+		for _, p := range paths {
+			if why := undiscardable(repo, p, staged); why != "" {
+				return map[string]any{"ok": false, "out": why}, nil
+			}
+		}
+		args := []string{"restore"}
+		if staged {
+			args = append(args, "--staged", "--worktree", "--source=HEAD")
+		}
+		ok, out = git(Opts{}, append(append(args, "--"), paths...)...)
 	case "commit":
 		msg, _ := body["message"].(string)
 		if msg = strings.TrimSpace(msg); msg == "" {
@@ -231,16 +242,39 @@ func GitOp(body map[string]any) (map[string]any, error) {
 			return nil, ErrNoRepo // a nested repo is one already
 		}
 		ok, out = git(Opts{}, "init")
+	case "worktree-remove":
+		w, found := worktreeOf(repo)
+		if !found { // Root's repo and nested ones aren't linked worktrees
+			return nil, ErrNoRepo
+		}
+		if w.locked {
+			return nil, errors.New("this worktree is locked: unlock it with git worktree unlock first")
+		}
+		args := []string{"worktree", "remove"}
+		if force, _ := body["force"].(bool); force {
+			args = append(args, "--force")
+		}
+		// from the main repo: git won't remove the worktree it runs in. The branch stays; git's refusal (changes,
+		// untracked files) is the reply as it is, with dirty set (read in English, whatever the user's locale)
+		ok, out = GitOpts(Opts{Repo: w.main, Env: []string{"LC_ALL=C"}}, append(args, Path(repo))...)
+		forgetWorktrees()
+		if !ok && strings.Contains(out, "contains modified or untracked files") {
+			return map[string]any{"ok": false, "out": tail(out), "dirty": true}, nil
+		}
 	case "message":
 		backend, _ := body["backend"].(string)
 		return GitMessage(repo, backend), nil
 	default:
 		return map[string]any{"ok": false, "out": "unknown op " + op}, nil
 	}
+	return map[string]any{"ok": ok, "out": tail(out)}, nil
+}
+
+func tail(out string) string {
 	if len(out) > 4000 {
-		out = out[len(out)-4000:]
+		return out[len(out)-4000:]
 	}
-	return map[string]any{"ok": ok, "out": out}, nil
+	return out
 }
 
 // rootRel checks rel is inside the project and returns it relative to Root: what git gets, never the raw input (git
@@ -259,4 +293,28 @@ func rootRel(rel string) (string, error) {
 		return "", config.ErrOutside // "../x" can resolve back inside through a link, but git would take it literally
 	}
 	return r, nil
+}
+
+// undiscardable says why discarding p (relative to repo's folder) would lose more than the one file's edits, or "".
+// Only single files: a folder would restore everything under it, and restoring from HEAD deletes what HEAD doesn't
+// have, from disk too (the page offers neither, but it isn't the only check).
+func undiscardable(repo, p string, staged bool) string {
+	spec := ":./" + filepath.ToSlash(p) // the index: an unstaged discard restores from it
+	if staged {
+		spec = "HEAD:./" + filepath.ToSlash(p)
+	}
+	if ok, kind := GitOpts(Opts{Repo: repo}, "cat-file", "-t", spec); !ok || kind != "blob" {
+		where := "what's staged"
+		if staged {
+			where = "the last commit"
+		}
+		return p + " isn't a file in " + where + ": discard files one at a time, and unstage a new file instead."
+	}
+	// a staged deletion with a new file put at the same path: restoring HEAD's would overwrite that file
+	if inIndex, _ := GitOpts(Opts{Repo: repo}, "cat-file", "-e", ":./"+filepath.ToSlash(p)); staged && !inIndex {
+		if _, err := os.Lstat(filepath.Join(Path(repo), p)); err == nil {
+			return p + " was deleted in what's staged, and a new file is there now: discarding would replace it with the last commit's. Move the new file first."
+		}
+	}
+	return ""
 }

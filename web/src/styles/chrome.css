@@ -23,14 +23,14 @@
 /* phones: the right group is a menu under the ⋯ button */
 @media (max-width:560px){
   #btn-more{display:inline-grid;margin-left:auto;width:40px;height:40px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-box)}
-  #bar #bar-more{position:fixed;top:64px;right:12px;display:none;flex-direction:column;align-items:stretch;height:auto;min-width:200px;padding:6px;box-shadow:var(--shadow-lift)}
+  #bar #bar-more{position:fixed;top:var(--below-bar);right:12px;display:none;flex-direction:column;align-items:stretch;height:auto;min-width:200px;padding:6px;box-shadow:var(--shadow-lift)}
   #bar #bar-more.open{display:flex;animation:enter .15s var(--ease)}
   #bar #bar-more .icon{display:flex;justify-content:flex-start;gap:8px;width:auto;padding:0 10px;color:var(--ink)}
   #bar #bar-more .icon::after{content:attr(aria-label);display:inline;position:static;font-size:13px;opacity:1} /* an icon alone doesn't say what it does in a list */
 }
 @media (max-width:340px){#bar{gap:4px}#bar .icon{width:26px}} /* the smallest phones: tighter, rather than scrolling */
 
-#inkbar{top:64px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:4px;padding:6px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-box);box-shadow:var(--shadow);animation:enter .2s var(--ease)}
+#inkbar{top:var(--below-bar);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:4px;padding:6px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-box);box-shadow:var(--shadow);animation:enter .2s var(--ease)}
 #inkbar .sep{margin:0 4px}
 #inkbar .sw{width:26px;height:26px;border-radius:50%;border:2px solid transparent;background:var(--c);box-shadow:inset 0 0 0 2px var(--bg)}
 #inkbar .sw.on{border-color:var(--c)}
@@ -39,7 +39,7 @@
 #inkbar .sz.on,#inkbar .sz:hover{background:var(--hover)}
 #inkbar .icon.on{background:var(--sel);color:var(--accent-text)}
 
-#settings{top:64px;right:12px;width:360px;max-height:calc(100dvh - 76px);overflow:auto;padding:4px 16px 12px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-box);box-shadow:var(--shadow-lift);font-size:12.5px;animation:enter .18s var(--ease)}
+#settings{top:var(--below-bar);right:12px;width:360px;max-height:calc(100dvh - var(--below-bar) - 12px);overflow:auto;padding:4px 16px 12px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-box);box-shadow:var(--shadow-lift);font-size:12.5px;animation:enter .18s var(--ease)}
 #settings section{display:grid;grid-template-columns:88px minmax(0,1fr);align-items:center;gap:8px 14px;padding:12px 0;border-bottom:1px solid var(--line)}
 #settings h3{grid-column:1/-1;margin:0 0 2px;font-size:12.5px;font-weight:600;color:var(--ink)}
 #settings label{font-size:12.5px;color:var(--muted)}
@@ -77,7 +77,11 @@
 /* a state that lasts (another tab owns the canvas, storage full, a new version): information, not an error */
 .toast.notice{flex-wrap:wrap;row-gap:6px;color:var(--ink)}
 .toast.notice>span{flex:1 1 220px}
-.toast.undo{flex-wrap:nowrap}.toast.undo>span{flex:none} /* "Deleted · Undo": one short line */
+.toast.completion{max-width:100%}
+.toast.completion>span{min-width:0;overflow-wrap:anywhere}
+.toast.undo{flex-wrap:nowrap;max-width:100%}
+/* "Deleted · Undo": one line; a long window title ("Moved out of …") is cut short so Undo stays in the toast */
+.toast.undo>span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .toast .btn{flex:none}
 #conn i{width:8px;height:8px;border-radius:50%;flex:none}
 #conn[data-state=down]{color:var(--danger);border-color:color-mix(in oklab,var(--danger) 45%,var(--line))}

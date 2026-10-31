@@ -67,8 +67,16 @@
     <label for="symbols">Symbols</label>
     <select id="symbols"></select>
     <p class="where" id="symbols-status"></p>
+    <label for="vim">Motions</label>
+    <select id="vim"></select>
   </section>
-  <p class="saved">Appearance and symbols sync through <code>~/.drawa/config.json</code>, for every project. Fonts and the send key stay in this browser.</p>
+  <section>
+    <h3>Notifications</h3>
+    <label for="completion">Upon completion</label>
+    <select id="completion" aria-label="Upon completion" aria-describedby="completion-status"></select>
+    <p class="where" id="completion-status">Show alerts uses a toast while you're here and a browser notification while you're away, if allowed. Play sound is not available yet. Question, approval and plan alerts stay on.</p>
+  </section>
+  <p class="saved">Appearance, symbols, Vim motions and completion alerts sync through <code>~/.drawa/config.json</code>, for every project. Fonts and the send key stay in this browser.</p>
 </div>
 
 <div id="inkbar" class="float" hidden role="toolbar" aria-label="Drawing tools">
@@ -92,23 +100,32 @@
   <button data-ink="arrow" data-key="A" class="icon" title="Arrow between two items: press on one, release on another (A)" aria-label="Arrow between items"><svg viewBox="0 0 16 16"><path d="M2.5 13.5 13 3M7.5 3H13v5.5"/></svg></button>
   <button data-ink="erase" data-key="E" class="icon" title="Eraser (E)" aria-label="Eraser"><svg viewBox="0 0 16 16"><path d="M6 13.5h7.5M9.5 2.8l3.7 3.7-6.9 6.9H3.4L2 12l7.5-9.2zM6.2 6.3l3.7 3.7"/></svg></button>
   <button data-ink="undo" class="icon" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 16 16"><path d="M5.5 4 2.5 7l3 3M2.5 7h7a4 4 0 0 1 0 8h-2"/></svg></button>
+  <button data-ink="redo" class="icon" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" aria-label="Redo"><svg viewBox="0 0 16 16"><path d="M10.5 4l3 3-3 3M13.5 7h-7a4 4 0 0 0 0 8h2"/></svg></button>
   <button data-ink="clear" class="btn" title="Erase everything">Clear</button>
   <button data-ink="done" class="btn primary" title="Stop drawing (D or Esc)">Done</button>
 </div>
 
-<aside id="drawer" class="panel" hidden aria-label="History and files">
-  <div class="bar tabs">
-    <div class="seg"><button data-l="sessions" class="on">History</button><button data-l="tree">Files</button></div>
+<aside id="drawer" class="panel" hidden aria-labelledby="dtitle">
+  <div class="bar dbar">
+    <h2 id="dtitle">History</h2>
     <button id="refresh" class="icon" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg></button>
-    <button id="dclose" class="icon" title="Close (Esc or Shift+H)" aria-label="Close history and files"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+    <button id="dclose" class="icon" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
   </div>
-  <div id="sessions" class="pane"></div>
-  <ul id="tree" class="pane" hidden></ul>
+  <div id="history" class="pane">
+    <input id="sessfind" class="drawerfind" type="search" placeholder="Search by name, or paste a session ID" aria-label="Search sessions by name or ID" autocomplete="off" spellcheck="false">
+    <div id="sessions"></div>
+  </div>
+  <div id="files" class="pane" hidden>
+    <input id="filefind" class="drawerfind" type="search" placeholder="Search files by name" aria-label="Search files by name" autocomplete="off" spellcheck="false">
+    <div id="filehits" hidden></div>
+    <ul id="tree"></ul>
+  </div>
 </aside>
 
 <aside id="inspector" class="panel" hidden aria-label="File inspector">
   <div class="bar">
     <span id="ipath" class="path"></span>
+    <button id="iedit" class="btn" title="Edit this file in its window on the canvas">Edit</button>
     <button id="iclose" class="icon" aria-label="Close inspector" title="Close (Esc)"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
   </div>
   <div class="bar tabs"><div class="seg"><button data-r="changes" class="on">Changes <span id="nchg" class="count"></span></button><button data-r="viewer">File</button></div><button id="foldall" class="btn" title="Collapse or expand every diff">Collapse all</button></div>
