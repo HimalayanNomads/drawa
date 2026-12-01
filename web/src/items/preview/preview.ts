@@ -76,7 +76,8 @@ async function htmlView(path: string, text: string) {
     try {
       const u = s ? new URL(s, dir) : null,
         p = u?.origin === 'http://p' ? decodeURIComponent(u.pathname.slice(1)) : '';
-      return p.startsWith(folder) && ext.test(p) ? p : ''; // the URL parser already folded away any ../
+      // the parser folds away ../ but not an encoded %2F..%2F, which only shows up once decoded
+      return p.startsWith(folder) && !/(^|\/)\.\.(\/|$)/.test(p) && ext.test(p) ? p : '';
     } catch {
       return ''; // a stray % in the path: left as written
     }
