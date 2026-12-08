@@ -27,9 +27,11 @@ import (
 // terminal windows' (internal/term, web/src/items/terminal): a font list ("" = an installed Nerd Font, else the code
 // font), a size in px, the cursor's shape, the shell new ones start ("" = $SHELL; else one listed in /etc/shells),
 // and whether what runs in one may set the clipboard (OSC 52: any output can carry it, a file you cat included, so
-// it's "off" until you turn it on).
+// it's "off" until you turn it on). "scratchpadDblclick": "edit" opens a scratchpad's editor on a double-click of
+// its text, "off" leaves that to the pencil button.
 var Defaults = map[string]any{"ui": "full", "theme": "system", "lightScheme": "claude-light", "darkScheme": "claude-dark", "symbols": "auto", "vim": "off", "completion": "toast",
-	"terminalFont": "", "terminalFontSize": "13", "terminalCursor": "block", "terminalShell": "", "terminalClipboard": "off"}
+	"terminalFont": "", "terminalFontSize": "13", "terminalCursor": "block", "terminalShell": "", "terminalClipboard": "off",
+	"scratchpadDblclick": "edit"}
 
 // checks say which values each setting may take. A scheme is only checked for shape: the page falls back to the
 // first scheme when the file names one it doesn't have, so the list of schemes lives in one place.
@@ -48,6 +50,8 @@ var checks = map[string]func(string) bool{
 	"terminalCursor":    oneOf("block", "bar", "underline"),
 	"terminalClipboard": oneOf("off", "on"),
 	"terminalShell":     func(s string) bool { return s == "" || slices.Contains(Shells(), s) },
+
+	"scratchpadDblclick": oneOf("edit", "off"),
 }
 
 // fontRe is a CSS font list as people write one: names, quotes and commas (nothing that could end the property).

@@ -21,6 +21,7 @@ export interface Prefs {
   terminalCursor: TerminalCursor;
   terminalShell: string; // the shell new terminals start: '' for $SHELL, else one from /etc/shells
   terminalClipboard: 'off' | 'on'; // whether a terminal's programs may set the clipboard (OSC 52)
+  scratchpadDblclick: 'edit' | 'off'; // items/doc.ts: double-clicking a scratchpad's text opens its editor, or not
 }
 const DEFAULTS: Prefs = {
   ui: 'full',
@@ -35,6 +36,7 @@ const DEFAULTS: Prefs = {
   terminalCursor: TerminalCursor.Block,
   terminalShell: '',
   terminalClipboard: 'off',
+  scratchpadDblclick: 'edit',
 };
 const KEY = 'drawa:prefs';
 /** A JSON value from localStorage, or null when it's missing or doesn't parse. */
