@@ -1,5 +1,5 @@
 // Docs: Markdown windows on the canvas. Rendered like a reply (headings, lists, code blocks with copy and pin,
-// Mermaid diagrams, GitHub callouts); the pencil or a double-click edits the source, Ctrl/Cmd+Enter or Esc shows
+// Mermaid diagrams, GitHub callouts); the pencil or a double-click (unless turned off in Settings) edits the source, Ctrl/Cmd+Enter or Esc shows
 // it again (with Vim motions on: :q). The source is edited in the same editor as files (lib/codeedit.ts, loaded on
 // first edit), kept as you type. S or the toolbar's Scratchpad makes one in view; Claude makes and edits them with
 // canvas_create / canvas_update (kind "doc").
@@ -11,9 +11,10 @@ import { creatable } from '../canvas/core/tools';
 import { changed, viewCenter } from '../canvas/core/view';
 import { makeWindow, removeButton, winTitle } from '../canvas/core/window';
 import type { Editor } from '../lib/codeedit';
-import { ICON, iconButton, make, pressed, toast, truncate, uuid } from '../lib/dom';
+import { $, ICON, iconButton, make, pressed, toast, truncate, uuid } from '../lib/dom';
 import { enhance, md } from '../lib/markdown';
-import { onPrefs, prefs } from '../lib/prefs';
+import { onPrefs, prefs, setPrefs } from '../lib/prefs';
+import { segmented } from '../lib/select';
 import { each, persist } from '../lib/store';
 import { onTheme } from '../lib/theme';
 
@@ -172,6 +173,7 @@ export function docWindow(o: { id?: string; title?: string; text?: string; rect?
     }
   };
   view.addEventListener('dblclick', e => {
+    if (prefs().scratchpadDblclick === 'off') return;
     if (!(e.target as Element).closest('a, button, .codeblock, .mermaid')) toggle(true);
   }); // a diagram's click zooms
   box.addEventListener('keydown', e => e.stopPropagation()); // typing isn't a canvas shortcut
@@ -197,6 +199,24 @@ onTheme(() =>
     .filter(doc => shown.has(doc))
     .forEach(render),
 );
+
+// the Settings panel's control
+const dblSel = $<HTMLSelectElement>('#scratchpad-dblclick');
+dblSel.replaceChildren(
+  ...(
+    [
+      ['edit', 'Edits it'],
+      ['off', 'Does nothing'],
+    ] as const
+  ).map(([value, textContent]) => Object.assign(document.createElement('option'), { value, textContent })),
+);
+dblSel.onchange = () => setPrefs({ scratchpadDblclick: dblSel.value === 'off' ? 'off' : 'edit' });
+segmented(dblSel);
+const syncDblPick = () => {
+  dblSel.value = prefs().scratchpadDblclick;
+};
+onPrefs(syncDblPick);
+syncDblPick();
 
 creatable('doc', {
   size: () => ({ w: 420, h: 360 }),
