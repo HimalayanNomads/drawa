@@ -1,5 +1,5 @@
-// Package uploads handles PDF and document attachments: validation, temporary storage,
-// and cleanup of session upload directories.
+// Package uploads handles attachments kept on disk: PDFs for agents that read them from a path,
+// and files too big to send inside a message. It covers validation, storage per card and cleanup.
 package uploads
 
 import (
@@ -19,6 +19,9 @@ import (
 
 // MaxSize is the maximum allowed size for an uploaded PDF (3.5MB, matching the image cap).
 const MaxSize = 3_500_000
+
+// MaxFile is the cap for a file kept on disk for the agent to read (SaveFile).
+const MaxFile = 50_000_000
 
 // MaxAge is the retention duration for uploads: files older than this are swept.
 const MaxAge = 72 * time.Hour
@@ -47,23 +50,24 @@ func baseDir() string {
 	return dirFn()
 }
 
-// SanitizeName strips directories, path traversal, unsafe characters, and length excesses,
-// ensuring the returned file name has a safe base and a .pdf extension.
-func SanitizeName(title string) string {
+// safeBase strips directories, path traversal and unsafe characters from a file name.
+func safeBase(title string) string {
 	// Browsers send a bare file name, but a name can still carry either separator (\ or /).
 	// Normalize \ to / and use path (not filepath) so extracting the last element is OS-independent.
 	clean := strings.ReplaceAll(strings.TrimSpace(title), "\\", "/")
-	var base string
 	if strings.HasSuffix(clean, "/") {
-		base = ""
-	} else {
-		base = path.Base(path.Clean(clean))
+		return ""
 	}
-	base = strings.TrimSpace(base)
+	base := strings.TrimSpace(path.Base(path.Clean(clean)))
 	base = safeChars.ReplaceAllString(base, "_")
-	base = strings.TrimLeft(base, "._-")
-	lower := strings.ToLower(base)
-	if strings.HasSuffix(lower, ".pdf") {
+	return strings.TrimLeft(base, "._-")
+}
+
+// SanitizeName strips directories, path traversal, unsafe characters, and length excesses,
+// ensuring the returned file name has a safe base and a .pdf extension.
+func SanitizeName(title string) string {
+	base := safeBase(title)
+	if strings.HasSuffix(strings.ToLower(base), ".pdf") {
 		base = base[:len(base)-4]
 	}
 	if len(base) > 64 {
@@ -75,11 +79,27 @@ func SanitizeName(title string) string {
 	return base + ".pdf"
 }
 
+// sanitizeFile is SanitizeName for any file: it keeps a short extension and shortens the rest.
+func sanitizeFile(title string) string {
+	base := safeBase(title)
+	ext := path.Ext(base)
+	if len(ext) > 16 {
+		ext = ""
+	}
+	stem := strings.TrimSuffix(base, ext)
+	if len(stem) > 64 {
+		stem = stem[:64]
+	}
+	if stem == "" {
+		stem = "file"
+	}
+	return stem + ext
+}
+
 // sessionRe validates that a session ID consists of safe characters and cannot escape BaseDir.
 var sessionRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
-// Save validates the PDF magic header and size, sanitizes the name, prefixes random bytes,
-// creates the session directory (0700) and file (0600), and writes the bytes without overwriting.
+// Save validates the PDF magic header and size, sanitizes the name and writes it (see write).
 func Save(sessionID, title string, data []byte) (string, error) {
 	if !sessionRe.MatchString(sessionID) {
 		return "", fmt.Errorf("invalid session id: %q", sessionID)
@@ -94,7 +114,26 @@ func Save(sessionID, title string, data []byte) (string, error) {
 		return "", errors.New("file is not a PDF (missing %PDF- header)")
 	}
 
-	safe := SanitizeName(title)
+	return write(sessionID, SanitizeName(title), data)
+}
+
+// SaveFile keeps any file up to MaxFile in the card's uploads folder and returns its path.
+func SaveFile(sessionID, name string, data []byte) (string, error) {
+	if !sessionRe.MatchString(sessionID) {
+		return "", fmt.Errorf("invalid session id: %q", sessionID)
+	}
+	if len(data) == 0 {
+		return "", errors.New("empty file")
+	}
+	if len(data) > MaxFile {
+		return "", fmt.Errorf("file is over 50MB (%d bytes)", len(data))
+	}
+	return write(sessionID, sanitizeFile(name), data)
+}
+
+// write prefixes random bytes to safe, creates the session directory (0700) and file (0600),
+// and writes the bytes without overwriting.
+func write(sessionID, safe string, data []byte) (string, error) {
 	randBytes := make([]byte, 4)
 	if _, err := rand.Read(randBytes); err != nil {
 		return "", err
