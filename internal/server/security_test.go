@@ -83,6 +83,9 @@ func TestBrowserGuards(t *testing.T) {
 		{"JSON POST", "POST", "/api/images", "application/json", "", `{"data":""}`, 200},
 		{"send, flag as sid", "POST", "/api/send", "application/json", "", `{` + cid + `,"sid":"--help"}`, 400},
 		{"send, flag as model", "POST", "/api/send", "application/json", "", `{` + cid + `,"model":"-p"}`, 400},
+		{"form-style upload", "POST", "/api/upload", "text/plain;charset=UTF-8", "", `{` + cid + `,"data":"eA=="}`, 415},
+		{"upload, bad card", "POST", "/api/upload", "application/json", "", `{"cid":"../x","name":"a.svg","data":"eA=="}`, 400},
+		{"upload, bad base64", "POST", "/api/upload", "application/json", "", `{` + cid + `,"name":"a.svg","data":"%%"}`, 400},
 		{"cross-site GET", "GET", "/api/gh", "", "cross-site", "", 403},
 		{"same-origin GET", "GET", "/api/info", "", "same-origin", "", 200},
 	}

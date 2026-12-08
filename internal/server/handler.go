@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +37,7 @@ import (
 	"drawa/internal/sessions"
 	"drawa/internal/symbols"
 	"drawa/internal/update"
+	"drawa/internal/uploads"
 	"drawa/internal/webassets"
 )
 
@@ -470,6 +472,12 @@ func readAsset(rel string) ([]byte, time.Time, error) {
 // maxBody caps a POST body (a pasted image, base64, is the biggest thing the page sends).
 const maxBody = 25 << 20
 
+// uploadBody fits uploads.MaxFile as base64 (4/3 of it) plus the JSON around it
+const uploadBody = 70 << 20
+
+// uploading lets one upload run at a time: each briefly holds a few times its size in memory
+var uploading = make(chan struct{}, 1)
+
 // Any website you visit can POST to localhost; only accept our own page (Origin) on our own host (DNS rebinding).
 func doPOST(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(r.URL.Path, "/")
@@ -493,7 +501,13 @@ func doPOST(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "", http.StatusUnsupportedMediaType)
 		return
 	}
-	raw, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	limit := int64(maxBody)
+	if r.URL.Path == "/api/upload" {
+		limit = uploadBody
+		uploading <- struct{}{}
+		defer func() { <-uploading }()
+	}
+	raw, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	var body map[string]any
 	if json.Unmarshal(raw, &body) != nil {
 		body = map[string]any{}
@@ -508,6 +522,9 @@ func doPOST(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/api/images":
 		sendJSON(w, images.Save(str(body["data"])), 200)
+		return
+	case "/api/upload":
+		saveUpload(w, body)
 		return
 	case "/api/gh":
 		sendJSON(w, github.Op(body), 200)
@@ -610,4 +627,24 @@ func gitRoute(q url.Values) (any, int, error) {
 		gitx.Fresh()
 	}
 	return gitx.GitState(), 200, nil
+}
+
+// saveUpload keeps a file too big to send inside a message in the card's uploads folder; the message carries its path.
+func saveUpload(w http.ResponseWriter, body map[string]any) {
+	cid := str(body["cid"])
+	if !config.UUIDRe.MatchString(cid) {
+		sendJSON(w, map[string]any{"error": "bad card id"}, 400)
+		return
+	}
+	data, err := base64.StdEncoding.DecodeString(str(body["data"]))
+	if err != nil {
+		sendJSON(w, map[string]any{"error": "bad file data"}, 400)
+		return
+	}
+	saved, err := uploads.SaveFile(cid, str(body["name"]), data)
+	if err != nil {
+		sendJSON(w, map[string]any{"error": err.Error()}, 400)
+		return
+	}
+	sendJSON(w, map[string]any{"path": saved}, 200)
 }

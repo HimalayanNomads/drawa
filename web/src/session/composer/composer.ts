@@ -168,7 +168,7 @@ export function composer(S: Session, body: HTMLElement) {
         for (const ref of await pdfRefs(pdfFiles, existingBytes)) addRef(S, ref);
       }
     }
-    for (const ref of await textRefs([...failed, ...rest])) addRef(S, ref);
+    for (const ref of await textRefs([...failed, ...rest], S.cid)) addRef(S, ref);
   };
   ta.addEventListener('paste', e => {
     const files = [...(e.clipboardData?.files ?? [])];

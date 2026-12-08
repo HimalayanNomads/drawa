@@ -461,3 +461,45 @@ func TestValidateContent(t *testing.T) {
 		t.Errorf("ValidateContent wrote files to disk: %d entries", len(entries))
 	}
 }
+
+func TestSaveFile(t *testing.T) {
+	base := setTestDir(t)
+	big := bytes.Repeat([]byte("<path d=\"M0 0\"/>"), 20_000) // 320KB, the size text attachments used to refuse
+	got, err := SaveFile("card-1", "../../Plans switcher.svg", big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(got) != filepath.Join(base, "card-1") || !strings.HasSuffix(got, "-Plans_switcher.svg") {
+		t.Errorf("saved at %q", got)
+	}
+	if data, _ := os.ReadFile(got); !bytes.Equal(data, big) {
+		t.Error("contents differ")
+	}
+	for _, c := range []struct {
+		name, sid string
+		data      []byte
+	}{
+		{"bad session", "../x", big},
+		{"empty", "card-1", nil},
+		{"over MaxFile", "card-1", make([]byte, MaxFile+1)},
+	} {
+		if _, err := SaveFile(c.sid, "a.txt", c.data); err == nil {
+			t.Errorf("%s: saved", c.name)
+		}
+	}
+}
+
+func TestSanitizeFile(t *testing.T) {
+	for in, want := range map[string]string{
+		"diagram.svg":                          "diagram.svg",
+		`C:\Users\x\notes.md`:                  "notes.md",
+		"...":                                  "file",
+		".env":                                 "env",
+		"a" + strings.Repeat("b", 80) + ".log": "a" + strings.Repeat("b", 63) + ".log",
+		"x." + strings.Repeat("y", 20):         "x." + strings.Repeat("y", 20),
+	} {
+		if got := sanitizeFile(in); got != want {
+			t.Errorf("sanitizeFile(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
