@@ -125,7 +125,8 @@
 .card .refs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}
 .card .dock .chip{border-color:transparent;background:var(--hover)} /* the message field stays the dock's one box */
 .chip{display:inline-flex;align-items:center;max-width:100%;height:26px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--bg);font-size:12px;overflow:hidden}
-.chip>button:first-child{height:100%;padding:0 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.chip>button:first-child,.chip>.label{height:100%;padding:0 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.chip>.label{display:inline-block;line-height:24px;cursor:default}
 .chip>button:first-child:hover{background:var(--hover)}
 .chip .x{width:24px;height:100%;color:var(--muted);border-left:1px solid var(--line)}
 .chip .x:hover{color:var(--danger);background:var(--hover)}
@@ -183,6 +184,8 @@ summary .jump:hover{background:var(--sel)}
 .io pre{margin:0;padding:10px 12px;max-height:280px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.55;color:var(--ink-2)}
 .io pre+pre{border-top:1px solid var(--line)}
 .io pre::before{content:attr(data-l);display:block;margin-bottom:4px;font:500 11px var(--sans);color:var(--muted)}
+.io pre.term::before{content:none} /* a shell command: prompt and output in one block, no Input/Output labels */
+.tcmd-note{color:var(--muted)}
 
 /* shell mode: your own commands, with output */
 .shell{margin:10px 0;border:1px solid var(--line);border-radius:var(--r-box);background:var(--code);overflow:hidden}

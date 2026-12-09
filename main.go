@@ -41,7 +41,9 @@ import (
 	"drawa/internal/qr"
 	"drawa/internal/remote"
 	"drawa/internal/server"
+	"drawa/internal/term"
 	"drawa/internal/update"
+	"drawa/internal/uploads"
 	"drawa/internal/webassets"
 )
 
@@ -236,6 +238,7 @@ func restartOnChange() {
 		}
 		fmt.Println("server changed, restarting")
 		live.KillAll() // exec would orphan them; the page resumes each session on its next message
+		term.CloseAll()
 		exe, err := filepath.Abs(binPath)
 		if err != nil {
 			continue
@@ -350,9 +353,16 @@ func main() {
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		<-sig
 		live.KillAll()
+		term.CloseAll()
 		os.Exit(130)
 	}()
 	go live.Reap()
+	go func() {
+		_ = uploads.SweepOlderThan(uploads.MaxAge)
+		for range time.Tick(uploads.SweepEvery) {
+			_ = uploads.SweepOlderThan(uploads.MaxAge)
+		}
+	}()
 	url := fmt.Sprintf("http://127.0.0.1:%d", config.Port)
 	addr := fmt.Sprintf("127.0.0.1:%d", config.Port) // localhost only unless --net: this endpoint runs Claude Code with your permissions
 	if config.Net {

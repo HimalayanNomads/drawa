@@ -14,7 +14,7 @@ web/src/
     graph/     graph (a session's edges), links (your arrows), sessionwins (a session's Files and commands windows)
   session/     session cards
     card/      session (create, focus, close), render (header, status, appending to the log), wincount (the tab's windows and agents count, and the menu it opens: what's inside the card, its agents), saved (layout slices, referable, removable), live (the connection), history, gen (model and effort), mode, notify
-    composer/  composer (the message box), drafts, recall, images, uploads, shell, filetypes (which dropped files are bitmaps)
+    composer/  composer (the message box), drafts, recall, images, uploads, pdfs, pdfLimits, shell, filetypes (which dropped files are bitmaps or PDFs)
     stream/    stream (rendering the agent's output), asks, notices, tasks
   items/       one folder per kind of canvas item that spans several files, one file for the rest (agent: a sub-agent's window; diagram; doc: a Markdown window, its source edited in lib/codeedit's editor; notes; sketch)
     git/       git (the window), gitrepo (one repository's lists and commit box, a group each for repos in subfolders), gitwt (a repo's worktree dropdown and removal), gitgh (a repo's pull request strip)
@@ -24,8 +24,9 @@ web/src/
     image/     image, crop
     snippet/   snippet, pinmarks (a snippet's source stays marked)
     preview/   preview (a project file opened from Ctrl+K), fileedit (editing it in place, saved through `POST /api/file`, and the Vim setting)
+    terminal/  terminal (a shell per window: `POST /api/term`, its output on `/api/events`), xterm (the emulator, loaded on first use, and its terminal/normal modes)
   panels/      side panels: drawer (one pane at a time, History, Files or Windows & Agents; panes register with `drawerPane()`), windowspane (Windows & Agents: every card's windows and agents), file tree + inspector, filefind (the Files pane's search: files by name, then code symbols), diffs, defs (a diff's names: go to definition, or in the Git and GitHub windows find references, `/api/refs` with the clicked diff's `repo` (its `data-repo`: a nested repo's or a worktree's commits search that repo), picked ones opening in a small window stuck to the screen), expand (a diff's "show 10 more lines" around its hunks, from the file's new side: `/api/file`, `/api/git/blob` or `/api/gh/blob`)
-  types/       data shapes, one file per feature: session (`Session`), canvas (every item's actions), ink (the drawing's actions), notes (a note, and its actions), drawer (the drawer's panes and what each one is), windows (an agent's state as reported, and the saved shapes)
+  types/       data shapes, one file per feature: session (`Session`), canvas (every item's actions), ink (the drawing's actions), notes (a note, and its actions), drawer (the drawer's panes and what each one is), terminal (a terminal window's state and saved shape), windows (an agent's state as reported, and the saved shapes)
   styles/      index.css imports tokens.css, then one stylesheet per area
 ```
 
@@ -46,7 +47,7 @@ The app scales through these registration points. A new feature should plug into
 | Something on the canvas | `addItem(el, kind)` for bare nodes, or `makeWindow({...})` for windows | `canvas/core/items.ts`, `canvas/core/window.ts` |
 | Survive a reload | `persist(key, save, load, phase)` | `lib/store.ts` |
 | Referenceable with `@` or by dropping on a card | `referable(kind, { icon, name, label, status, content, copy })` (`name`: what Ctrl+K calls the kind; `status(el)`: what the item is doing, shown there in its place; `copy(el)`: the text its window's copy button copies, such as Markdown or Mermaid source; no button without it; `picture: true`: its content is an image, which a card whose agent takes text only refuses) | `canvas/core/refs.ts` |
-| Recover after the server comes back | `onReconnect(fn)` | `lib/connection.ts` |
+| Recover after the server comes back, or react when it goes away | `onReconnect(fn)`, `onDisconnect(fn)` (a fullscreen terminal lets go of the screen) | `lib/connection.ts` |
 | Post-process rendered Markdown (diagrams, anything drawn from a code block) | `onRendered(fn)` | `lib/markdown.ts` |
 | Claude can create or edit it (canvas tools) | `creatable(kind, { size, create, update })` | `canvas/core/tools.ts` |
 | Removed as part of a deleted selection, without its own confirm | `removable(kind, fn, note?)` (`fn` only if its × button asks first or it has none; `null` means its × is clicked; `note` words the selection's delete confirm) | `canvas/core/select.ts` |
@@ -67,6 +68,8 @@ The app scales through these registration points. A new feature should plug into
 | Windows made beside an item or at a spot land somewhere else (inside the item's group, or the group whose frame holds the spot) | `spawnIn(fn)` (`fn(from, w, h)`: `from` is an item, or a spot (a drop, a paste); returns the spot or null; `spotBeside()` and `spotAt()` ask it) | `canvas/core/placement.ts` |
 | An item whose empty space is canvas (a group's frame): pans in Hand mode, with the middle button or when locked; Shift+drag draws a selection box; a selection box picks it only when it holds all of it | class `frame` on the item | `canvas/core/nav.ts`, `canvas/core/select.ts` |
 | Pressing a window's tab to drag it leaves focus where it is (typing carries on after the drag; a message box isn't one) | attribute `data-keep-focus` on the box holding the focus (`codeEditor()` sets it) | `canvas/core/drag.ts` (`draggable`) |
+| Every key goes to an element while focus is inside it, Drawa's shortcuts included (a terminal in terminal mode) | attribute `data-own-keys` on it (`dispatch()` in `lib/keys.ts` skips its keys) | `lib/keys.ts` |
+| Something else rides the page's one `/api/events` stream (a terminal's output) | `streamWith({ key, query, take })` (`query()`: its part of the URL; `key()`: changes when the stream must re-open; `take(m)`: each line that isn't a card's; `dropped()`: the stream broke), `restream()` after `key()` changes | `session/card/live.ts` |
 
 **Adding a new kind of canvas item** should mean one new file in `items/` (a folder `items/<kind>/` once it needs more than one), an import in `main.ts`, and CSS in `styles/items.css`. The item file should:
 - Build the element with `makeWindow()`, which handles the folder tab, dragging, collapsing and resizing.
@@ -100,6 +103,7 @@ Rules for these registries:
 - **Keep modules small.** When a file passes about 350 lines or does two jobs, split it by responsibility the way `session/` is split: card, composer, stream, asks and live are separate modules.
 - **No new dependency** for what a few lines or the platform can do. Big libraries (Mermaid, Excalidraw, html-to-image) are loaded with dynamic `import()` on first use. Keep it that way.
 - **Loose typing only where the CLI owns the schema.** Claude's stream-json messages are `Record<string, any>`. Type everything else.
+- **PDF attachments:** Dropped or attached PDFs reach agents as one document block. Composer limits (3.5MB per file and per message, `pdfLimits.ts`) are checked at attach time in `pdfs.ts` (immediate friendly toast) and at send time in `composer.ts` (before draft is cleared). In replayed transcripts, document chips render non-interactively as `.chip>.label` spans with `title` attributes.
 
 ## When you change the rules
 

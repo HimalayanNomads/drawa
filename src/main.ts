@@ -36,19 +36,16 @@ import './items/image/image';
 import './items/agent';
 import './items/group/group'; // Ctrl+G groups the selected windows into a frame
 import './items/preview/preview'; // Ctrl+K opens project files in windows
+import { newTerminal } from './items/terminal/terminal'; // Ctrl+` opens a shell in a window
 import { openFinder } from './canvas/core/find';
 import { menuSection } from './canvas/core/menu'; // the right-click menu: a window's tab, the empty canvas
 import './canvas/core/winkeys'; // W steps through windows, M collapses, Shift+F full view...
 import './canvas/core/layers'; // bring forward / send back: the tab's right-click menu, the selection bar, ] / [
-import './canvas/core/tidy'; // Tidy lane: re-flow a card's windows into a column on demand
-import './canvas/core/windowsload'; // a card's windows as saved: which are inside it, the tab it shows (and the old strip's and tray's keys)
-import './canvas/core/cardtabs'; // the tabs inside a card: the windows pulled into it
 import { openGit } from './items/git/git';
 import { openGitHub } from './items/github/github';
 import { loadTree, closeInspector, showTab } from './panels/files';
 import { reloadFiles, wordFileFind } from './panels/filefind';
-import { loadWindowsPane } from './panels/windowspane';
-import { cards, cur, newSession, meta, cycleCards } from './session/card/session';
+import { cards, cur, newSession, meta, cycleCards, nothingToWorkIn } from './session/card/session';
 import { attach } from './session/card/live';
 import { refreshModels, seedInfo } from './session/card/gen';
 import { loadSessions } from './session/card/history';
@@ -58,8 +55,7 @@ import { agentsReady, installed, lastAgent, setLastAgent, title, blurb, chooser 
 
 const inspector = $('#inspector');
 const HISTORY_KEYS = '$mod+Shift+h',
-  FILES_KEYS = '$mod+Shift+e',
-  WINDOWS_KEYS = 'Alt+KeyW'; // the physical key: on a Mac, Alt+W types ∑
+  FILES_KEYS = '$mod+Shift+e';
 drawerPane(DrawerPane.History, {
   title: 'History',
   button: '#btn-history',
@@ -74,13 +70,6 @@ drawerPane(DrawerPane.Files, {
   search: '#filefind',
   load: reloadFiles,
   opening: wordFileFind,
-});
-drawerPane(DrawerPane.Windows, {
-  title: 'Windows & Agents',
-  button: '#btn-windows',
-  keys: WINDOWS_KEYS,
-  search: '#winfind',
-  load: loadWindowsPane,
 });
 
 $('#btn-new').onclick = () => newSession();
@@ -102,7 +91,7 @@ const showMore = (open: boolean) => {
 };
 showMore(false);
 tail.append(
-  ...['#btn-scratch', '#btn-git', '#btn-history', '#btn-files', '#btn-windows', '#btn-theme', '#btn-settings'].map(
+  ...['#btn-scratch', '#btn-term', '#btn-git', '#btn-history', '#btn-files', '#btn-theme', '#btn-settings'].map(
     selector => $(selector),
   ),
 );
@@ -140,6 +129,7 @@ function newSessionMenu() {
   label();
 }
 $('#btn-scratch').onclick = () => docWindow({ edit: true });
+$('#btn-term').onclick = () => void newTerminal();
 $('#btn-git').onclick = () => openGit();
 $('#iclose').onclick = closeInspector;
 for (const tab of document.querySelectorAll('.seg [data-r]')) pressed(tab, tab.classList.contains('on'));
@@ -265,14 +255,6 @@ for (const c of [
     run: () => toggleDrawer(DrawerPane.Files),
     tip: '`Ctrl+Shift+E` opens the project files: search them by name, or code symbols',
   },
-  {
-    label: 'Windows & Agents',
-    keys: [WINDOWS_KEYS],
-    anywhere: true, // from a message box too, where the focus usually is (a Mac's ∑ is given up for it)
-    when: noDialog,
-    run: () => toggleDrawer(DrawerPane.Windows),
-    tip: "`Alt+W` lists every card's windows and agents: jump to one, pull it into its card or pop it out",
-  },
 ])
   command({ ...c, group: 'Items' });
 /** A toolbar button's icon, for the right-click menu's New and Open sections. */
@@ -285,6 +267,7 @@ menuSection('New', () => [
   { label: 'Session', icon: ICON.plus, keys: 'N', run: () => newSession() },
   { label: 'Sticky note', icon: NOTE, keys: 'T', run: noteHere },
   { label: 'Scratchpad', icon: iconOf('#btn-scratch'), keys: 'S', run: () => docWindow({ edit: true }) },
+  { label: 'Terminal', icon: iconOf('#btn-term'), keys: 'Ctrl+`', run: () => void newTerminal() },
 ]);
 menuSection('Open', () => [
   { label: 'Git', icon: iconOf('#btn-git'), keys: 'G', run: () => openGit() },
@@ -383,7 +366,7 @@ await agentsReady; // which agents there are: cards restore with theirs, and the
 newSessionMenu();
 await restore();
 apply();
-if (!cards.length) newSession({ here: items().length > 0 }); // a canvas with windows on it: stay where you were looking
+if (nothingToWorkIn()) newSession({ here: items().length > 0 }); // a canvas with windows on it: stay where you were looking
 document.fonts.ready.then(redraw); // card text reflow can shift edge anchors
 onChange(saveSoon);
 // server back after an outage (or a restart): pick the live streams and lists up again

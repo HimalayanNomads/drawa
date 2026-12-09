@@ -6,13 +6,26 @@
 /* terminal: the commands a session ran, newest first */
 .cmds-list{flex:1;min-height:0;overflow:auto;padding:4px 0;font:12px/1.5 var(--mono)}
 .tcmd{margin:0;font-size:12px}
-.tcmd>summary{display:block;height:auto;min-height:24px;padding:2px 10px;border-radius:0;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:12px/1.5 var(--mono)}
-.tcmd>summary::before{display:inline-block;width:12px;margin-right:8px;border:0;transform:none;opacity:1;text-align:center}
+.tcmd>summary{display:flex;align-items:baseline;gap:8px;height:auto;min-height:24px;padding:2px 10px;border-radius:0;color:var(--ink-2);white-space:nowrap;font:12px/1.5 var(--mono)}
+/* what the command is for, then the command itself (muted when there's a description), then how long it took */
+.tcmd-d,.tcmd-c{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.tcmd-d{flex:0 1 auto;color:var(--ink)}
+.tcmd-c{flex:1 1 0}
+.tcmd-d+.tcmd-c{color:var(--muted)}
+.tcmd-t{flex:none;margin-left:auto;color:var(--muted)}
+.tcmd.live>summary>span:first-child{color:var(--run)}
+.tcmd.bad>summary>span:first-child{color:var(--danger)}
+.tcmd-p{color:var(--accent-text)}
+.tcmd-err{color:var(--danger)} /* a failed command's output, here and in a card */
+.tcmd-err::before{content:"Error\A";font-weight:600} /* in words, not only red */
+.tcmd-cmd{color:var(--ink);font-weight:600}
+.tcmd>summary::before{display:inline-block;flex:none;width:12px;margin-right:0;border:0;transform:none;opacity:1;text-align:center}
 .tcmd.ok>summary::before{content:"\2713";color:var(--add)}
 .tcmd.bad>summary::before{content:"\2717";color:var(--danger)}
 .tcmd.live>summary::before{content:"\25CF";color:var(--run);animation:pulse .8s ease-in-out infinite alternate}
 .tcmd.stopped>summary::before{content:"\25CB";color:var(--muted)}
 .tcmd[open]>summary{background:var(--hover)}
+.tcmd[open]>summary::before{transform:none} /* a details' open chevron turns; the status mark mustn't */
 .tcmd pre{margin:0;padding:8px 12px 10px 30px;max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:11.5px/1.5 var(--mono);color:var(--ink-2);background:var(--code);border-block:1px solid var(--line)}
 
 /* snippet: terminal output pulled out onto the canvas */
@@ -296,6 +309,9 @@
 /* file previews (items/preview.ts): the inspector's code and Markdown views, scrolling inside the window */
 .pvnode-s{position:relative;flex:1;min-height:0;overflow:auto;background:var(--bg);cursor:text}
 .pvnode-s>.mdview{max-width:none}
+/* an HTML file as a browser draws it: white unless it says otherwise, whatever the theme; drawing goes over it */
+.pvnode-html{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--page-bg)}
+body.drawing .pvnode-html{pointer-events:none}
 .pvnode .none{padding:16px;color:var(--muted);font-size:12.5px}
 /* a drawn shape on a picture is hit anywhere inside, not just on its outline: hovering it shows its controls instead of zoom */
 body:not(.drawing) #stage:not(.hand) .inode-b .ink-shape .ink-line{pointer-events:all}
@@ -340,3 +356,14 @@ body:not(.drawing) #stage:not(.hand) .inode-b .ink-shape .ink-line{pointer-event
 .pvnode-ed .cm-tooltip{background:var(--bg);color:var(--ink);border:1px solid var(--line-2);border-radius:var(--r-box)}
 .pvnode-ed .cm-tooltip-autocomplete ul li[aria-selected]{background:var(--sel);color:var(--ink)}
 .pvnode[data-state=editing] .pvnode-s{cursor:auto}
+
+/* ---------- terminal: a shell (items/terminal/) ---------- */
+.tframe{position:relative;flex:1;min-height:0;padding:6px 4px 4px 8px;background:var(--bg);outline:none}
+.tscreen{width:100%;height:100%}
+.tscreen .xterm{height:100%}
+.tscreen .xterm-viewport{background:transparent!important}
+/* normal mode (the frame has focus, not the shell): only half lit, so terminal mode is the bright one */
+.tnode:focus-within:not(:has(.xterm-helper-textarea:focus)){--edge:color-mix(in oklab,var(--kind) 45%,var(--line))}
+.tbanner{display:flex;align-items:center;gap:10px;padding:6px 10px;border-top:1px solid var(--line);color:var(--ink-2);font-size:12px}
+.tbanner[hidden]{display:none}
+.tbanner span{flex:1}
