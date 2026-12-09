@@ -65,7 +65,7 @@ export const placed = () =>
   [...world.children].filter((el): el is HTMLElement => el.classList.contains('item') && !hidden(el as HTMLElement));
 /** Inside a collapsed group (items/group/group.ts sets data-hidden-in): out of sight, so placement, arrows, Ctrl+K and the
  *  selection leave it alone. */
-export const hidden = (el: HTMLElement) => !!el.dataset.hiddenIn;
+export const hidden = (el: HTMLElement) => !!el.dataset.hiddenIn || el.hidden; // el.hidden: turned off by a setting
 /** Can you see this window now: page visible, not collapsed, on screen. For polling only while it's watched. */
 export function watched(el: HTMLElement) {
   if (document.hidden || el.classList.contains('min') || !el.isConnected) return false;

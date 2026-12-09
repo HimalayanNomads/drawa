@@ -104,12 +104,18 @@
     <p class="where">The shell applies to terminals you open next; the rest changes open ones at once. Clipboard: Allowed lets vim or tmux copy to it (OSC 52); anything a terminal prints can do the same, a file you cat included, so it starts off.</p>
   </section>
   <section>
+    <h3>Sessions</h3>
+    <label for="session-activity">Edits and commands</label>
+    <select id="session-activity" aria-describedby="session-activity-status"></select>
+    <p class="where" id="session-activity-status">Hide leaves just the card: no Files or commands windows, and no arrows for files it read or changed, commands it ran or items it made.</p>
+  </section>
+  <section>
     <h3>Notifications</h3>
     <label for="completion">Upon completion</label>
     <select id="completion" aria-label="Upon completion" aria-describedby="completion-status"></select>
     <p class="where" id="completion-status">Show alerts uses a toast while you're here and a browser notification while you're away, if allowed. Play sound is not available yet. Question, approval and plan alerts stay on.</p>
   </section>
-  <p class="saved">Appearance, symbols, Vim motions, scratchpad double-click, terminal and completion alerts sync through <code>~/.drawa/config.json</code>, for every project. Fonts and the send key stay in this browser.</p>
+  <p class="saved">Appearance, symbols, Vim motions, scratchpad double-click, session edits and commands, terminal and completion alerts sync through <code>~/.drawa/config.json</code>, for every project. Fonts and the send key stay in this browser.</p>
 </div>
 
 <div id="inkbar" class="float" hidden role="toolbar" aria-label="Drawing tools">

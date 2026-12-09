@@ -3,7 +3,9 @@
 // (every shell command with its output), and files you put on the canvas by themselves from the file tree. The
 // arrows from the session to them are canvas/graph/graph.ts's.
 import { tipText } from '../../lib/tooltip';
-import { make, ping, iconButton } from '../../lib/dom';
+import { $, make, ping, iconButton } from '../../lib/dom';
+import { onPrefs, prefs, setPrefs } from '../../lib/prefs';
+import { segmented } from '../../lib/select';
 import { persist } from '../../lib/store';
 import { addItem, place, rect, savedRect, type Rect } from '../core/items';
 import { draggable } from '../core/drag';
@@ -137,7 +139,8 @@ export function fileList(S: Session): FileList {
     minH: 120,
     actions: [reads],
   });
-  el.dataset.id = `l:${S.cid}`; // stable across reloads (the card's id is saved), so arrows and pins come back
+  el.dataset.id = `l:${S.cid}`;
+  el.hidden = activityOff(); // stable across reloads (the card's id is saved), so arrows and pins come back
   head.querySelector('.t')!.after(count);
   body.append(list);
   const l: FileList = { el, list, count, rows: new Map() };
@@ -248,6 +251,7 @@ export function termNode(S: Session): TermNode {
     minH: 120,
   });
   el.dataset.id = `t:${S.cid}`;
+  el.hidden = activityOff();
   head.querySelector('.t')!.after(count);
   body.append(list);
   const t = { el, list, count, n: 0 };
@@ -296,3 +300,29 @@ function nodePositions() {
   for (const [S, t] of terms) if (S.sid) pos[`t:${S.sid}`] = savedRect(t.el);
   return pos;
 }
+
+/* ---------- Settings > Sessions > Edits and commands: hide these windows (and graph.ts their arrows) ---------- */
+const activityOff = () => prefs().sessionActivity === 'hide';
+const activitySel = $<HTMLSelectElement>('#session-activity');
+activitySel.replaceChildren(
+  ...(
+    [
+      ['show', 'Show'],
+      ['hide', 'Hide'],
+    ] as const
+  ).map(([value, textContent]) => Object.assign(document.createElement('option'), { value, textContent })),
+);
+activitySel.onchange = () => setPrefs({ sessionActivity: activitySel.value === 'hide' ? 'hide' : 'show' });
+segmented(activitySel);
+onPrefs(() => {
+  activitySel.value = prefs().sessionActivity;
+  const off = activityOff();
+  let flipped = false;
+  for (const win of [...lists.values(), ...terms.values()].map(w => w.el))
+    if (win.hidden !== off) {
+      win.hidden = off;
+      flipped = true;
+    }
+  if (flipped) changed(); // the minimap and Ctrl+K follow
+});
+activitySel.value = prefs().sessionActivity;
