@@ -15,7 +15,6 @@ let returnFocus: HTMLElement | null = null; // what had focus before the drawer 
 export function drawerPane(pane: DrawerPane, spec: DrawerPaneSpec) {
   panes.set(pane, spec);
   shownPane ??= pane;
-  if (!spec.button) return;
   const button = $(spec.button),
     caps = keysOf(spec.keys);
   button.dataset.key = caps.map(cap => (cap === 'Shift' ? '⇧' : cap)).join('');
@@ -35,7 +34,7 @@ export function toggleDrawer(pane: DrawerPane) {
   $('#dtitle').textContent = spec.title;
   for (const [each, other] of panes) {
     $(`#${each}`).hidden = each !== pane;
-    if (other.button) $(other.button).setAttribute('aria-expanded', String(open && each === pane));
+    $(other.button).setAttribute('aria-expanded', String(open && each === pane));
   }
   if (!open) return giveFocusBack(hadFocus);
   spec.opening?.();
