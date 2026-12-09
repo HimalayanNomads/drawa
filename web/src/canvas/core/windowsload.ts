@@ -1,6 +1,6 @@
 // A card's windows as saved with the layout (key 'windows'): each window's place in its card's order, which ones are
 // inside the card and the tab it shows. Windows that show up late (an agent's, when its card's transcript replays)
-// are matched when they do. An older layout's flag for keeping new windows inside is ignored.
+// are matched when they do.
 import { each, persist } from '../../lib/store';
 import type { SavedWindows } from '../../types/windows';
 import { byIds } from './items';

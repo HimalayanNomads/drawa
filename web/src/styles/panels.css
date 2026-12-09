@@ -139,6 +139,9 @@
 .pinbar.compact>.edge-grip{display:none}
 .pinbar>.win{position:relative;left:auto!important;top:auto!important;width:auto!important;height:auto!important;flex:1 1 0;min-height:200px;z-index:auto!important}
 .pinbar>.win.min{flex:none;min-height:0}
+/* the first window's tab beside the toolbar above the sidebar (dock.ts clearBar), cut short rather than run under it */
+.pinbar>.win:not(.win~.win){margin-top:var(--bar-lift,0)}
+.pinbar>.win:not(.win~.win)>.win-h{max-width:calc(100% - var(--bar-clear,0px) - var(--r-tab) - 94px)}
 .pinbar>.win>.grip{display:none}
 .pinbar>.win>.win-h{cursor:default}
 body.has-dock #nav{right:calc(var(--dock-w,420px) + 24px)}
@@ -152,7 +155,7 @@ body.has-dock #hint{display:none}
 
 /* stuck to the screen: floats where you put it while the canvas moves underneath; drag its tab to move it */
 .floats{position:fixed;inset:0;pointer-events:none}
-.floats>.win{position:fixed;left:var(--fx)!important;top:var(--fy)!important;z-index:var(--fz,var(--z-sticky))!important;pointer-events:auto}
+.floats>.win{position:fixed;left:var(--fx)!important;top:var(--fy)!important;transform:scale(var(--fk,1));transform-origin:0 0;z-index:var(--fz,var(--z-sticky))!important;pointer-events:auto}
 .floats>.win>.win-h{cursor:grab}
 .floats>.win.dragging>.win-h{cursor:grabbing}
 body.has-full :is(#nav,#hint){display:none} /* a window in full view fills the screen: nothing to navigate, and it would cover the message box */
@@ -170,19 +173,23 @@ body.has-full :is(#nav,#hint){display:none} /* a window in full view fills the s
    sticks under the filter box (30px tall plus its 4px margin) while that card's rows scroll, so you know whose they are */
 .wcard{margin-bottom:8px}
 .whead{position:sticky;top:34px;z-index:var(--z-sticky);display:flex;align-items:center;gap:2px;height:32px;padding-right:2px;border-bottom:1px solid var(--line);background:var(--bg)}
-.whead .icon{width:26px;height:26px;flex:none}
+.whead .icon{width:24px;height:24px;flex:none}
+#winlist svg[viewBox="0 0 24 24"]{width:15px;height:15px} /* the toolbar's 24px family, at the menus' size */
 .wfold[aria-expanded=false] svg{transform:rotate(-90deg)}
 .wname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font:600 12.5px var(--sans);color:var(--ink)}
 .wname:hover{color:var(--accent-text)}
-.wcount{flex:none;margin:0 4px;font:11px var(--sans);color:var(--muted)}
-.wact{font-size:13px;color:var(--ink-2)}
+.wtotal{flex:none;margin:0 6px 0 4px;font:11px var(--sans);font-variant-numeric:tabular-nums;color:var(--muted)}
+.wact{color:var(--muted)}
+.wact:hover{color:var(--ink)}
 .wcard h4{margin:8px 0 2px 8px;font:500 11px var(--sans);color:var(--muted)}
 .wrow{display:flex;align-items:center;gap:2px}
 .wtools{display:flex;flex:none}
-.wtools .icon{width:26px;height:26px}
+.wtools .icon{width:24px;height:24px;color:var(--muted)}
+.wtools .icon:hover{color:var(--ink)}
 .wjump{display:flex;flex:1;align-items:center;gap:8px;min-width:0;height:28px;padding:0 8px;border-radius:var(--r-ctl);text-align:left;font-size:13px;color:var(--ink-2)}
 .wjump:hover,.wjump:focus-visible{background:var(--hover);color:var(--ink)}
-.wjump .glyph{flex:none;width:14px;text-align:center;color:var(--muted);font:12px var(--mono)}
+.wjump .glyph{flex:none;display:flex;color:var(--muted)}
+.wjump .where:empty{display:none}
 .wjump .label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wjump small{flex:none;font:11px var(--sans);color:var(--muted)}
 /* a row's move and close show on hover or focus, the way window tabs hide theirs; its "where" steps aside for them */
@@ -190,6 +197,6 @@ body.has-full :is(#nav,#hint){display:none} /* a window in full view fills the s
   .wrow:not(:hover,:focus-within) .wtools{display:none}
   .wrow:not(.wagent):is(:hover,:focus-within) .where{display:none}
 }
-.wrow[data-state=running] .where,.wrow[data-state=background] .where{color:var(--accent-text)}
-.wrow[data-state=done] .where{color:var(--add)}
-.wrow[data-state=failed] .where{color:var(--danger)}
+/* an agent's state: its icon carries it (shared with the card's count menu); the word stays muted */
+.agent-live{fill:var(--accent);stroke:none;animation:agentpulse 1.4s ease-in-out infinite}
+.agent-failed{color:var(--danger)}

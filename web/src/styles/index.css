@@ -19,12 +19,10 @@
 
 @media (max-width:1080px){#hint{display:none}} /* it's wide: below this it would cover the zoom controls */
 @media (max-width:760px){
-  #ppath,#bar .sep,#minimap{display:none}
-  #bar{right:12px}
+  #minimap{display:none}
   #drawer{width:auto;right:12px}
 }
 @media (max-width:560px){
-  #bar{right:8px}
   #drawer,#inspector{left:8px;right:8px;bottom:8px;width:auto;max-width:none} /* in line with the phone's bar */
 }
 @media (prefers-reduced-motion:reduce){
@@ -36,4 +34,5 @@
   button[aria-busy=true]>svg{opacity:.6} /* a refresh button at work (spinWhile in lib/dom.ts): dimmed, not spun */
   .xsel svg{transition:none}
   .launch-tip{animation:none}
+  .card .win-h .wcount .live,.agent-live{animation:none} /* a steady dot still says an agent runs */
 }

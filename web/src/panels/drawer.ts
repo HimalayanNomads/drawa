@@ -1,4 +1,5 @@
-// The drawer: one side panel showing one pane at a time (History, Files), each pane toggled by its own toolbar button.
+// The drawer: one side panel showing one pane at a time (History, Files, Windows & Agents), each toggled by its keys,
+// its toolbar button or its row in the ☰ menu.
 // Panes register with drawerPane(), so the drawer knows nothing about what they hold.
 
 import { $, spinWhile } from '../lib/dom';
@@ -10,14 +11,14 @@ const drawer = $('#drawer'),
 let shownPane: DrawerPane | undefined;
 let returnFocus: HTMLElement | null = null; // what had focus before the drawer opened, given back when it closes
 
-/** Add a pane to the drawer, and label its toolbar button with its keys as the ? sheet does (⌘ on a Mac, Ctrl
+/** Add a pane to the drawer, and put its keys in its toolbar button's tooltip as the ? sheet shows them (⌘ on a Mac, Ctrl
  *  elsewhere). */
 export function drawerPane(pane: DrawerPane, spec: DrawerPaneSpec) {
   panes.set(pane, spec);
   shownPane ??= pane;
+  if (!spec.button) return;
   const button = $(spec.button),
     caps = keysOf(spec.keys);
-  button.dataset.key = caps.map(cap => (({ Shift: '⇧', Alt: '⌥' }) as Record<string, string>)[cap] ?? cap).join('');
   button.title = `${button.title} (${caps.join('+')})`;
   button.onclick = () => toggleDrawer(pane);
 }
@@ -34,7 +35,7 @@ export function toggleDrawer(pane: DrawerPane) {
   $('#dtitle').textContent = spec.title;
   for (const [each, other] of panes) {
     $(`#${each}`).hidden = each !== pane;
-    $(other.button).setAttribute('aria-expanded', String(open && each === pane));
+    if (other.button) $(other.button).setAttribute('aria-expanded', String(open && each === pane));
   }
   if (!open) return giveFocusBack(hadFocus);
   spec.opening?.();

@@ -66,6 +66,7 @@ const NAMES: Record<string, string> = {
   BracketRight: ']',
   Equal: '=',
   Minus: '-',
+  Comma: ',',
   ' ': 'Space',
 };
 /** A combo's key caps, for showing it: "Shift+w" -> ["Shift", "W"], "Shift+Digit1" -> ["Shift", "1"],

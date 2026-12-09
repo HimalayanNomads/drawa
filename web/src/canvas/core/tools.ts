@@ -188,7 +188,9 @@ async function runTool(S: Session, tool: string, a: Args): Promise<Block[]> {
     const need = m.needs ?? 'text';
     if (typeof a[need] !== 'string' || !a[need].trim()) throw new Error(`${need} is required for ${a.kind}.`);
     const size = m.size(a);
-    const el = await m.create(a, spotBeside(a.near ? find(a.near) : S.card, size.w, size.h));
+    // near picks the group it joins (none: no group); the lane is always the card's, so it lands where the card is now
+    const near = a.near ? find(a.near) : S.card;
+    const el = await m.create(a, spotBeside(S.card, size.w, size.h, near));
     link(S, el, 'made'); // an arrow from the session that made it
     ping(el);
     changed(); // saved with the layout

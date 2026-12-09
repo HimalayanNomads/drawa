@@ -5,7 +5,6 @@
 // onWindowsChange while it's showing.
 import { closable, closeAll } from '../canvas/core/cardtabs';
 import { docked, floating } from '../canvas/core/dock';
-import { refIcon } from '../canvas/core/refs';
 import { tidyCard } from '../canvas/core/tidy';
 import { removeUndoably, titleOf } from '../canvas/core/window';
 import {
@@ -22,7 +21,7 @@ import {
   running,
   windowsOf,
 } from '../canvas/core/windows';
-import { $, ICON, iconButton, make, ping } from '../lib/dom';
+import { $, ICON, iconButton, LUCIDE, make, ping } from '../lib/dom';
 import { searchBox } from '../lib/searchbox';
 import { DrawerPane } from '../types/drawer';
 import { type AgentReport, AgentState } from '../types/windows';
@@ -41,18 +40,35 @@ const span = (ms: number) => {
   const minutes = Math.round(seconds / 60);
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 };
-/** How long an agent has run, or ran; empty when that isn't known (replayed from a transcript). */
-const elapsed = (agent: AgentReport) =>
-  !agent.startedAt ? '' : span((running(agent) ? Date.now() : (agent.endedAt ?? agent.startedAt)) - agent.startedAt);
-/** Where a window is, in words. */
-const where = (el: HTMLElement) =>
-  inside(el) ? 'in card' : docked(el) ? 'sidebar' : floating(el) ? 'on screen' : 'canvas';
+/** How long a running agent has run; empty once it's done, or when that isn't known (replayed from a transcript):
+ *  a finished agent's time is known only when this page saw it start, so none show one rather than some. */
+const elapsed = (agent: AgentReport) => (agent.startedAt && running(agent) ? span(Date.now() - agent.startedAt) : '');
+/** Where a window is, in words, when it isn't on the canvas (where windows are unless said otherwise). */
+const where = (el: HTMLElement) => (inside(el) ? 'in card' : docked(el) ? 'sidebar' : floating(el) ? 'on screen' : '');
+
+/** A running agent's icon: a pulsing dot, the one accent among the rows. */
+const LIVE_DOT = '<svg viewBox="0 0 24 24" class="agent-live"><circle cx="12" cy="12" r="4"/></svg>';
+const STATE_ICON: Record<AgentState, string> = {
+  [AgentState.Running]: LIVE_DOT,
+  [AgentState.Background]: LIVE_DOT,
+  [AgentState.Done]: LUCIDE.check,
+  [AgentState.Stopped]: LUCIDE.ban,
+  [AgentState.Failed]: LUCIDE.circleX.replace('<svg', '<svg class="agent-failed"'),
+};
+/** An agent's state as an icon (this pane and the card's count menu, session/card/wincount.ts). */
+export const agentIcon = (state: AgentState) => STATE_ICON[state];
+/** An icon in a row's leading slot. */
+const glyph = (icon: string) => {
+  const slot = make('span', 'glyph');
+  slot.innerHTML = icon;
+  return slot;
+};
 
 /** ⇲ or ⇱: into its card, or back onto the canvas. */
 function moveButton(el: HTMLElement) {
   return inside(el)
-    ? iconButton('⇱', 'Pop out onto the canvas', () => popOut(el), 'wmove')
-    : iconButton('⇲', 'Pull into its card', () => pullIn(el, true), 'wmove');
+    ? iconButton(LUCIDE.popOut, 'Pop out onto the canvas', () => popOut(el), 'wmove')
+    : iconButton(LUCIDE.pullIn, 'Pull into its card', () => pullIn(el, true), 'wmove');
 }
 /** Its own × (so Undo offers it back, and a kind that asks first still asks), else a plain removal with Undo. */
 function close(el: HTMLElement) {
@@ -66,7 +82,7 @@ function windowRow(el: HTMLElement) {
     jump = make('button', 'wjump');
   jump.type = 'button';
   jump.append(
-    make('span', 'glyph', refIcon(el.dataset.kind ?? '')),
+    glyph(LUCIDE.windows),
     make('span', 'label', titleOf(el) || 'Untitled'),
     make('small', 'where', where(el)),
   );
@@ -76,7 +92,7 @@ function windowRow(el: HTMLElement) {
   const tools = make('span', 'wtools');
   tools.append(
     moveButton(el),
-    iconButton(ICON.x, 'Close it (Undo brings it back)', () => close(el), 'wclose'),
+    iconButton(LUCIDE.x, 'Close it (Undo brings it back)', () => close(el), 'wclose'),
   );
   row.append(jump, tools);
   return row;
@@ -88,7 +104,7 @@ function agentRow(agent: AgentReport) {
   row.dataset.state = agent.state;
   jump.type = 'button';
   jump.title = `${agent.state === AgentState.Background ? 'running in the background' : agent.state}. Open its window`;
-  jump.append(make('span', 'glyph', refIcon('agent')), make('span', 'label', titleOf(agent.window) || 'Agent'));
+  jump.append(glyph(agentIcon(agent.state)), make('span', 'label', titleOf(agent.window) || 'Agent'));
   jump.append(make('small', 'where', agent.state === AgentState.Background ? 'background' : agent.state), time);
   if (agent.startedAt && running(agent)) time.dataset.since = String(agent.startedAt);
   jump.onclick = agent.open;
@@ -97,7 +113,7 @@ function agentRow(agent: AgentReport) {
   const tools = make('span', 'wtools');
   const { stop } = agent;
   if (stop) {
-    const button = iconButton('■', 'Stop this agent', () => {
+    const button = iconButton(ICON.stop, 'Stop this agent', () => {
       button.disabled = true; // until its end comes down the stream and the row redraws
       void stop().then(stopped => {
         button.disabled = !stopped;
@@ -139,11 +155,17 @@ function section(card: HTMLElement, query: string) {
   name.type = 'button';
   name.title = 'Show the card';
   name.onclick = () => reveal(card);
-  head.append(fold, name, make('small', 'wcount', String(windows.length + agents.length)));
-  head.append(iconButton(ICON.tidy, 'Tidy: line its windows up beside it', () => tidyCard(card), 'wact'));
-  if (all.some(el => !inside(el))) head.append(iconButton('⇲', 'Pull all in', () => pullAllIn(card), 'wact'));
-  if (all.some(inside)) head.append(iconButton('⇱', 'Pop all out', () => popAllOut(card), 'wact'));
-  if (closable(card).length) head.append(iconButton(ICON.x, 'Close all its windows', () => closeAll(card), 'wact'));
+  const total = windows.length + agents.length,
+    count = make('small', 'wtotal', String(total));
+  count.title = `${total} window${total === 1 ? '' : 's'} and agent${total === 1 ? '' : 's'}`;
+  head.append(fold, name, count);
+  head.append(iconButton(LUCIDE.tidy, 'Tidy: line its windows up beside the card', () => tidyCard(card), 'wact'));
+  if (all.some(el => !inside(el)))
+    head.append(iconButton(LUCIDE.pullIn, 'Pull all its windows into the card', () => pullAllIn(card), 'wact'));
+  if (all.some(inside))
+    head.append(iconButton(LUCIDE.popOut, 'Pop all its windows out onto the canvas', () => popAllOut(card), 'wact'));
+  if (closable(card).length)
+    head.append(iconButton(LUCIDE.x, 'Close all its windows (Undo brings them back)', () => closeAll(card), 'wact'));
   body.hidden = !open;
   body.append(...windows.map(windowRow));
   if (agents.length) body.append(make('h4', '', 'Agents'), ...agents.map(agentRow));

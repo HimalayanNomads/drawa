@@ -4,14 +4,15 @@
 <meta name="viewport" content="width=device-width,initial-scale=1"><!-- page zoom stays allowed; pinch on the canvas zooms the canvas (canvas/nav.ts), and fields are 16px on touch screens so iOS doesn't zoom into them (base.css) -->
 <title>Drawa</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<script>/* theme and interface before first paint, no flash of the wrong one (lib/theme.ts and lib/uimode.ts own them after boot, from
+<script>/* theme, interface and canvas background before first paint, no flash of the wrong one (lib/theme.ts, lib/uimode.ts and canvas/core/view.ts own them after boot, from
    your settings file via lib/prefs.ts, which keeps its last copy in drawa:prefs; same defaults) */
   (function(){try{for(var i=localStorage.length;i--;){var k=localStorage.key(i)  /* keys saved before the rename to Drawa */
     if(k.indexOf('claude-ui:')===0){var n='drawa:'+k.slice(10);if(localStorage.getItem(n)===null)localStorage.setItem(n,localStorage.getItem(k));localStorage.removeItem(k)}}}catch(e){}
   var p={},c={};try{p=JSON.parse(localStorage.getItem('drawa:prefs')||'{}')||{}}catch(e){}
   try{c=JSON.parse(localStorage.getItem('drawa:theme')||'{}')||{}}catch(e){} /* the theme from before the settings file */
   var t=p.theme||c.mode,m=t==='light'||t==='dark'?t:(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'),r=document.documentElement
-  r.dataset.theme=m;r.dataset.scheme=p[m+'Scheme']||c[m]||(m==='dark'?'claude-dark':'claude-light');r.dataset.ui=p.ui==='minimal'?'minimal':'full'})()</script>
+  r.dataset.theme=m;r.dataset.scheme=p[m+'Scheme']||c[m]||(m==='dark'?'claude-dark':'claude-light');r.dataset.ui=p.ui==='minimal'?'minimal':'full'
+  r.dataset.bg=p.canvasBg==='grid'||p.canvasBg==='plain'?p.canvasBg:'dots';r.dataset.tint=/^(paper|cool|sage|slate)$/.test(p.canvasTint)?p.canvasTint:'default'})()</script>
 <link rel="stylesheet" href="/src/styles/index.css"><!-- linked, not imported from JS: no unstyled flash while scripts load -->
 
 <div id="stage" aria-label="Canvas: drag to pan, Ctrl+scroll to zoom">
@@ -23,86 +24,85 @@
   <div id="ink-capture" hidden aria-label="Drawing surface"></div>
 </div>
 
-<header id="bar" class="float">
+<!-- toolbar, drawing bar and zoom icons: Drawa Rounded, the 24px family LUCIDE in lib/dom.ts also draws -->
+<header id="bar" class="float island">
+  <button id="btn-menu" class="btn" title="Menu: history, files, theme, settings, shortcuts" aria-label="Menu" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 6.5h16M4 12h11M4 17.5h16"/></svg></button>
   <div class="brand">
     <span class="logo" aria-hidden="true"></span>
-    <div class="brand-text">
-      <b id="pname">Drawa</b>
-      <span id="ppath"></span>
-    </div>
+    <b id="pname">Drawa</b>
   </div>
-  <span class="sep"></span>
-  <button id="btn-new" data-key="N" class="btn primary" title="New session (N)" aria-label="New session"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg><span class="lbl">New session</span></button>
-  <button id="btn-find" class="btn" title="Find a window (Ctrl+K)" aria-label="Find a window"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg></button>
-  <div id="modes" class="seg" role="group" aria-label="Canvas mode">
-    <button id="mode-select" data-key="V" type="button" title="Select: drag on empty canvas to select (V or 1)" aria-label="Select"><svg viewBox="0 0 16 16"><path d="M3.5 2.5l9 5.2-3.9.9 2.3 3.9-1.6.9-2.3-3.9-3 2.6z"/></svg></button>
-    <button id="mode-hand" data-key="H" type="button" title="Hand: drag to pan (H, or hold Space)" aria-label="Hand"><svg viewBox="0 0 16 16"><path d="M5.5 8V3.8a1 1 0 0 1 2 0V7.5M7.5 7V2.8a1 1 0 0 1 2 0V7.5M9.5 7.2V3.8a1 1 0 0 1 2 0v5.4c0 2.8-1.8 4.3-4 4.3-1.8 0-2.7-.8-3.6-2.2L2.6 8.6a1 1 0 0 1 1.6-1.2l1.3 1.6"/></svg></button>
-  </div>
-  <button id="btn-draw" data-key="D" class="btn" title="Draw on the canvas (D)" aria-pressed="false" aria-label="Draw"><svg viewBox="0 0 16 16"><path d="M2.5 13.5c2-1 3-4.5 5.5-4.5s2 3 4 3 1.5-2.5 1.5-2.5"/></svg><span class="lbl">Draw</span></button>
-  <button id="btn-scratch" data-key="S" class="btn" title="New scratchpad: Markdown with code, diagrams and callouts (S)" aria-label="Scratchpad"><svg viewBox="0 0 16 16"><path d="M3.5 2.5h7l2 2v9h-9zM5.5 6h5M5.5 8.5h5M5.5 11h3"/></svg><span class="lbl">Scratchpad</span></button>
-  <button id="btn-term" data-key="Ctrl`" class="btn" title="New terminal: a shell in a window (Ctrl+`)" aria-label="Terminal"><svg viewBox="0 0 16 16"><path d="M2.5 3.5h11v9h-11zM5 6.5l2 1.5-2 1.5M8.5 10h2.5"/></svg><span class="lbl">Terminal</span></button>
-  <button id="btn-git" data-key="G" class="btn" title="Git: changes, commit, push (G)" aria-label="Git"><svg viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5v6M11.5 7.5c0 2.5-3 2.5-7 3.5"/></svg><span class="lbl">Git</span></button>
-  <button id="btn-history" class="btn" title="History: past sessions, or continue one by its ID" aria-expanded="false" aria-controls="drawer" aria-label="History"><svg viewBox="0 0 16 16"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v3h3M8 5v3.2l2 1.3"/></svg><span class="lbl">History</span></button>
-  <button id="btn-files" class="btn" title="Project files" aria-expanded="false" aria-controls="drawer" aria-label="Files"><svg viewBox="0 0 16 16"><path d="M1.5 3.5h4.5l1.5 1.5h7v8h-13zM1.5 7h13"/></svg><span class="lbl">Files</span></button>
-  <button id="btn-windows" class="btn" title="Windows &amp; Agents: every card's windows and sub-agents" aria-expanded="false" aria-controls="drawer" aria-label="Windows &amp; Agents"><svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="9" height="7" rx="1"/><path d="M5.5 12.5h8v-7"/></svg><span class="lbl">Windows</span></button>
-  <button id="btn-help" data-key="?" class="btn icon-btn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.3a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.4M8 11.3v.2"/></svg></button>
-  <button id="btn-theme" class="btn icon-btn"></button>
-  <button id="btn-settings" class="btn icon-btn" aria-label="Settings" title="Settings: theme, interface and fonts" aria-expanded="false" aria-controls="settings"><svg viewBox="0 0 16 16"><path d="M6.7 1.5L9.3 1.5L9.4 3.3L10.3 3.7L11.7 2.5L13.5 4.3L12.3 5.7L12.7 6.6L14.5 6.7L14.5 9.3L12.7 9.4L12.3 10.3L13.5 11.7L11.7 13.5L10.3 12.3L9.4 12.7L9.3 14.5L6.7 14.5L6.6 12.7L5.7 12.3L4.3 13.5L2.5 11.7L3.7 10.3L3.3 9.4L1.5 9.3L1.5 6.7L3.3 6.6L3.7 5.7L2.5 4.3L4.3 2.5L5.7 3.7L6.6 3.3Z"/><circle cx="8" cy="8" r="2"/></svg></button>
 </header>
+<div id="tools" class="float island" role="toolbar" aria-label="Tools">
+  <div id="modes" role="group" aria-label="Canvas mode">
+    <button id="mode-select" data-key="V" class="btn" type="button" title="Select: drag on empty canvas to select (V or 1)" aria-label="Select"><svg viewBox="0 0 24 24"><path d="M6 3V19l4.2-3.6 2.8 5.9 2.7-1.25-2.75-5.7H18Z"/></svg></button>
+    <button id="mode-hand" data-key="H" class="btn" type="button" title="Hand: drag to pan (H, or hold Space)" aria-label="Hand"><svg viewBox="0 0 24 24"><path d="M7 13V8.25a1.75 1.75 0 0 1 3.5 0V5.75a1.75 1.75 0 0 1 3.5 0V6.75a1.75 1.75 0 0 1 3.5 0V9.5a1.5 1.5 0 0 1 3 0V14.5a6 6 0 0 1-6 6H12c-2 0-3.4-.8-4.6-2.3L3.9 14.2a1.9 1.9 0 0 1 2.9-2.5L7 12"/><path d="M10.5 8.25V11.75M14 6.75V11.75M17.5 9.5V12.25"/></svg></button>
+  </div>
+  <button id="btn-draw" data-key="D" class="btn" title="Draw on the canvas (D)" aria-pressed="false" aria-label="Draw"><svg viewBox="0 0 24 24"><path d="M4.5 19.5L6.27 14.19L16.16 4.3A2.5 2.5 0 0 1 19.7 7.84L9.81 17.73Z"/><path d="M6.27 14.19L9.81 17.73M13.34 7.12L16.88 10.66"/><path d="M14 20h6"/></svg></button>
+  <span class="sep"></span>
+  <button id="btn-new" data-key="N" class="btn" title="New session (N)" aria-label="New session"><svg viewBox="0 0 24 24"><path d="M12 4.75v14.5M4.75 12h14.5"/></svg></button>
+  <button id="btn-scratch" data-key="S" class="btn" title="New scratchpad: Markdown with code, diagrams and callouts (S)" aria-label="Scratchpad"><svg viewBox="0 0 24 24"><path d="M7 4H10C12.5 4 12.5 7.5 15 7.5H17a3 3 0 0 1 3 3V17a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z"/><path d="M8 11.75h8M8 15.75h4.5"/></svg></button>
+  <button id="btn-term" class="btn" title="New terminal: a shell in a window (Ctrl+`)" aria-label="Terminal"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><path d="M7.75 9l3 3-3 3M13 15h3.5"/></svg></button>
+</div>
+<div id="bar-end" class="float island" role="toolbar" aria-label="Find, Git and windows">
+  <button id="btn-find" class="btn" title="Find a window (Ctrl+K)" aria-label="Find a window"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.25"/><path d="M15.25 15.25L20 20"/></svg></button>
+  <button id="btn-git" data-key="G" class="btn" title="Git: changes, commit, push (G)" aria-label="Git"><svg viewBox="0 0 24 24"><circle cx="6.5" cy="17.5" r="2.75"/><circle cx="17.5" cy="6.5" r="2.75"/><path d="M6.5 3.5v11.25"/><path d="M17.5 9.25a8.25 8.25 0 0 1-8.25 8.25"/></svg></button>
+  <button id="btn-windows" class="btn" title="Windows &amp; Agents: every card's windows and sub-agents" aria-expanded="false" aria-controls="drawer" aria-label="Windows &amp; Agents"><svg viewBox="0 0 24 24"><path d="M8.5 6.5a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3"/><rect x="3.5" y="10" width="10.5" height="10.5" rx="3"/><path d="M7 15.25v.01M10.5 15.25v.01"/></svg></button>
+</div>
 
 <div id="settings" class="float" hidden role="dialog" aria-label="Settings">
-  <section>
-    <h3>Appearance</h3>
+  <div class="set-tabs" role="tablist" aria-label="Settings">
+    <button type="button" role="tab" id="set-tab-appearance" aria-controls="set-appearance" aria-selected="false" tabindex="-1">Appearance</button>
+    <button type="button" role="tab" id="set-tab-editor" aria-controls="set-editor" aria-selected="false" tabindex="-1">Editor</button>
+    <button type="button" role="tab" id="set-tab-terminal" aria-controls="set-terminal" aria-selected="false" tabindex="-1">Terminal</button>
+    <button type="button" role="tab" id="set-tab-notifications" aria-controls="set-notifications" aria-selected="false" tabindex="-1">Notifications</button>
+  </div>
+  <section id="set-appearance" role="tabpanel" aria-labelledby="set-tab-appearance" hidden>
     <label for="theme-mode">Theme</label>
     <select id="theme-mode"></select>
     <label for="scheme-light">Light colors</label>
     <select id="scheme-light"></select>
     <label for="scheme-dark">Dark colors</label>
     <select id="scheme-dark"></select>
-    <label for="ui-mode">Interface</label>
+    <label for="ui-mode">Interface<small>Minimal shows a window's tab only on hover</small></label>
     <select id="ui-mode"></select>
-  </section>
-  <section>
-    <h3>Fonts</h3>
+    <label for="canvas-bg">Canvas</label>
+    <select id="canvas-bg"></select>
+    <label for="canvas-tint">Canvas color</label>
+    <select id="canvas-tint"></select>
+    <h3>Fonts <small>this browser</small></h3>
     <label for="font-ui">Text</label>
     <div><select id="font-ui"></select><input id="font-ui-custom" placeholder="Installed font, e.g. IBM Plex Sans" hidden></div>
     <label for="font-code">Code</label>
     <div><select id="font-code"></select><input id="font-code-custom" placeholder="Installed font, e.g. Fira Code" hidden></div>
     <p class="preview">The quick brown fox <code>const x = 42</code></p>
   </section>
-  <section>
-    <h3>Editor</h3>
-    <label for="send-key">Send with</label>
+  <section id="set-editor" role="tabpanel" aria-labelledby="set-tab-editor" hidden>
+    <label for="send-key">Send with<small>Kept in this browser</small></label>
     <select id="send-key"></select>
-    <label for="symbols">Symbols</label>
+    <label for="symbols">Symbols<small id="symbols-status"></small></label>
     <select id="symbols"></select>
-    <p class="where" id="symbols-status"></p>
-    <label for="vim">Motions</label>
+    <label for="vim">Motions<small>Vim keys in code editors</small></label>
     <select id="vim"></select>
-    <label for="scratchpad-dblclick">Double-click a scratchpad</label>
+    <label for="scratchpad-dblclick">Double-click<small>On a scratchpad's text</small></label>
     <select id="scratchpad-dblclick"></select>
   </section>
-  <section>
-    <h3>Terminal</h3>
+  <section id="set-terminal" role="tabpanel" aria-labelledby="set-tab-terminal" hidden>
     <label for="term-font">Font</label>
     <input id="term-font" placeholder="Auto (a Nerd Font)" spellcheck="false">
     <label for="term-size">Size</label>
     <select id="term-size"></select>
     <label for="term-cursor">Cursor</label>
     <select id="term-cursor"></select>
-    <label for="term-shell">Shell</label>
+    <label for="term-shell">Shell<small>For terminals you open next</small></label>
     <select id="term-shell"></select>
-    <label for="term-clipboard">Clipboard</label>
+    <label for="term-clipboard">Clipboard<small>Lets vim or tmux copy (OSC 52)</small></label>
     <select id="term-clipboard"></select>
-    <p class="where">The shell applies to terminals you open next; the rest changes open ones at once. Clipboard: Allowed lets vim or tmux copy to it (OSC 52); anything a terminal prints can do the same, a file you cat included, so it starts off.</p>
   </section>
-  <section>
-    <h3>Notifications</h3>
-    <label for="completion">Upon completion</label>
-    <select id="completion" aria-label="Upon completion" aria-describedby="completion-status"></select>
-    <p class="where" id="completion-status">Show alerts uses a toast while you're here and a browser notification while you're away, if allowed. Play sound is not available yet. Question, approval and plan alerts stay on.</p>
+  <section id="set-notifications" role="tabpanel" aria-labelledby="set-tab-notifications" hidden>
+    <label for="completion">When a turn ends<small>A toast here, a browser notification when away. Questions always alert</small></label>
+    <select id="completion"></select>
   </section>
-  <p class="saved">Appearance, symbols, Vim motions, scratchpad double-click, terminal and completion alerts sync through <code>~/.drawa/config.json</code>, for every project. Fonts and the send key stay in this browser.</p>
+<p class="saved"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 7.75v.01"/></svg><span>Saved to <code>~/.drawa/config.json</code>, for every project</span></p>
 </div>
 
 <div id="inkbar" class="float" hidden role="toolbar" aria-label="Drawing tools">
@@ -116,17 +116,17 @@
   <button data-ink="size:4" class="sz on" aria-label="Medium pen"><i style="--d:6px"></i></button>
   <button data-ink="size:9" class="sz" aria-label="Thick pen"><i style="--d:10px"></i></button>
   <span class="sep"></span>
-  <button data-ink="rect" data-key="R" class="icon" title="Rectangle: drag to draw, Shift for a square (R or 2)" aria-label="Rectangle"><svg viewBox="0 0 16 16"><path d="M2.5 3.5h11v9h-11z"/></svg></button>
-  <button data-ink="diamond" data-key="3" class="icon" title="Diamond: drag to draw (3)" aria-label="Diamond"><svg viewBox="0 0 16 16"><path d="M8 2 14 8 8 14 2 8z"/></svg></button>
-  <button data-ink="ellipse" data-key="O" class="icon" title="Ellipse: drag to draw, Shift for a circle (O or 4)" aria-label="Ellipse"><svg viewBox="0 0 16 16"><ellipse cx="8" cy="8" rx="6" ry="4.8"/></svg></button>
-  <button data-ink="line" data-key="L" class="icon" title="Line: drag to draw, Shift snaps to 45° (L or 6)" aria-label="Line"><svg viewBox="0 0 16 16"><path d="M3 13 13 3"/></svg></button>
-  <button data-ink="fill" class="icon" title="Fill new shapes" aria-label="Fill new shapes" aria-pressed="false"><svg viewBox="0 0 16 16"><path d="M2.5 3.5h11v9h-11z" fill="currentColor" fill-opacity=".3"/></svg></button>
+  <button data-ink="rect" data-key="R" class="icon" title="Rectangle: drag to draw, Shift for a square (R or 2)" aria-label="Rectangle"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3"/></svg></button>
+  <button data-ink="diamond" data-key="3" class="icon" title="Diamond: drag to draw (3)" aria-label="Diamond"><svg viewBox="0 0 24 24"><path d="M12 3.5l8.5 8.5-8.5 8.5L3.5 12Z"/></svg></button>
+  <button data-ink="ellipse" data-key="O" class="icon" title="Ellipse: drag to draw, Shift for a circle (O or 4)" aria-label="Ellipse"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8.5" ry="6.75"/></svg></button>
+  <button data-ink="line" data-key="L" class="icon" title="Line: drag to draw, Shift snaps to 45° (L or 6)" aria-label="Line"><svg viewBox="0 0 24 24"><path d="M5 19L19 5"/></svg></button>
+  <button data-ink="fill" class="icon" title="Fill new shapes" aria-label="Fill new shapes" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3" fill="currentColor" fill-opacity=".3"/></svg></button>
   <span class="sep"></span>
-  <button data-ink="text" data-key="T" class="icon" title="Text: click anywhere and type; click your text to change it (T)" aria-label="Text"><svg viewBox="0 0 16 16"><path d="M3 3.5h10M8 3.5v10M6 13.5h4"/></svg></button>
-  <button data-ink="arrow" data-key="A" class="icon" title="Arrow between two items: press on one, release on another (A)" aria-label="Arrow between items"><svg viewBox="0 0 16 16"><path d="M2.5 13.5 13 3M7.5 3H13v5.5"/></svg></button>
-  <button data-ink="erase" data-key="E" class="icon" title="Eraser (E)" aria-label="Eraser"><svg viewBox="0 0 16 16"><path d="M6 13.5h7.5M9.5 2.8l3.7 3.7-6.9 6.9H3.4L2 12l7.5-9.2zM6.2 6.3l3.7 3.7"/></svg></button>
-  <button data-ink="undo" class="icon" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 16 16"><path d="M5.5 4 2.5 7l3 3M2.5 7h7a4 4 0 0 1 0 8h-2"/></svg></button>
-  <button data-ink="redo" class="icon" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" aria-label="Redo"><svg viewBox="0 0 16 16"><path d="M10.5 4l3 3-3 3M13.5 7h-7a4 4 0 0 0 0 8h2"/></svg></button>
+  <button data-ink="text" data-key="T" class="icon" title="Text: click anywhere and type; click your text to change it (T)" aria-label="Text"><svg viewBox="0 0 24 24"><path d="M5.5 7V5h13v2M12 5v14M9.5 19h5"/></svg></button>
+  <button data-ink="arrow" data-key="A" class="icon" title="Arrow between two items: press on one, release on another (A)" aria-label="Arrow between items"><svg viewBox="0 0 24 24"><path d="M5 19L18.5 5.5M10.5 5h8.5v8.5"/></svg></button>
+  <button data-ink="erase" data-key="E" class="icon" title="Eraser (E)" aria-label="Eraser"><svg viewBox="0 0 24 24"><path d="M13.4 4.6a2 2 0 0 1 2.83 0l4.17 4.17a2 2 0 0 1 0 2.83L12 20H7.5l-3.9-3.9a2 2 0 0 1 0-2.83Z"/><path d="M9 9l6.5 6.5M12 20h8"/></svg></button>
+  <button data-ink="undo" class="icon" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 4.5L4.5 9 9 13.5"/><path d="M4.5 9H15a5 5 0 0 1 0 10h-4"/></svg></button>
+  <button data-ink="redo" class="icon" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M15 4.5L19.5 9 15 13.5"/><path d="M19.5 9H9a5 5 0 0 0 0 10h4"/></svg></button>
   <button data-ink="clear" class="btn" title="Erase everything">Clear</button>
   <button data-ink="done" class="btn primary" title="Stop drawing (D or Esc)">Done</button>
 </div>
@@ -134,8 +134,8 @@
 <aside id="drawer" class="panel" hidden aria-labelledby="dtitle">
   <div class="bar dbar">
     <h2 id="dtitle">History</h2>
-    <button id="refresh" class="icon" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg></button>
-    <button id="dclose" class="icon" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+    <button id="refresh" class="icon" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M18.25 3.5v4h-4"/></svg></button>
+    <button id="dclose" class="icon" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
   </div>
   <div id="history" class="pane">
     <input id="sessfind" class="drawerfind" type="search" placeholder="Search by name, or paste a session ID" aria-label="Search sessions by name or ID" autocomplete="off" spellcheck="false">
@@ -156,7 +156,7 @@
   <div class="bar">
     <span id="ipath" class="path"></span>
     <button id="iedit" class="btn" title="Edit this file in its window on the canvas">Edit</button>
-    <button id="iclose" class="icon" aria-label="Close inspector" title="Close (Esc)"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+    <button id="iclose" class="icon" aria-label="Close inspector" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
   </div>
   <div class="bar tabs"><div class="seg"><button data-r="changes" class="on">Changes <span id="nchg" class="count"></span></button><button data-r="viewer">File</button></div><button id="foldall" class="btn" title="Collapse or expand every diff">Collapse all</button></div>
   <div id="changes" class="pane"></div>
@@ -166,10 +166,10 @@
 <div id="nav" class="float">
   <div id="minimap" title="Click or drag to move the view"><div id="mm"></div></div>
   <div class="zoom">
-    <button id="z-out" class="icon" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 16 16"><path d="M3 8h10"/></svg></button>
+    <button id="z-out" class="icon" aria-label="Zoom out" title="Zoom out (-)"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
     <button id="z-label" class="zl" title="Reset to 100% (Shift+0)">100%</button>
-    <button id="z-in" class="icon" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
-    <button id="z-fit" class="btn" title="Fit everything (F)">Fit</button>
+    <button id="z-in" class="icon" aria-label="Zoom in" title="Zoom in (+)"><svg viewBox="0 0 24 24"><path d="M12 4.75v14.5M4.75 12h14.5"/></svg></button>
+    <button id="z-fit" class="icon" aria-label="Fit everything" title="Fit everything (F)"><svg viewBox="0 0 24 24"><path d="M4 9V7a3 3 0 0 1 3-3h2M15 4h2a3 3 0 0 1 3 3v2M20 15v2a3 3 0 0 1-3 3h-2M9 20H7a3 3 0 0 1-3-3v-2"/></svg></button>
   </div>
 </div>
 <p id="conn" class="float" hidden role="status" aria-live="polite"><i></i><span></span></p>
@@ -178,10 +178,10 @@
 <dialog id="zoom" aria-label="Zoom">
   <div class="bar">
     <span>Scroll to zoom, drag to pan, Esc to close</span>
-    <button class="icon" data-z="out" aria-label="Zoom out" title="Zoom out (-)"><svg viewBox="0 0 16 16"><path d="M3 8h10"/></svg></button>
-    <button class="icon" data-z="in" aria-label="Zoom in" title="Zoom in (+)"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+    <button class="icon" data-z="out" aria-label="Zoom out" title="Zoom out (-)"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+    <button class="icon" data-z="in" aria-label="Zoom in" title="Zoom in (+)"><svg viewBox="0 0 24 24"><path d="M12 4.75v14.5M4.75 12h14.5"/></svg></button>
     <button class="btn" data-z="fit" title="Fit (0)">Fit</button>
-    <button class="icon" data-z="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+    <button class="icon" data-z="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
   </div>
   <div class="stage"><div class="content"></div></div>
 </dialog>
@@ -196,6 +196,7 @@
   <form method="dialog">
     <h2 id="update-t">Update available</h2>
     <div class="ver"><i></i><span aria-label="to">→</span><b></b><a href="https://github.com/HimalayanNomads/drawa/releases" target="_blank" rel="noopener">What's new</a></div>
+    <div class="notes md" hidden></div>
     <p aria-live="polite" hidden></p>
     <div class="row">
       <button value="skip" class="skip">Skip this version</button>

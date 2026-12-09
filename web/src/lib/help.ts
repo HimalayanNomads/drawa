@@ -1,6 +1,6 @@
 // The ? sheet (every registered shortcut, grouped) and the launch tip (one shortcut worth knowing, per launch).
 // Both read lib/keys.ts when they open, so they list whatever the imported modules registered.
-import { $, button, ICON, iconButton, make } from './dom';
+import { ICON, iconButton, LUCIDE, make } from './dom';
 import { type Command, command, commands, keysOf } from './keys';
 
 const ORDER = ['Canvas', 'Items', 'Windows', 'Selection', 'Draw', 'Message box'];
@@ -82,7 +82,6 @@ export function showHelp() {
   d.showModal();
   input.focus();
 }
-$('#btn-help').onclick = () => showHelp();
 command({ label: 'Keyboard shortcuts', group: 'Items', keys: ['[Shift]+?'], run: showHelp });
 
 /* ---------- launch tip ---------- */
@@ -109,7 +108,7 @@ const save = (t: Tips) => {
   }
 };
 
-/** One quiet tip in the corner, the next in turn each launch. Never takes focus; goes away by itself after 10s. */
+/** One tip at the bottom, the next in turn each launch. Never takes focus; goes away by itself after 10s. */
 export function showTip() {
   const tips = commands().filter(c => c.tip),
     st = load();
@@ -144,37 +143,31 @@ export function showTip() {
   el.addEventListener('pointerleave', () => queueMicrotask(arm));
   el.addEventListener('focusout', () => setTimeout(arm)); // after focus has moved, so :focus-within is current
 
-  const icon = make('span', 'spark');
-  icon.innerHTML = ICON.sparkle;
+  const icon = make('span', 'bulb');
+  icon.innerHTML = LUCIDE.tip;
   icon.setAttribute('aria-hidden', 'true');
-  const more = make('div', 'more');
-  more.append(
-    button('All shortcuts', '', () => {
-      close();
-      showHelp();
+  el.append(
+    icon,
+    p,
+    iconButton(LUCIDE.next, 'Next tip', () => {
+      show();
+      arm();
     }),
-    button('Hide tips', '', () => {
+    iconButton(LUCIDE.x, 'Hide tips', () => {
       st.off = true;
       save(st);
       close();
     }),
   );
-  el.append(
-    icon,
-    p,
-    iconButton(
-      '›',
-      'Next tip',
-      () => {
-        show();
-        arm();
-      },
-      'next',
-    ),
-    iconButton(ICON.x, 'Close tip', close),
-    more,
-  );
   show();
   document.body.append(el);
   arm();
 }
+command({
+  label: 'Show launch tips again',
+  group: 'Items',
+  run: () => {
+    save({ ...load(), off: false });
+    showTip();
+  },
+});

@@ -32,7 +32,7 @@ command({
   label: 'Send (set in Settings)',
   group: 'Message box',
   keys: ['Enter', '$mod+Enter'],
-  tip: '`Enter` or `Ctrl+Enter` sends a message: pick which in Settings (the gear)',
+  tip: '`Enter` or `Ctrl+Enter` sends a message: pick which in Settings, in the ☰ menu',
 });
 command({ label: 'New line', group: 'Message box', keys: ['Shift+Enter'] });
 command({ label: 'Earlier messages', group: 'Message box', keys: ['ArrowUp', 'ArrowDown'] });

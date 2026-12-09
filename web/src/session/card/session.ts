@@ -23,6 +23,7 @@ import { loadSessions } from './history';
 import { attach } from './live';
 import { lastMode } from './mode';
 import { pinToBottom, renderCard } from './render';
+import { unwatchTurns, watchTurns } from './turns';
 import { windowCount } from './wincount';
 import './saved'; // the cards' saved-layout slices, and what makes them removable and referable
 import type { Session } from '../../types/session';
@@ -145,7 +146,7 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
     },
     { passive: true },
   );
-  body.append(log, down);
+  body.append(watchTurns(log), log, down);
 
   const S: Session = {
     cid: opts.cid ?? uuid(),
@@ -287,6 +288,7 @@ export function closeSession(S: Session) {
   dropPlans(S);
   dropAgents(S);
   clearInk(S.log); // its ink goes with it, and its rows stop being watched
+  unwatchTurns(S.log);
   S.card.remove();
   cards.splice(cards.indexOf(S), 1);
   attach(); // the page's stream stops reading it

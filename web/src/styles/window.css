@@ -3,15 +3,16 @@
    --edge is the outline color for tab, shoulder and body together; states only change --edge and the tab's top line: no blurred shadows on canvas windows (paint on every pan and zoom frame). */
 .win{display:flex;flex-direction:column;--edge:var(--line);cursor:auto}
 .win.focus{--edge:var(--line-2)}
-/* the window you're typing in lights up in its kind's color, as a desktop's focused window does (a state, e.g. asking, still wins) */
-.win:focus-within{--edge:var(--kind)}
+/* the window you're typing in lights up, one purple for every kind (the kind colors are for Ctrl+K and the minimap;
+   a state, e.g. asking, still wins) */
+.win:focus-within{--edge:var(--focus)}
 .win:not(.min)>.win-h:is(:has(.win-x .copybtn),:has(.win-x .pullbtn)){max-width:calc(100% - var(--r-tab) - 122px)} /* one more button in the strip */
 .win:not(.min)>.win-h:has(.win-x .copybtn):has(.win-x .pullbtn){max-width:calc(100% - var(--r-tab) - 150px)} /* two more */
 
 .win-h{position:relative;z-index:var(--z-sticky);display:flex;align-items:center;gap:2px;align-self:flex-start;flex:none;
   min-width:min(180px,100%);max-width:calc(100% - var(--r-tab) - 94px); /* room for the .win-x strip */height:var(--tab-h);padding:0 3px 0 10px;
-  background:var(--rail);border:1px solid var(--edge);border-bottom:0;border-radius:var(--r-tab) var(--r-tab) 0 0;
-  cursor:grab;user-select:none;transition:border-color .25s,box-shadow .25s,opacity .2s,visibility .2s}
+  background:var(--rail);border:var(--hair,1px) solid var(--edge);border-bottom:0;border-radius:var(--r-tab) var(--r-tab) 0 0;
+  cursor:grab;user-select:none;transition:box-shadow .25s,opacity .2s,visibility .2s}
 /* the minimal interface (lib/prefs.ts): only the hovered or focused window shows its tab; selected/dragging ones,
    collapsed ones and windows outside the canvas keep it */
 [data-ui=minimal] .win-h{opacity:0;visibility:hidden}
@@ -26,6 +27,7 @@
 .win-h .t.renaming{margin:-3px 0 -3px -6px;padding:3px 8px 3px 6px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--focus);border-radius:var(--r-ctl);outline:none;caret-color:var(--focus);cursor:text;user-select:text;text-overflow:clip;min-width:8em}
 .win-h .t::before{content:attr(data-glyph) / "";margin-right:6px;color:var(--muted)}
 .card>.win-h .t::before{content:none} /* a session's tab has its status dot instead */
+.win-h .m:empty{display:none}
 .win-h .m{flex:0 4 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:4px;font:11px var(--mono);color:var(--muted)}
 .win-h .icon{width:22px;height:22px;flex:none}
 .win-h .spacer{flex:1 1 0} /* pushes the window controls to the tab's end, whichever of them are showing */
@@ -36,6 +38,7 @@
    reach for the tab (or always, for one that's on). Its padding bridges the gap so the hover isn't lost on the way. */
 .win-x{position:absolute;left:100%;top:0;height:100%;display:flex;align-items:center;padding-left:calc(var(--r-tab) + 2px);cursor:default}
 .win-x>span{display:flex;gap:2px;padding:0 2px;background:var(--rail);border-radius:var(--r-ctl)}
+.win:not(.min)>.win-h.x-in{max-width:100%}.win-h.x-in>.win-x{position:static;height:auto;padding-left:0} /* window.ts: the strip would be hidden past the window's edge */
 .win-h :is(.floatbtn,.pinbtn,.fullbtn,.pullbtn):not(.on){display:none}
 /* in full view the tab's × would delete what you're looking at: leaving is Esc or ⤢ (× buttons inside the window stay) */
 .fullview>.win>.win-h .closebtn{display:none}
@@ -52,8 +55,8 @@
 }
 
 .win-b{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;
-  background:var(--bg);border:1px solid var(--edge);border-radius:0 var(--r-box) var(--r-box) var(--r-box);
-  transition:border-color .25s}
+  background:var(--bg);border:var(--hair,1px) solid var(--edge);border-radius:0 var(--r-box) var(--r-box) var(--r-box);
+}
 
 /* collapsed: only the tab is left, closed off at the bottom */
 .win.min{height:auto!important;min-height:0!important}

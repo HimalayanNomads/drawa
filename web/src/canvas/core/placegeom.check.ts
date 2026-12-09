@@ -1,5 +1,5 @@
 // Lane placement and Tidy, checked without a browser. Run: cd web && npx --yes tsx src/canvas/core/placegeom.check.ts
-import { laneOrder, laneSlot, snap, tidyLane } from './placegeom';
+import { AGENT_H, GAP, LANE_H, laneOrder, laneSlot, snap, snapUp, tidyLane, W } from './placegeom';
 
 const eq = (got: unknown, want: unknown, what: string) => {
   const g = JSON.stringify(got),
@@ -97,14 +97,14 @@ eq(
 );
 {
   // Tidy twice: the second changes nothing, even once the lane has wrapped
-  const once = (rs: { x: number; y: number; w: number; h: number }[]) => {
-    const order = laneOrder(rs),
+  const once = (rects: { x: number; y: number; w: number; h: number }[]) => {
+    const order = laneOrder(rects),
       to = tidyLane(
         card,
-        order.map(index => rs[index]),
+        order.map(index => rects[index]),
       ),
-      out = [...rs];
-    order.forEach((index, k) => (out[index] = to[k + 1]));
+      out = [...rects];
+    order.forEach((index, slot) => (out[index] = to[slot + 1]));
     return out;
   };
   const messy = [
@@ -115,7 +115,22 @@ eq(
     { x: 520, y: 400, w: 416, h: 260 },
   ];
   const first = once(messy);
-  eq(new Set(first.map(r => r.x)).size > 1, true, 'the messy lane wraps');
+  eq(new Set(first.map(spot => spot.x)).size > 1, true, 'the messy lane wraps');
   eq(once(first), first, 'tidying a tidy lane changes nothing');
+}
+{
+  // a card's sub-agents stack in its lane: two per column at the default size, not one column each
+  const placed: { x: number; y: number; w: number; h: number }[] = [card];
+  for (let index = 0; index < 3; index++) placed.push(laneSlot(card, placed, W.L, AGENT_H));
+  eq(2 * AGENT_H + snapUp(GAP) <= LANE_H, true, 'two agent windows fit in a lane (their gap on the grid)');
+  eq(
+    placed.slice(1).map(spot => [spot.x, spot.y]),
+    [
+      [496, 0],
+      [496, 320],
+      [992, 0],
+    ],
+    'agents: two stacked, the third wraps',
+  );
 }
 console.log('placegeom: ok');

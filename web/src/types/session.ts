@@ -26,7 +26,7 @@ export interface Session {
   sid: string | null; // the agent's session id (transcript), known after the first reply
   backend: string; // which agent runs this card (lib/agents.ts); fixed for its life, the transcript can't move
   title: string;
-  reportedModel: string; // the model Claude's process actually reports running (for the tab; set from its own output)
+  reportedModel: string; // the model the process actually reports running (named by the picker's Default; set from its own output)
   model: string; // the model picked in this card's message bar for its next message ('' = Claude's own default)
   modelSel?: HTMLSelectElement;
   effort: string; // the effort level picked in this card's message bar ('' = default; see gen.ts)

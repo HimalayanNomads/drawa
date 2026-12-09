@@ -1,8 +1,8 @@
-// The count on a card's tab: "▣ 4 ▾", its windows, with "⧉ 1" pulsing beside it while sub-agents run (finished ones
-// are counted in its tooltip and the Windows & Agents pane only). It opens the card's own menu: the windows inside
-// the card (picking one shows it in place of the chat), its agents with their state (picking one opens its window
-// there too) and, last, the Windows & Agents pane. It never shrinks away as the tab's model text does, so it shows on a
-// collapsed card too.
+// The count on a card's tab: one button holding its windows and its sub-agents (finished ones included), each with
+// the toolbar's icon for it, and a pulsing dot by the agents while one still runs. It opens the card's own menu: the
+// windows inside the card (picking one shows it in place of the chat), its agents with their state (picking one opens
+// its window there too) and, last, the Windows & Agents pane. It never shrinks away as the tab's model text does, so
+// it shows on a collapsed card too.
 import { type MenuItem, menuSection, openMenu } from '../../canvas/core/menu';
 import { refIcon } from '../../canvas/core/refs';
 import { titleOf } from '../../canvas/core/window';
@@ -19,21 +19,15 @@ import {
   tabsOf,
   windowsOf,
 } from '../../canvas/core/windows';
-import { make } from '../../lib/dom';
-import { openWindowsPane } from '../../panels/windowspane';
-import { type AgentReport, AgentState } from '../../types/windows';
+import { LUCIDE, make } from '../../lib/dom';
+import { agentIcon, openWindowsPane } from '../../panels/windowspane';
+import type { AgentReport } from '../../types/windows';
 
 const counts = new WeakMap<HTMLElement, HTMLElement>(); // card -> its count
 const IN_CARD = 'Inside this card',
   AGENTS = 'Agents';
 /** Past this many windows inside the card, the menu lists the first ones and points to the pane for the rest. */
 const MAX_ROWS = 8;
-const STATE_GLYPH: Record<AgentState, string> = {
-  [AgentState.Running]: '●',
-  [AgentState.Background]: '●',
-  [AgentState.Done]: '✓',
-  [AgentState.Failed]: '✕',
-};
 
 /** The count for a card's tab (session.ts puts it after the title). */
 export function windowCount(card: HTMLElement) {
@@ -44,11 +38,21 @@ export function windowCount(card: HTMLElement) {
   count.onclick = event => {
     event.stopPropagation();
     const at = count.getBoundingClientRect();
-    openMenu([card], at.left, at.bottom + 4, [IN_CARD, AGENTS]);
+    openMenu([card], at.left, at.bottom + 4, [IN_CARD, AGENTS], count);
   };
   counts.set(card, count);
   return count;
 }
+
+/** A count with its icon, as `[icon] 5`. */
+function countWith(icon: string, value: number, cls: string) {
+  const part = make('span', cls);
+  part.innerHTML = icon;
+  part.append(String(value));
+  return part;
+}
+
+const plural = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`;
 
 function paint(card: HTMLElement) {
   const count = counts.get(card);
@@ -58,16 +62,19 @@ function paint(card: HTMLElement) {
     working = agents.filter(running).length;
   count.hidden = !windows && !agents.length;
   const parts: HTMLElement[] = [];
-  if (windows || !working) parts.push(make('span', 'wn', windows ? `▣ ${windows}` : '⧉'));
-  if (working) parts.push(make('span', 'wa', `⧉ ${working}`));
+  if (windows) parts.push(countWith(LUCIDE.windows, windows, 'wn'));
+  if (agents.length) {
+    const agentCount = countWith(LUCIDE.bot, agents.length, 'wa');
+    if (working) agentCount.append(make('span', 'live')); // the one accent on the tab: something is still running
+    parts.push(agentCount);
+  }
   count.replaceChildren(...parts, make('span', 'caret'));
   const said = [
-    windows && `${windows} window${windows === 1 ? '' : 's'}`,
-    agents.length &&
-      `${agents.length} sub-agent${agents.length === 1 ? '' : 's'}${working ? `, ${working} running` : ''}`,
+    windows && plural(windows, 'window'),
+    agents.length && `${plural(agents.length, 'agent')}${working ? `, ${working} running` : ''}`,
   ].filter(Boolean);
+  count.setAttribute('aria-label', said.join(', '));
   count.title = `${said.join(', ')}. Show what's inside the card`;
-  count.setAttribute('aria-label', count.title);
 }
 onWindowsChange(() => knownCards().forEach(paint));
 
@@ -98,12 +105,13 @@ menuSection(
   AGENTS,
   ([card]) => [
     ...agentsOf(card).map(agent => ({
-      label: `${titleOf(agent.window) || 'Agent'} · ${agent.state}`,
-      icon: STATE_GLYPH[agent.state],
+      label: titleOf(agent.window) || 'Agent',
+      icon: agentIcon(agent.state),
+      note: agent.state,
       run: () => openInCard(card, agent),
     })),
     // always there, so the menu reaches the pane even with no agents
-    { label: 'Windows & Agents pane', keys: 'Alt+W', run: () => openWindowsPane(card) },
+    { label: 'Windows & Agents pane', icon: LUCIDE.windows, keys: 'Alt+W', run: () => openWindowsPane(card) },
   ],
   true,
 );

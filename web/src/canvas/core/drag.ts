@@ -314,7 +314,7 @@ export function resizable(
       bringToFront(el);
       const w = el.offsetWidth,
         h = el.offsetHeight,
-        k = onCanvas(el) ? view.k : 1; // floating: not scaled
+        k = onCanvas(el) ? view.k : parseFloat(el.style.getPropertyValue('--fk')) || 1; // floating: at the zoom it was stuck at
       const x = parseFloat(el.style.left) || 0,
         fx = parseFloat(el.style.getPropertyValue('--fx')) || 0;
       const y = parseFloat(el.style.top) || 0,
@@ -347,12 +347,12 @@ export function resizable(
           const floating = el.classList.contains('floating');
           if (left || right || ar) el.style.width = `${nw}px`;
           if (left) {
-            if (floating) el.style.setProperty('--fx', `${Math.round(fx + w - nw)}px`);
+            if (floating) el.style.setProperty('--fx', `${Math.round(fx + (w - nw) * k)}px`);
             else el.style.left = `${Math.round(x + w - nw)}px`;
           }
           if (down || up || ar) el.style.height = `${nh}px`;
           if (up) {
-            if (floating) el.style.setProperty('--fy', `${Math.round(fy + h - nh)}px`);
+            if (floating) el.style.setProperty('--fy', `${Math.round(fy + (h - nh) * k)}px`);
             else el.style.top = `${Math.round(y + h - nh)}px`;
           }
           onResize();

@@ -9,9 +9,11 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"drawa/internal/config"
 	"drawa/internal/live"
@@ -30,6 +33,7 @@ import (
 
 const repo = "HimalayanNomads/drawa" // matches install.sh's $repo
 const ttl = 6 * time.Hour
+const maxNotes = 4000 // the dialog shows a short scrolling box; the full notes are one click away on the release page
 
 var (
 	checkClient    = &http.Client{Timeout: 5 * time.Second}
@@ -56,11 +60,14 @@ type Info struct {
 	URL       string `json:"url"`
 	Available bool   `json:"available"`
 	Installed string `json:"installed,omitempty"` // on disk, waiting for a restart ("Restart later")
+	Notes     string `json:"notes,omitempty"`     // the release's Markdown body, empty when it couldn't be fetched
 }
 
 var cache struct {
 	sync.Mutex
 	latest, url string
+	notes       string
+	notesTag    string // the tag notes belongs to, so a check only refetches them for a new release
 	checked     time.Time
 	installed   string
 }
@@ -74,15 +81,51 @@ func Check() (Info, error) {
 	cache.Lock()
 	defer cache.Unlock()
 	if time.Since(cache.checked) >= ttl {
-		latest, url, err := resolveTag("https://github.com/" + repo + "/releases/latest")
+		latest, page, err := resolveTag("https://github.com/" + repo + "/releases/latest")
 		if err != nil {
 			return Info{Current: config.Version, Installed: cache.installed}, err
 		}
-		cache.latest, cache.url, cache.checked = latest, url, time.Now()
+		cache.latest, cache.url, cache.checked = latest, page, time.Now()
+		// one API call per new release (the unauthenticated limit is 60 an hour, plenty for that); a failure is
+		// tried again at the next check after ttl, and never fails this one
+		if latest != cache.notesTag && newer(latest, config.Version) {
+			if n, err := fetchNotes("https://api.github.com/repos/" + repo + "/releases/tags/" + url.PathEscape(latest)); err == nil {
+				cache.notes, cache.notesTag = n, latest
+			}
+		}
+	}
+	notes := ""
+	if cache.notesTag == cache.latest {
+		notes = cache.notes
 	}
 	// once installed, only a still newer release is worth offering again
 	avail := newer(cache.latest, config.Version) && cache.latest != cache.installed
-	return Info{Current: config.Version, Latest: cache.latest, URL: cache.url, Available: avail, Installed: cache.installed}, nil
+	return Info{Current: config.Version, Latest: cache.latest, URL: cache.url, Available: avail, Installed: cache.installed, Notes: notes}, nil
+}
+
+// fetchNotes reads a release's body from GitHub's API, capped at maxNotes (cut on a rune boundary).
+func fetchNotes(url string) (string, error) {
+	resp, err := checkClient.Get(url)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", errors.New(resp.Status)
+	}
+	var r struct{ Body string }
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r); err != nil {
+		return "", err
+	}
+	body := strings.TrimSpace(r.Body)
+	if len(body) <= maxNotes {
+		return body, nil
+	}
+	cut := maxNotes
+	for cut > 0 && !utf8.RuneStart(body[cut]) {
+		cut--
+	}
+	return body[:cut] + "\n\n…", nil
 }
 
 // progress counts the release archive's bytes while Install downloads it, for the page's dialog to poll.

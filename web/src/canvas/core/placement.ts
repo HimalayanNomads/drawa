@@ -1,7 +1,7 @@
 // Where things go and where to look: a new window's spot (its source's lane, or the middle of the view, then the
 // nearest free spot on the grid), windows made at a spot, and bringing an item (or everything) into view.
 import { loading } from '../../lib/store';
-import { bulking, claim, occupied, onCanvas, overlaps, placed, type Rect, rect } from './items';
+import { bulking, claim, occupied, onCanvas, overlaps, placed, type Rect, rect, savedRect } from './items';
 import { GRID, laneSlot, snap } from './placegeom';
 import { apply, clampZoom, FIT_MIN, view, viewCenter } from './view';
 
@@ -40,18 +40,76 @@ export const spawnIn = (f: typeof spawnHook) => {
 /** Where a new window goes. Made by an item (a card, the window it came from): the next slot in that item's lane, a
  *  column to its right (placegeom.ts), or inside its group (spawnIn). Made from nothing: the middle of the view. Then
  *  the nearest free spot, on the grid, and (outside bulk work and restore) the view moves to show it if you were
- *  looking at its source. `w`: one of W's widths, clamped to a phone's screen. Saved rects skip this: callers pass
- *  `saved ?? spotBeside(…)`. */
-export function spotBeside(from: HTMLElement | null | undefined, w: number, h: number): Rect {
+ *  looking at its source. `w`: one of W's widths, clamped to a phone's screen. A window that comes back to a kept
+ *  spot asks `comeBack()` instead. */
+export function spotBeside(
+  from: HTMLElement | null | undefined,
+  w: number,
+  h: number,
+  joins: HTMLElement | null | undefined = from, // whose group it goes into, when not `from`'s (canvas_create's `near`)
+): Rect {
   w = Math.min(w, innerWidth - 32);
   const src = from ? rect(from) : null,
-    c = viewCenter();
-  const r =
+    center = viewCenter();
+  const spot =
     from && src
-      ? (spawnHook(from, w, h) ?? nearestFree(laneSlot(src, occupied(), w, h)))
-      : nearestFree({ x: c.x - w / 2, y: c.y - h / 2, w, h });
-  if (!bulking() && !loading() && (!from || !src || !onCanvas(from) || inView(src))) reveal(r);
-  return r;
+      ? ((joins && spawnHook(joins, w, h)) ?? nearestFree(laneSlot(src, occupied(), w, h)))
+      : nearestFree({ x: center.x - w / 2, y: center.y - h / 2, w, h });
+  if (!bulking() && !loading() && (!from || !src || !onCanvas(from) || inView(src))) reveal(spot);
+  return spot;
+}
+
+/** A window's recorded spot (a parked window's, one kept for a rebuild or a reopened card) with where its card was when
+ *  the window got that spot, and whether you put it there by hand. `card` is in memory only: a reload restores saved
+ *  spots as they are, then anchors them to where the card is. `hand` is saved (optional: older layouts lack it). */
+export type Spot = Rect & {
+  card?: { x: number; y: number };
+  hand?: boolean;
+};
+const anchors = new WeakMap<HTMLElement, Required<Pick<Spot, 'card' | 'hand'>>>();
+/** Cards whose windows are being made again right now (a log rebuilt after a stream gap), with how many rebuilds of
+ *  each are running. */
+const rebuilds = new WeakMap<HTMLElement, number>();
+/** An item's spot from its styles: no layout read, so it's cheap during a replay. */
+const topLeft = (el: HTMLElement) => ({ x: parseFloat(el.style.left) || 0, y: parseFloat(el.style.top) || 0 });
+/** `win` just got its spot beside `card` (made, restored, back in its lane), or you put it there (`hand`). */
+export const anchor = (win: HTMLElement, card: HTMLElement, hand = false) =>
+  anchors.set(win, { card: topLeft(card), hand });
+/** Has `win` got an anchor (one of the windows that can come back)? */
+export const anchored = (win: HTMLElement) => anchors.has(win);
+/** `win`'s spot to keep for when it comes back. */
+export const spotOf = (win: HTMLElement): Spot => ({ ...savedRect(win), ...anchors.get(win) });
+/** `win`'s spot as saved in the layout: its rect, and `hand` only when you placed it (never `card`). */
+export const handSpot = (win: HTMLElement): Spot =>
+  anchors.get(win)?.hand ? { ...savedRect(win), hand: true } : savedRect(win);
+/** Run `work`, which drops `card`'s windows and makes them again: each comes back exactly where it is now. */
+export async function rebuilding<Result>(card: HTMLElement, work: () => Promise<Result>): Promise<Result> {
+  rebuilds.set(card, (rebuilds.get(card) ?? 0) + 1);
+  try {
+    return await work();
+  } finally {
+    const left = (rebuilds.get(card) ?? 1) - 1;
+    if (left) rebuilds.set(card, left);
+    else rebuilds.delete(card);
+  }
+}
+/** Where a window of `card`'s that comes back goes (a finished agent reopened, a reopened card's Files window, a
+ *  plan): nothing kept, a new slot; restoring the layout, rebuilding the card, or kept before anchors existed, exactly
+ *  the kept spot; otherwise a window you placed by hand keeps its offset from the card, and any other takes the next
+ *  slot in the card's lane at its kept size. */
+export function comeBack(card: HTMLElement, kept: Spot | undefined, w: number, h: number): Rect {
+  if (!kept) return spotBeside(card, w, h);
+  const { x, y, w: keptW, h: keptH, min } = kept,
+    keptRect = { x, y, w: keptW, h: keptH, min };
+  if (loading() || rebuilds.has(card) || !kept.card) return keptRect;
+  const now = topLeft(card),
+    offsetX = now.x - kept.card.x,
+    offsetY = now.y - kept.card.y;
+  // a spot the lane handed out goes stale as the lane changes (windows closed, the card moved), so only one you placed
+  // by hand is kept, following the card; any other takes the lane's next slot now (re-slotted: no `min`, callers keep
+  // the window's own collapsed state)
+  if (!kept.hand) return spotBeside(card, keptW, keptH);
+  return !offsetX && !offsetY ? keptRect : nearestFree({ ...keptRect, x: x + offsetX, y: y + offsetY });
 }
 /** At `r`, or the nearest free spot to it; inside the group whose frame holds `r`'s corner or middle. */
 export const spotAt = (r: Rect): Rect => spawnHook(r, r.w, r.h) ?? nearestFree(r);
@@ -96,9 +154,11 @@ export function fit(glide = true, rs = placed().map(rect)) {
     y1 = Math.max(...rs.map(r => r.y + r.h));
   const pad = 80,
     top = 64; // keep clear of the toolbar
+  const step = 16 * devicePixelRatio; // a crisp zoom (view.ts crispZoom), rounded down so everything still fits
   const k = Math.max(
     FIT_MIN,
-    Math.min((innerWidth - pad * 2) / (x1 - x0), (innerHeight - top - pad * 2) / (y1 - y0), 1),
+    Math.floor(Math.min((innerWidth - pad * 2) / (x1 - x0), (innerHeight - top - pad * 2) / (y1 - y0), 1) * step) /
+      step,
   );
   view.k = k;
   view.x = (innerWidth - (x1 - x0) * k) / 2 - x0 * k;

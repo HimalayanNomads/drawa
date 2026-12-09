@@ -25,7 +25,8 @@ export interface Editor {
 /** `save()` answers whether the text reached the disk; `quit(force)` stops editing (force: drop unsaved changes).
  *  `path`: picks the language. `change(text)`: kept as you type (a scratchpad), so nothing is ever unsaved. `leave`:
  *  Esc (without Vim) and Ctrl/Cmd+Enter stop editing. `label`, `hint`: its accessible name and empty placeholder.
- *  `max`: characters it holds at most (an edit past it doesn't happen, rather than being cut off later). */
+ *  `max`: characters it holds at most (an edit past it doesn't happen, rather than being cut off later). `wrap`: long
+ *  lines wrap (prose, as a scratchpad holds; code keeps its lines and scrolls sideways). */
 interface Opts {
   path: string;
   text: string;
@@ -37,6 +38,7 @@ interface Opts {
   label?: string;
   hint?: string;
   max?: number;
+  wrap?: boolean;
 }
 
 // the same token groups as highlight.js's colors in styles/markdown.css
@@ -136,14 +138,21 @@ function loadVim() {
           () => {},
         );
     };
-    pull = () =>
+    // Firefox has no clipboard-read permission and answers every read with its own "Paste" popup, so only browsers
+    // that can grant it (Chromium) are asked; elsewhere p pastes Vim's own yanks
+    const readable = navigator.permissions?.query({ name: 'clipboard-read' as PermissionName }).then(
+      status => status.state !== 'denied',
+      () => false,
+    );
+    pull = async () =>
+      (await readable) &&
       navigator.clipboard?.readText().then(
         text => {
           if (seen !== undefined && text && text !== seen) regs.unnamedRegister.setText(text, text.endsWith('\n'));
           seen = text; // the first read only learns what's there: a clipboard from before the editor opened isn't news
         },
         () => {},
-      ); // not allowed (Firefox, or turned down): the register keeps Vim's own yanks
+      ); // turned down: the register keeps Vim's own yanks
     addEventListener('focus', () => {
       const v = activeView();
       if (v && owners.has(v)) pull();
@@ -349,6 +358,7 @@ export async function codeEditor(parent: HTMLElement, o: Opts): Promise<Editor> 
       yanked,
       EditorView.contentAttributes.of({ 'aria-label': o.label ?? `Editing ${o.path}` }),
       o.hint ? placeholder(o.hint) : [],
+      o.wrap ? EditorView.lineWrapping : [],
       o.max
         ? EditorState.changeFilter.of(tr => {
             if (tr.newDoc.length <= o.max! || tr.newDoc.length <= tr.startState.doc.length) return true;

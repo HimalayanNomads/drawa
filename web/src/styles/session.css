@@ -1,5 +1,6 @@
 /* Session cards: tab (status dot, title, model), the conversation log, reference chips, composer. */
 .card[data-state=busy]{--edge:color-mix(in oklab,var(--accent) 60%,var(--line))}
+.card[data-state=busy]:focus-within{--edge:var(--focus)} /* typing in a working card: the same purple as its message box */
 .card[data-state=asking]{--edge:color-mix(in oklab,var(--run) 70%,var(--line))}
 /* state, without glows: the tab's top line takes the state's color (focus alone keeps the kind color) */
 .card[data-state=busy]>.win-h{box-shadow:inset 0 2px 0 var(--accent)}
@@ -16,7 +17,8 @@
 .card[data-state=done] .dot{background:var(--add-hue)}
 /* context meter in the status line under the message box: fills as the conversation uses up the context window */
 .ctx{flex:none;position:relative;cursor:pointer;height:20px;min-width:40px;margin-right:4px;border:0;padding:0 4px;border-radius:var(--r-tag);font:11px/20px var(--mono);color:var(--muted);overflow:hidden;
-  background:linear-gradient(90deg,color-mix(in oklab,var(--c,var(--muted)) 22%,transparent) var(--p),transparent var(--p))}
+  /* a 2px meter under the text: a filled block behind it read as a stray text selection */
+  background:linear-gradient(90deg,var(--c,var(--muted)) var(--p),color-mix(in oklab,var(--c,var(--muted)) 22%,transparent) var(--p)) 4px 100%/calc(100% - 8px) 2px no-repeat}
 .ctx[data-level=mid]{--c:var(--run);color:var(--run)}.ctx[data-level=high]{--c:var(--danger);color:var(--danger)}
 .ctx:hover{color:var(--ink)}
 
@@ -75,9 +77,10 @@
 .card .gensel .status .stext{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card .gensel .status:has(.stext:empty){flex-basis:auto;margin:0 0 0 auto}
 .card .gensel .status .ringwrap{display:flex;align-items:center;gap:5px;flex:none}
-.card .gensel .status .ring{position:relative;flex:none;width:22px;height:22px;border-radius:50%;cursor:default;
+.card .gensel .status .ring{position:relative;flex:none;width:14px;height:14px;border-radius:50%;cursor:default;
   background:conic-gradient(var(--muted) calc(var(--p,0)*1%),color-mix(in oklab,var(--muted) 25%,transparent) 0)}
-.card .gensel .status .ring::before{content:attr(data-label);position:absolute;inset:3px;display:grid;place-items:center;border-radius:50%;background:var(--rail);font-size:11px;letter-spacing:-.04em;color:var(--muted)}
+/* the label sits beside the ring: crammed inside a 16px hole it read off-centre */
+.card .gensel .status .ring::before{content:'';position:absolute;inset:3px;border-radius:50%;background:var(--rail)}
 .card .gensel .status .pct{font:11px var(--mono);color:var(--muted)}
 .card .compose{display:flex;align-items:flex-end;gap:8px;margin:0;padding:6px 6px 6px 10px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);cursor:text;transition:border-color .15s,box-shadow .15s}
 .card .compose::before{content:"\203A";content:"\203A" / "";align-self:flex-start;flex:none;padding-top:3px;color:var(--muted);font:16px/1.35 var(--mono)}
@@ -148,9 +151,12 @@
 
 /* ---------- the conversation ---------- */
 /* your turns have a strong edge, so they stand out on a scroll-through; the marker reads "You" to screen readers */
-.me{display:grid;grid-template-columns:22px 1fr;margin:20px 0 12px;padding:6px 12px 6px 0;border-left:2px solid var(--line-2);font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.me{display:grid;grid-template-columns:22px 1fr;margin:20px 0 12px;padding:6px 12px 6px 0;border-left:3px solid var(--accent);border-radius:0;
+  background:color-mix(in oklab,var(--accent) 6%,var(--bg));color:var(--ink);font-size:14px;font-weight:500;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .log>.me:first-child{margin-top:0}
-.me::before{content:"\203A";content:"\203A" / "You:";text-align:center;color:var(--muted);font:600 16px/1.35 var(--mono)}
+.me::before{content:"\203A";content:"\203A" / "You:";text-align:center;color:var(--accent-text);font:600 16px/1.35 var(--mono)}
+/* not read yet, or never sent: a dashed edge as well as the fade, so the state shows without relying on opacity */
+.me:is(.queued,.failed){border-left-style:dashed}
 .me.queued{opacity:.55}.me.queued::after{content:"queued";grid-column:2;margin-top:2px;font:500 11px var(--sans);color:var(--muted)}.me.queued[data-state=sending]::after{content:"sending\2026"}
 .me.failed{opacity:.55;text-decoration:line-through}
 .me.queued{position:relative;padding-right:58px}.me>.unsend{position:absolute;right:4px;bottom:3px;display:flex;gap:2px}.me>.unsend .icon{width:24px;height:24px}
@@ -158,6 +164,20 @@
 .me>.refdump{grid-column:2;margin-top:6px;font-weight:400;white-space:normal}
 .me>.refdump>summary{height:26px;padding:0 6px;font-size:12px}
 .me>.refdump pre{margin:4px 0 0;padding:8px 10px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-box);background:var(--code);white-space:pre-wrap;font-size:12px;color:var(--ink-2)}
+.me>.said:empty{display:none} /* pictures alone: their row sits beside the marker */
+/* the current turn's prompt, pinned over the top of the log while its answer scrolls (session/card/turns.ts): a
+   zero-height row before the log that its bar hangs down from, so the log's entries and their heights never change */
+.card .turnpin{position:relative;z-index:var(--z-over);flex:none;height:0}
+.card .turnpin[hidden],.card>.win-b:has(>.wpane:not([hidden]))>.turnpin{display:none}
+.card .turnbar{position:relative;display:flex;align-items:center;gap:6px;width:100%;height:28px;margin:0;padding:0 8px 0 12px;border:0;border-bottom:1px solid var(--line);border-radius:0 calc(var(--r-box) - 1px) 0 0;
+  background:var(--bg);color:var(--ink-2);font:inherit;font-size:12.5px;font-weight:400;text-align:left;cursor:pointer}
+.card .turnbar::before{content:"\203A";content:"\203A" / "You:";flex:none;color:var(--accent-text);font:600 13px var(--mono)}
+/* a short plain fade under the hairline, so the log's text slides under the bar instead of being cut */
+.card .turnbar::after{content:"";position:absolute;left:0;right:0;top:100%;height:12px;background:linear-gradient(var(--bg),transparent);pointer-events:none}
+.card .turnbar:hover{color:var(--ink)}
+.card .turnbar>.said{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .turnbar>.up{display:flex;flex:none;color:var(--muted)}.card .turnbar>.up svg{width:14px;height:14px}
+.card .turnbar:hover>.up{color:var(--accent-text)}
 .err>.btn{margin-left:4px;vertical-align:middle}
 .note{margin:8px 0;font-size:12.5px;color:var(--muted)}
 .note::before{content:"\25C6  "}
@@ -171,14 +191,22 @@ summary:hover{background:var(--hover)}
 summary::before{content:"";flex:none;width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);opacity:.7;transition:transform .15s var(--ease)}
 details[open]>summary::before{transform:rotate(45deg)}
 summary b{font:500 12.5px var(--mono);color:var(--ink)}
-.tool.act-read>summary b{color:var(--read)}.tool.act-edit>summary b{color:var(--edit)}.tool.act-write>summary b{color:var(--write)}.tool.act-run>summary b{color:var(--run)}
+/* every row in a log reads the same: chevron, the tool's name, its argument on one line (state and buttons after) */
+.log>details>summary b{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2)}
+.log>details>summary .arg{color:var(--muted)}
+/* a window button at a row's end (an agent's): quiet until pointed at */
+summary .winbtn{flex:none;width:24px;height:24px;color:var(--muted)}summary .winbtn svg{width:14px;height:14px}
+summary .winbtn:hover{color:var(--accent-text);background:var(--sel)}
+/* consecutive calls to one tool (session/stream/toolgroups.ts): the group row, then its calls, hidden while it's shut */
+.log>.folded{display:none}
+.log>.in-group{margin-left:14px}
 summary .arg{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12.5px var(--mono)}
 summary .jump{font-size:12px;font-weight:500;color:var(--accent-text);padding:2px 6px;border-radius:var(--r-ctl)}
 summary .jump:hover{background:var(--sel)}
 .st{font-size:11.5px;font-weight:500}
 .run>summary .st{width:12px;height:12px;border:1.5px solid var(--line-2);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
 .bad>summary .st{color:var(--danger)}
-.think>summary b{font:italic 500 13px var(--sans);color:var(--muted)}
+.toolgroup>summary .nfail{flex:none;font-size:11.5px;font-weight:500;color:var(--danger)}.toolgroup>summary .nfail:empty{display:none}
 .think>div{margin:4px 0 10px 21px;color:var(--ink-2);font-style:italic;font-size:13px;line-height:1.6;white-space:pre-wrap}
 .io{margin:4px 0 10px 21px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--code);overflow:hidden}
 .io pre{margin:0;padding:10px 12px;max-height:280px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.55;color:var(--ink-2)}
@@ -198,7 +226,6 @@ summary .jump:hover{background:var(--sel)}
 .sh-o{margin:0;padding:8px 12px;max-height:300px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 var(--mono);color:var(--ink-2)}
 
 /* sub-agent activity inside its Agent row */
-.tool.agent>summary b{color:var(--write)}
 .tool.bg>summary .st{width:auto;height:auto;border:0;animation:none;color:var(--write)}
 
 /* ---------- Claude asking: permission prompts and questions ---------- */
@@ -241,17 +268,19 @@ summary .jump:hover{background:var(--sel)}
 .ask.perm.done.yes .answered{color:var(--add)}.ask.perm.done.no .answered{color:var(--danger)}
 .ask.perm.done code{flex:1;min-width:0;padding:0;border:0;background:none;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:none}
 
-/* the tab's count (session/card/wincount.ts): "▣ 4 ▾", with ⧉ pulsing while an agent runs; it opens the card's menu */
-.card .win-h .wcount{flex:none;display:inline-flex;align-items:center;gap:4px;height:20px;margin-right:4px;padding:0 4px;border-radius:var(--r-ctl);color:var(--muted);font:11px/1 var(--mono);cursor:pointer}
+/* the tab's count (session/card/wincount.ts): one button, "[window] 5 [bot] 2 ⌄", muted; the only accent is the dot
+   pulsing by the agents while one runs */
+.card .win-h .wcount{flex:none;display:inline-flex;align-items:center;gap:8px;height:20px;margin-right:6px;padding:0 5px;border:0;border-radius:var(--r-ctl);background:none;color:var(--muted);font:11px/1 var(--sans);font-variant-numeric:tabular-nums;cursor:pointer}
 .card .win-h .wcount[hidden]{display:none}
 .card .win-h .wcount:hover,.card .win-h .wcount[aria-expanded=true]{background:var(--hover);color:var(--ink)}
-.card .win-h .wcount .caret{width:4px;height:4px;margin:0 2px 2px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg)} /* a drawn chevron: ▾ falls back to a dot in the mono font */
-.card .win-h .wcount .wa{color:var(--accent-text);animation:agentpulse 1.4s ease-in-out infinite}
+.card .win-h .wcount>span{display:inline-flex;align-items:center;gap:3px}
+.card .win-h .wcount svg{width:13px;height:13px}
+.card .win-h .wcount .live{width:6px;height:6px;margin-left:1px;border-radius:50%;background:var(--accent);animation:agentpulse 1.4s ease-in-out infinite}
+.card .win-h .wcount .caret{width:4px;height:4px;margin:0 1px 2px -2px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg)} /* a drawn chevron: ▾ falls back to a dot in some fonts */
 @keyframes agentpulse{50%{opacity:.25}}
+/* agent and model: quiet sans after the count, kept whole; the title gives way first */
+.card>.win-h .m{flex:0 100 auto;min-width:0;max-width:16em;font:11px var(--sans)} /* the model gives way first: the title is what tells cards apart */
 /* text Claude Code added itself (a skill's instructions): a quiet row, its Markdown in a scrollable box when opened */
-.meta>summary b{font:500 13px var(--sans);color:var(--muted)}
 .meta>.md{margin:4px 0 10px 21px;padding:10px 14px;max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-box);background:var(--bg);font-size:13px}
 /* an agent's report to this session: the report itself, rendered, under who sent it (not a bubble you typed) */
-.handoff>summary b{font:500 13px var(--sans);color:var(--ink)}
-.handoff>summary b::before{content:attr(data-glyph);margin-right:7px;color:var(--muted)}
 .handoff>.md{margin:4px 0 10px 21px;padding:10px 14px;border:1px solid var(--line);border-radius:var(--r-box);font-size:13.5px}

@@ -8,7 +8,7 @@
   --hover:color-mix(in oklab,var(--c-text) 7%,var(--c-bg));
   --sel:color-mix(in oklab,var(--c-accent) 12%,var(--c-bg));
   --line:color-mix(in oklab,var(--c-text) 13%,var(--c-bg));--line-2:color-mix(in oklab,var(--c-text) 25%,var(--c-bg));
-  --dot:color-mix(in oklab,var(--c-text) 22%,var(--c-canvas));
+  --dot:color-mix(in oklab,var(--c-text) 22%,var(--canvas));--grid-line:color-mix(in oklab,var(--c-text) 8%,var(--canvas)); /* on --canvas: they follow its tint */
   --ink:var(--c-text);--ink-2:var(--c-sub);--muted:var(--c-muted);
   --accent:var(--c-accent);--on-accent:oklch(from var(--accent) var(--on-l) 0 0);
   --field-edge:color-mix(in oklab,var(--muted) 80%,var(--bg)); /* input borders: 3:1 on --bg, where --line-2 is a divider */
@@ -61,13 +61,33 @@
   --text-l:max(l,0.78);
   color-scheme:dark;
 }
+/* the canvas's color (<html data-tint>, your canvasTint setting, canvas/core/view.ts): the scheme's own canvas with a
+   faint hue, at the scheme's lightness so windows (--bg) stand off it in every scheme. Slate is a step darker, for
+   more contrast. Dark gets less chroma: a hue shows more on a dark surface. Each --tint-* also paints its swatch. */
+:root{
+  --tint-default:var(--c-canvas);
+  --tint-paper:oklch(from var(--c-canvas) l 0.014 85);
+  --tint-cool:oklch(from var(--c-canvas) l 0.014 245);
+  --tint-sage:oklch(from var(--c-canvas) l 0.016 150);
+  --tint-slate:oklch(from var(--c-canvas) calc(l - 0.045) 0.012 255);
+}
+:root[data-theme=dark]{
+  --tint-paper:oklch(from var(--c-canvas) l 0.01 70);
+  --tint-cool:oklch(from var(--c-canvas) l 0.012 250);
+  --tint-sage:oklch(from var(--c-canvas) l 0.01 155);
+  --tint-slate:oklch(from var(--c-canvas) calc(l - 0.04) 0.008 255);
+}
+:root[data-tint=paper]{--canvas:var(--tint-paper)}
+:root[data-tint=cool]{--canvas:var(--tint-cool)}
+:root[data-tint=sage]{--canvas:var(--tint-sage)}
+:root[data-tint=slate]{--canvas:var(--tint-slate)}
 /* canvas engine (canvas.css, window.css, panels.css): the rest of the local stack, and hairline corners on tiny marks */
 :root{
   --z-ink:3;  /* a window's own ink, over its content */
   --z-grip:4; /* resize grips, over everything in a window */
   --r-hair:1px; /* marks a few px across: resize handles, minimap boxes */
 }
-/* where things under the toolbar start (the drawer, the inspector, Settings, its ⋯ menu, the drawing tools, full
+/* where things under the toolbar start (the drawer, the inspector, Settings, the ☰ menu, the drawing tools, full
    view): the toolbar is smaller on phones (chrome.css), so they move up with it */
 :root{--below-bar:64px}
-@media (max-width:560px){:root{--below-bar:50px}}
+@media (max-width:560px){:root{--below-bar:54px}}

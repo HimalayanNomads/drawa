@@ -118,7 +118,10 @@ referable('session', {
     const lines = [...(S?.log.children ?? [])].flatMap(r => {
       if (r.matches('.me')) return [`User: ${r.textContent?.trim()}`];
       if (r.matches('.md')) return [`${who(S!.backend)}: ${r.textContent?.trim()}`];
-      if (r.matches('.handoff')) return [`(${r.querySelector('summary b')?.textContent}:)\n${reportOf(r) ?? ''}`];
+      if (r.matches('.handoff'))
+        return [
+          `(${r.querySelector('summary b')?.textContent} from ${r.querySelector('summary .arg')?.textContent}:)\n${reportOf(r) ?? ''}`,
+        ];
       if (r.matches('details.tool'))
         return [
           `(${who(S!.backend)} used ${r.querySelector('summary b')?.textContent ?? 'a tool'} ${r.querySelector('summary .arg')?.textContent ?? ''})`.replace(

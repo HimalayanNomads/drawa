@@ -165,7 +165,7 @@ function marked(diff: Element, range: Range, text: string) {
 
 /** What a selection is, judged by where it sits. `null`: nothing to pin (inputs, window tabs, the toolbar). */
 function selectionSource(node: Element, range: Range, text: string): Source | null {
-  if (node.closest(`${EDITABLE}, .win-h, #bar, .pinsel`)) return null;
+  if (node.closest(`${EDITABLE}, .win-h, .island, .pinsel`)) return null;
   // a file (in the inspector or a preview window): code, titled with its path and the selected line numbers
   const src = node.closest<HTMLElement>('.src[data-path]');
   if (src) {

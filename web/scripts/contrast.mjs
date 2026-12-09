@@ -17,6 +17,9 @@ for (const b of blocks(css('schemes.css')))
 const tok = blocks(css('tokens.css'));
 const light = Object.assign({}, ...tok.filter(b => b.sel === ':root').map(b => b.d));
 const dark = Object.assign({}, ...tok.filter(b => b.sel === ':root[data-theme=dark]').map(b => b.d));
+// canvas colors: each <html data-tint> block swaps --canvas, so every pair on the canvas is checked per tint
+const tints = { default: {} };
+for (const b of tok) for (const m of b.sel.matchAll(/^:root\[data-tint=([\w-]+)\]$/g)) tints[m[1]] = b.d;
 
 // --- color math: oklab <-> linear sRGB ---
 const lin = v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
@@ -109,8 +112,8 @@ function color(s) {
   throw new Error(`can't read color: ${s}`);
 }
 
-function resolver(scheme, isDark) {
-  const vars = { ...schemes['claude-light'], ...schemes[scheme], ...light, ...(isDark ? dark : {}) };
+function resolver(scheme, isDark, tint = {}) {
+  const vars = { ...schemes['claude-light'], ...schemes[scheme], ...light, ...(isDark ? dark : {}), ...tint };
   const sub = s => {
     for (let i = 0; i < 20 && s.includes('var('); i++)
       s = s.replace(/var\((--[\w-]+)\)/g, (_, n) => {
@@ -147,7 +150,6 @@ const PAIRS = [
   ['on-accent', '--on-accent', '--accent', 4.5],
   ['on-danger', '--on-danger', '--danger', 4.5],
   ['focus/bg', FOCUS, '--bg', 3],
-  ['focus/canvas', FOCUS, '--canvas', 3],
   ['field/bg', FIELD, '--bg', 3],
   ...['read', 'edit', 'write', 'run', 'add', 'del', 'warn', 'danger', 'accent-text'].map(k => [
     `${k}/bg`,
@@ -161,6 +163,15 @@ const PAIRS = [
   ['add/add-bg', '--add', '--add-bg', 4.5],
   ['del/del-bg', '--del', '--del-bg', 4.5],
   ['warn/warn-bg', '--warn', '--warn-bg', 4.5],
+];
+// pairs drawn on the canvas, checked once per tint: the focus ring, a window's surface against it (not a text pair,
+// so its own floor: today's quietest scheme), and arrows and pen strokes (--ink at 3:1 for graphics; the raw hues
+// already sit near 2.4:1 on some schemes' own canvas, so 2 keeps a tint from making them worse)
+const CANVAS_PAIRS = [
+  ['focus/canvas', FOCUS, '--canvas', 3],
+  ['bg/canvas', '--bg', '--canvas', 1.04],
+  ['ink/canvas', '--ink', '--canvas', 3],
+  ...['edit', 'write', 'run', 'del'].map(k => [`${k}-hue/canvas`, `--${k}-hue`, '--canvas', 2]),
 ];
 
 let fails = 0;
@@ -178,9 +189,21 @@ for (const scheme of Object.keys(schemes)) {
     if (v < min) fails++;
     rows.push({ scheme, label, v, min });
   }
+  for (const [tint, d] of Object.entries(tints)) {
+    const tget = resolver(scheme, isDark, d);
+    const tt = s => {
+      const [n, fb] = s.split('?');
+      return tget(n, fb);
+    };
+    for (const [label, fg, bg, min] of CANVAS_PAIRS) {
+      const v = ratio(tt(fg), tt(bg));
+      if (v < min) fails++;
+      rows.push({ scheme: `${scheme}+${tint}`, label, v, min });
+    }
+  }
 }
-const labels = PAIRS.map(p => p[0]),
-  names = Object.keys(schemes);
+const labels = [...PAIRS, ...CANVAS_PAIRS].map(p => p[0]),
+  names = Object.keys(schemes).flatMap(n => [n, ...Object.keys(tints).map(t => `${n}+${t}`)]);
 if (process.argv.includes('--json')) console.log(JSON.stringify(rows));
 else {
   const w = Math.max(...names.map(n => n.length));
@@ -189,7 +212,7 @@ else {
       low = rs.filter(r => r.v < r.min);
     const worst = rs.reduce((a, b) => (b.v < a.v ? b : a));
     console.log(
-      `${label.padEnd(13)} min ${worst.v.toFixed(2).padStart(5)} (${worst.scheme.padEnd(w)})  ${low.length ? `FAIL: ${low.map(r => `${r.scheme} ${r.v.toFixed(2)}`).join(', ')}` : 'ok'}`,
+      `${label.padEnd(16)} min ${worst.v.toFixed(2).padStart(5)} (${worst.scheme.padEnd(w)})  ${low.length ? `FAIL: ${low.map(r => `${r.scheme} ${r.v.toFixed(2)}`).join(', ')}` : 'ok'}`,
     );
   }
   console.log(fails ? `\n${fails} pair(s) under the minimum` : '\nevery pair passes');

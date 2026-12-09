@@ -6,6 +6,8 @@ export enum AgentState {
   Running = 'running',
   Background = 'background',
   Done = 'done',
+  /** ended without a result: its process went away (a restart), an interrupt or Stop; a message can resume it */
+  Stopped = 'stopped',
   Failed = 'failed',
 }
 

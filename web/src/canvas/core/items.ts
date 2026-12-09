@@ -20,6 +20,11 @@ export const holder = <T extends Element>(el: T) => {
   holders.push(el);
   return el;
 };
+/** `el` is no longer a place items go (a closed card's tabs): forgotten, so its detached DOM can be collected. */
+export const unholder = (el: Element) => {
+  const index = holders.indexOf(el);
+  if (index > 0) holders.splice(index, 1); // never the world
+};
 
 /** Make `el` a canvas item of this kind and put it in the world. */
 export function addItem<T extends HTMLElement>(el: T, kind: string): T {

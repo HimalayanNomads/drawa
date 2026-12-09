@@ -28,10 +28,12 @@ import (
 // font), a size in px, the cursor's shape, the shell new ones start ("" = $SHELL; else one listed in /etc/shells),
 // and whether what runs in one may set the clipboard (OSC 52: any output can carry it, a file you cat included, so
 // it's "off" until you turn it on). "scratchpadDblclick": "edit" opens a scratchpad's editor on a double-click of
-// its text, "off" leaves that to the pencil button.
+// its text, "off" leaves that to the pencil button. "canvasBg" is the canvas's background: "dots" or "grid" lines on
+// the 16px placement grid, or "plain". "canvasTint" colors the canvas behind it: "default" (the scheme's own),
+// "paper", "cool", "sage" or "slate" (web/src/styles/tokens.css).
 var Defaults = map[string]any{"ui": "full", "theme": "system", "lightScheme": "claude-light", "darkScheme": "claude-dark", "symbols": "auto", "vim": "off", "completion": "toast",
 	"terminalFont": "", "terminalFontSize": "13", "terminalCursor": "block", "terminalShell": "", "terminalClipboard": "off",
-	"scratchpadDblclick": "edit"}
+	"scratchpadDblclick": "edit", "canvasBg": "dots", "canvasTint": "default"}
 
 // checks say which values each setting may take. A scheme is only checked for shape: the page falls back to the
 // first scheme when the file names one it doesn't have, so the list of schemes lives in one place.
@@ -52,6 +54,8 @@ var checks = map[string]func(string) bool{
 	"terminalShell":     func(s string) bool { return s == "" || slices.Contains(Shells(), s) },
 
 	"scratchpadDblclick": oneOf("edit", "off"),
+	"canvasBg":           oneOf("dots", "grid", "plain"),
+	"canvasTint":         oneOf("default", "paper", "cool", "sage", "slate"),
 }
 
 // fontRe is a CSS font list as people write one: names, quotes and commas (nothing that could end the property).

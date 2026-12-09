@@ -205,7 +205,7 @@ DRAWA_PORT=8766 CLAUDE_CONFIG_DIR=$HOME/.claude-work drawa ~/other/project
 
 ### Settings file
 
-Settings that follow you to every project and browser live in `~/.drawa/config.json`. Drawa writes it with the defaults the first time it starts, and the Settings panel (the gear in the toolbar) changes it. You can also edit it by hand: the change applies the next time you reload the page. A file that isn't valid JSON is left alone, and the defaults apply until it's fixed.
+Settings that follow you to every project and browser live in `~/.drawa/config.json`. Drawa writes it with the defaults the first time it starts, and the Settings panel (in the toolbar's ☰ menu) changes it. You can also edit it by hand: the change applies the next time you reload the page. A file that isn't valid JSON is left alone, and the defaults apply until it's fixed.
 
 ```json
 {
@@ -232,6 +232,8 @@ Settings that follow you to every project and browser live in `~/.drawa/config.j
 | `terminalCursor` | `block` | `block`, `bar` or `underline`. |
 | `terminalShell` | `""` | The shell new terminals start; empty uses your login shell (`$SHELL`). Only shells listed in `/etc/shells` are accepted. |
 | `terminalClipboard` | `off` | `on` lets programs in a terminal copy to your clipboard (OSC 52, as vim and tmux do). Off by default: anything a terminal prints can carry it, a file you `cat` included. |
+| `canvasBg` | `dots` | The canvas's pattern: `dots`, `grid` or `plain`. Also in Settings → Appearance and Ctrl+K. |
+| `canvasTint` | `default` | The canvas's color: `default` (your color scheme's own), `paper` (warm), `cool` (blue-grey), `sage` (soft green) or `slate` (a step darker, so windows stand out more). Each follows light and dark mode. Also in Settings → Appearance and Ctrl+K. |
 
 Fonts and which key sends a message are kept per browser.
 
@@ -242,13 +244,13 @@ Shortcuts follow Excalidraw's where the tool exists, and don't fire while you're
 | Area | Keys |
 |---|---|
 | **Canvas** | `V`/`1` select · `H` hand (hold `Space` to pan) · `Shift+1` fit all · `Shift+2` zoom to selection · `Shift+0` zoom 100% · `F` fit · `+`/`-` zoom in/out · arrows pan (`Shift`: bigger steps; with a selection they nudge it instead) |
-| **Items** | `N` new session · `C`/`Shift+C` next/previous session (`Enter` to type) · `T` sticky note · `S` scratchpad · `9` insert picture · `G` Git · `Shift+G` GitHub · `Ctrl/Cmd+Shift+H` history (search past sessions, or continue one by its ID) · `Ctrl/Cmd+Shift+E` files (search by name or code symbol) · `Ctrl+K` find a window, file, code symbol or command · `?` all shortcuts |
+| **Items** | `N` new session · `C`/`Shift+C` next/previous session (`Enter` to type) · `T` sticky note · `S` scratchpad · `9` insert picture · `G` Git (again to close it) · `Shift+G` GitHub · `Ctrl/Cmd+Shift+H` history (search past sessions, or continue one by its ID) · `Ctrl/Cmd+Shift+E` files (search by name or code symbol) · `Ctrl+K` find a window, file, code symbol or command · `Ctrl/Cmd+,` settings · `?` all shortcuts |
 | **Windows** | `W`/`Shift+W` next/previous window (selects it, so `Delete`, arrows and `Ctrl+G` act on it) · `M` collapse/expand · `Shift+F` full view · `F2` rename · `Shift+P` pin to the sidebar · `Shift+S` stick to the screen. They act on the selected window, else the one in front |
 | **Terminal** | ``Ctrl+` `` new terminal · typing in one sends every key to the shell · `Ctrl+\` back to the canvas (normal mode: `j`/`k`, `Ctrl+D`/`Ctrl+U`, `gg`/`G` scroll) · `i`, `a` or `Enter` back to the shell · stuck in fullscreen: hold `Esc` |
 | **File editor** | the pencil on a file window, a double-click on its text, or **Edit** at the top of the file inspector edits it · `Ctrl/Cmd+S` save · the pencil again stops editing (asks first if there are unsaved changes) · with Vim motions on (Settings): `:w` save · `:q` stop · `:q!` drop changes · `:wq` or `:x` save and stop · `gd` / `gD` the name's first use in the function / file (where it's declared), `Ctrl+O` back · `Esc` then `Tab` leaves the editor |
 | **Draw** | `D` toggle Draw mode · `P`/`7` pen · `A`/`5` arrow between items · `E`/`0` eraser · `T`/`8` text · `R`/`2` rectangle · `3` diamond · `O`/`4` ellipse · `L`/`6` line (`Shift` for square, circle, 45°) · `Ctrl+Z` undo · `Ctrl+Shift+Z`/`Ctrl+Y` redo · `Esc` stop |
 | **Selection** | `Ctrl/Cmd+A` select all · arrows nudge (`Shift`: 10px) · `Delete` remove · `Esc` clear · `Ctrl/Cmd+G` group the selected windows (groups in it merge; nothing selected: an empty group) · `Ctrl/Cmd+Shift+G` ungroup the selected groups |
-| **Message box** | `Enter` send · `Shift+Enter` new line (or `Ctrl+Enter` send and `Enter` new line: pick in Settings, the gear) · `Esc` leave the box · `↑` at the start / `↓` at the end: previous/next message or `!` command you sent in this session (past the newest: your draft) |
+| **Message box** | `Enter` send · `Shift+Enter` new line (or `Ctrl+Enter` send and `Enter` new line: pick in Settings, in the ☰ menu) · `Esc` leave the box · `↑` at the start / `↓` at the end: previous/next message or `!` command you sent in this session (past the newest: your draft) |
 
 **Mouse:** drag the background to select (Select mode) or pan (Hand mode). The middle button and the wheel always pan. `Ctrl/Cmd+scroll` or pinch zooms; `Shift+scroll` scrolls sideways. The zoom is saved with the canvas. Jumping to a window (`Ctrl+K`, `C`, a notification) keeps the zoom unless the window would be under 50% or wouldn't fit, then it zooms to fit that window (at most 100%). Click a picture or diagram for full view, and click it again to zoom and pan it. Phones start in Hand mode.
 

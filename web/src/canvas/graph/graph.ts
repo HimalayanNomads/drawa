@@ -7,6 +7,7 @@ import { each, persist } from '../../lib/store';
 import type { Change } from '../../panels/diff';
 import type { Session } from '../../types/session';
 import { byIds, hidden, items, liveRect, nested, onCanvas, place, rect } from '../core/items';
+import { anchor, anchored } from '../core/placement';
 import { changed, onChange, view, world } from '../core/view';
 import {
   addRow,
@@ -392,7 +393,9 @@ document.addEventListener('collapse', ev => {
 
 // a window you drag out of the pile is yours again: it stays where you put it (and its arrow shows again)
 document.addEventListener('moved', ev => {
-  const t = ev.target as HTMLElement;
+  const t = ev.target as HTMLElement,
+    card = anchored(t) && ownerOf(t);
+  if (card) anchor(t, card, true); // where you put it, beside where its card is now (placement.ts comeBack)
   if (!t.dataset.home) return;
   delete t.dataset.home;
   redraw();

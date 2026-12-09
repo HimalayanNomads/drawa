@@ -280,9 +280,36 @@
 /* a Markdown doc: rendered like a reply, scrolls inside; editing swaps in its source */
 .mdoc-b{position:relative;flex:1;min-height:0;overflow:auto;padding:4px 18px 16px;cursor:text}
 .mdoc-md{margin:0}
-/* the source editor: the file editor's look (.pvnode-ed), in a field of its own that scrolls */
-.mdoc-ed{flex:1;min-height:0;margin:8px;overflow:auto;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);cursor:text}
-.mdoc-ed:focus-within{border-color:var(--focus)}
+/* an empty scratchpad: a calm note centred in its body, no box of its own */
+.mdoc-md:has(>.mdoc-empty){position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px}
+.mdoc-empty{display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center}
+.mdoc-empty p{margin:0}
+.mdoc-empty-icon{display:grid;place-items:center;width:40px;height:40px;margin-bottom:12px;border-radius:var(--r-box);background:var(--sel);color:var(--accent-text)}
+.mdoc-empty-icon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+.mdoc-empty-title{font:600 14px var(--sans);color:var(--ink)}
+.mdoc-empty-hint{margin-top:2px!important;font:12.5px var(--sans);color:var(--muted)}
+.mdoc-empty .mdoc-empty-go{margin-top:16px;height:32px;padding:0 14px;border:0;border-radius:var(--r-ctl);background:var(--accent);color:var(--on-accent);font:500 13px var(--sans);cursor:pointer}
+.mdoc-empty .mdoc-empty-go:hover{background:color-mix(in oklab,var(--accent) 88%,var(--ink))}
+.mdoc-empty-tip{margin-top:12px!important;font:11.5px var(--sans);color:var(--muted)} /* quieter by size: a fainter color would drop under 4.5:1 */
+.mdoc-empty-starters{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:8px}
+.mdoc-empty .mdoc-empty-chip{height:26px;padding:0 10px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink-2);font:12px var(--sans);cursor:pointer}
+.mdoc-empty .mdoc-empty-chip:hover{border-color:var(--line-2);background:var(--hover);color:var(--ink)}
+.mdoc-empty-vim{margin-top:20px!important;font:11.5px var(--sans);color:var(--muted)}
+.mdoc-empty-vim .btn.link{height:auto;padding:0;border:0;background:none;font:inherit;font-weight:500;color:var(--accent-text);cursor:pointer}
+.mdoc-empty-vim .btn.link:hover{text-decoration:underline}
+/* the source editor: the file editor's colors (.pvnode-ed) filling the body edge to edge, no field of its own (the
+   window's --edge already shows focus). Prose: lines wrap; a quiet gutter (muted numbers, no fold arrows, no
+   border or fill, the current line's number a shade darker); no active-line band */
+.mdoc-ed{flex:1;min-width:0;min-height:0;overflow:auto;background:var(--bg);cursor:text}
+.pvnode-ed.mdoc-ed .cm-editor{font-size:12.5px}
+.pvnode-ed.mdoc-ed .cm-scroller{line-height:1.6}
+.pvnode-ed.mdoc-ed .cm-content{padding:12px 0}
+.pvnode-ed.mdoc-ed .cm-line{padding:0 16px 0 10px}
+.pvnode-ed.mdoc-ed .cm-gutters{border:0;background:none;color:var(--muted)}
+.pvnode-ed.mdoc-ed .cm-foldGutter{display:none!important} /* CodeMirror sets its gutters display:flex !important */
+.pvnode-ed.mdoc-ed .cm-lineNumbers .cm-gutterElement{min-width:2ch;padding:0 2px 0 12px} /* the text's own size and line height: numbers sit on its baseline */
+.pvnode-ed.mdoc-ed .cm-activeLineGutter{background:none;color:var(--ink-2)}
+.pvnode-ed.mdoc-ed .cm-activeLine{background:none}
 .mdoc-ed .cm-placeholder{color:var(--muted)}
 
 /* ---------- groups (items/group.ts): a frame behind its windows ---------- */
@@ -324,7 +351,7 @@ body:not(.drawing) #stage:not(.hand) .inode-b .ink-shape .ink-line{pointer-event
    on the same lines in the other */
 .pvnode-ed .cm-editor{flex:1;min-height:100%;background:var(--bg);color:var(--ink);font-size:12px}
 .pvnode-ed .cm-editor.cm-focused{outline:none}
-.pvnode-ed .cm-scroller{font-family:var(--mono);line-height:19px;overflow:visible}
+.pvnode-ed .cm-scroller{font-family:var(--mono);font-variant-ligatures:none;line-height:19px;overflow:visible}
 .pvnode-ed .cm-content{padding:10px 0;tab-size:8 !important}
 .pvnode-ed .cm-line{padding:0 14px}
 .pvnode-ed .cm-lineNumbers .cm-gutterElement{padding:0 3px 0 14px} /* + the fold gutter: the view's 12px */
@@ -333,8 +360,8 @@ body:not(.drawing) #stage:not(.hand) .inode-b .ink-shape .ink-line{pointer-event
 .pvnode-ed .cm-cursor{border-left-color:var(--ink)}
 .pvnode-ed .cm-gutters{background:var(--bg);color:var(--muted);border-right:1px solid var(--line)}
 /* see-through, so a selection (Vim's visual mode too) drawn under the text shows through the current line */
-.pvnode-ed .cm-activeLine{background:color-mix(in oklab,var(--ink) 5%,transparent)}
-.pvnode-ed .cm-activeLineGutter{background:var(--hover);color:var(--ink)}
+.pvnode-ed .cm-activeLine{background:color-mix(in oklab,var(--ink) 3%,transparent)}
+.pvnode-ed .cm-activeLineGutter{background:none;color:var(--ink)} /* the number alone marks the line: a band there read heavy */
 /* as specific as CodeMirror's own focused-selection rule, or its pale default wins and hides light text */
 .pvnode-ed .cm-selectionBackground,.pvnode-ed .cm-editor.cm-focused>.cm-scroller>.cm-selectionLayer .cm-selectionBackground{background:color-mix(in oklab,var(--accent) 32%,var(--bg))}
 .pvnode-ed .cm-matchingBracket,.pvnode-ed .cm-editor.cm-focused .cm-matchingBracket{background:var(--sel);outline:1px solid var(--line-2)}
@@ -363,7 +390,10 @@ body:not(.drawing) #stage:not(.hand) .inode-b .ink-shape .ink-line{pointer-event
 .tscreen .xterm{height:100%}
 .tscreen .xterm-viewport{background:transparent!important}
 /* normal mode (the frame has focus, not the shell): only half lit, so terminal mode is the bright one */
-.tnode:focus-within:not(:has(.xterm-helper-textarea:focus)){--edge:color-mix(in oklab,var(--kind) 45%,var(--line))}
+.tnode:focus-within:not(:has(.xterm-helper-textarea:focus)){--edge:color-mix(in oklab,var(--focus) 45%,var(--line))}
 .tbanner{display:flex;align-items:center;gap:10px;padding:6px 10px;border-top:1px solid var(--line);color:var(--ink-2);font-size:12px}
 .tbanner[hidden]{display:none}
 .tbanner span{flex:1}
+
+.mdoc-md li>input[type=checkbox]{cursor:pointer;accent-color:var(--accent)}
+.mdoc-md li:has(>input:checked){color:var(--muted);text-decoration:line-through;text-decoration-color:color-mix(in oklab,var(--muted) 60%,transparent)}

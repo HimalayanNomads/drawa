@@ -8,9 +8,8 @@ import { imageBlock } from '../../lib/blobs';
 import { persist } from '../../lib/store';
 import { md, enhance } from '../../lib/markdown';
 import { markChanges } from './plandiff';
-import { savedRect, type Rect } from '../../canvas/core/items';
 import { W } from '../../canvas/core/placegeom';
-import { spotBeside, centerOn } from '../../canvas/core/placement';
+import { anchor, comeBack, centerOn, handSpot, type Spot, spotOf } from '../../canvas/core/placement';
 import { changed } from '../../canvas/core/view';
 import { makeWindow } from '../../canvas/core/window';
 import { link, savedPos, forget } from '../../canvas/graph/graph';
@@ -73,7 +72,7 @@ const reviewOf = (p: Plan): Review | undefined =>
       };
 /** A plan window as saved: where it is, its name, and the review in progress. */
 const savedPlan = (p: Plan) => ({
-  ...savedRect(p.el),
+  ...handSpot(p.el), // `hand` optional: older layouts load without it
   ...(p.el.dataset.name ? { name: p.el.dataset.name } : {}),
   review: reviewOf(p),
 });
@@ -113,6 +112,7 @@ function create(S: Session, key: string): Plan {
     },
     'closebtn',
   );
+  const saved = savedPos[`p:${key}`] as Spot | undefined;
   const { el, head } = makeWindow({
     kind: 'plan',
     cls: 'pnode',
@@ -120,8 +120,9 @@ function create(S: Session, key: string): Plan {
     minW: 320,
     minH: 280,
     actions: [close],
-    rect: (savedPos[`p:${key}`] as Rect | undefined) ?? spotBeside(S.card, W.L, 688), // in the card's lane (inside its group, if it's in one)
+    rect: { min: saved?.min, ...comeBack(S.card, saved, W.L, 688) }, // in the card's lane (inside its group, if it's in one)
   });
+  anchor(el, S.card, saved?.hand);
   el.dataset.id = `p:${key}`; // stable across reloads, so arrows and pins come back
   head.querySelector('.t')!.after(state);
   const name = (savedPos[`p:${key}`] as { name?: string } | undefined)?.name;
@@ -521,7 +522,7 @@ export function planWithdrawn(S: Session, req: string) {
 /* ---------- canvas bookkeeping ---------- */
 export function dropPlans(S: Session) {
   for (const p of all.filter(p => p.S === S)) {
-    savedPos[`p:${p.key}`] = savedPlan(p); // a rebuild puts it back where it is now
+    savedPos[`p:${p.key}`] = { ...savedPlan(p), ...spotOf(p.el) }; // a rebuild puts it back where it is now
     p.el.remove();
     all.splice(all.indexOf(p), 1);
   }

@@ -13,7 +13,10 @@ import { toggleDock, toggleFloat, syncPin } from './dock';
 import { toggleFull, syncFull } from './fullview';
 import { refIcon, refOf, winTitle, copyOf } from './refs';
 import { tipText } from '../../lib/tooltip';
+
 import { type ItemCollapse, ItemActionType, type ItemRemove, type ItemRename } from '../../types/canvas';
+
+const RENAME_TIP = 'Double-click or F2 to rename';
 
 interface WindowOpts {
   kind: string; // data-kind: minimap color, saved layout, references
@@ -245,6 +248,30 @@ export function makeWindow(o: WindowOpts): Win {
   // a mouse click leaves focus where it was: typing in the window (a file being edited) carries on wherever it goes
   for (const b of moves) b.onmousedown = e => e.preventDefault();
   extra.append(...moves);
+  // past the window's edge the strip can end up off screen or under the sidebar: then it goes inside the tab instead,
+  // just before minimize, measured once per hover
+  const strip = extra.parentElement!;
+  head.addEventListener('pointerenter', () => {
+    const sidebar = document.querySelector<HTMLElement>('.pinbar:not([hidden],.compact)');
+    const edge = sidebar && !el.closest('.pinbar') ? sidebar.getBoundingClientRect().left : innerWidth;
+    const inside = head.classList.contains('x-in')
+      ? head.getBoundingClientRect().right + strip.offsetWidth > edge
+      : strip.getBoundingClientRect().right > edge;
+    head.classList.toggle('x-in', inside);
+    if (inside) head.insertBefore(strip, head.querySelector(':scope > .spacer')?.nextSibling ?? null);
+    else head.append(strip);
+    // and the tab stops where the sidebar starts, so its own buttons stay in sight (the title gives way); the
+    // window may be zoomed, so screen pixels are turned back into its own
+    head.style.maxWidth = '';
+    const box = head.getBoundingClientRect();
+    if (inside && box.right > edge)
+      head.style.maxWidth = `${Math.max(140, (edge - box.left - 4) / (box.width / head.offsetWidth || 1))}px`;
+    // the strip's room comes out of the title while you hover: a long one cut short reads in full on its tooltip
+    const title = head.querySelector<HTMLElement>(':scope > .t');
+    if (title && !title.isContentEditable)
+      title.title = `${title.scrollWidth > title.clientWidth ? `${title.textContent}\n` : ''}${RENAME_TIP}`;
+  });
+  head.addEventListener('pointerleave', () => (head.style.maxWidth = ''));
   const copy = copyOf(o.kind);
   if (copy) extra.prepend(copyButton(() => copy(el)));
   syncPin(el);
@@ -257,7 +284,7 @@ export function makeWindow(o: WindowOpts): Win {
 /** Double-click the title to rename the window (Enter saves, Esc cancels). The new name goes out as a `rename`
  *  event, for kinds that keep their title elsewhere (a session's title, a plan's name across versions). */
 function renamable(el: HTMLElement, t: HTMLElement) {
-  t.title = 'Double-click or F2 to rename';
+  t.title = RENAME_TIP;
   t.addEventListener('dblclick', e => {
     e.stopPropagation();
     rename(el);

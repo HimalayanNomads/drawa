@@ -4,7 +4,7 @@ import './session'; // entering here still loads the card module first, so sub-a
 import { copySidTip, installed, title, who } from '../../lib/agents';
 import { sendCombo } from '../../lib/sendkey';
 import type { Session } from '../../types/session';
-import { renderInfo } from './gen';
+import { modelName, renderInfo } from './gen';
 
 /** Header, status classes and composer placeholder from the session's current state. */
 export function renderCard(S: Session) {
@@ -14,8 +14,8 @@ export function renderCard(S: Session) {
   const t = S.card.querySelector<HTMLElement>('.t')!;
   if (!t.isContentEditable) t.textContent = S.title; // being renamed: a busy card re-renders often, don't wipe what you type
   const m = S.card.querySelector<HTMLElement>('.win-h .m')!;
-  const model = S.reportedModel.replace(/^claude-/, '').replace(/^[\w.-]+\//, ''); // opencode reports provider/model
-  m.textContent = installed().length > 1 ? [title(S.backend), model].filter(Boolean).join(' · ') : model; // which agent, once there's a choice
+  // the model is in the picker under the message box; the tab names only the agent, once there's a choice
+  m.textContent = installed().length > 1 ? title(S.backend) : '';
   // The CLI reports an API-equivalent estimate even on a subscription, where it isn't billed: hover only.
   m.title = !S.cost
     ? ''
@@ -33,6 +33,11 @@ export function renderCard(S: Session) {
   sidBtn.hidden = !S.sid;
   if (S.sid) sidBtn.title = copySidTip(S.backend, S.sid);
   renderInfo(S);
+  // the tab no longer names the model, so "Default model" in the picker says which one the process runs
+  const fallback = S.modelSel?.querySelector<HTMLOptionElement>('option[value=""]');
+  const fallbackText = S.reportedModel ? `Default · ${modelName(S)}` : 'Default model';
+  // only on a change: renders run per stream event, and each write re-syncs an open picker's menu
+  if (fallback && fallback.textContent !== fallbackText) fallback.textContent = fallbackText;
   S.log.classList.toggle('busy', S.pending > 0);
   S.log.setAttribute('aria-busy', String(S.pending > 0));
   S.stopBtn.hidden = !busy;

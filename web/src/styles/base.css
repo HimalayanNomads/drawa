@@ -11,6 +11,7 @@ button{background:none;border:0;padding:0;cursor:pointer}
 :is(.card .compose,.dnode-ed) textarea:focus-visible{outline:none}
 code,pre{font-family:var(--mono);font-size:12.5px;font-variant-ligatures:none} /* code shows the characters typed: != stays two, not ≠ */
 button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg[viewBox="0 0 24 24"]:not(#sketcher *){stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round} /* the 24px family (index.html, ICON and LUCIDE in lib/dom.ts) is drawn for this line: 1.7px at 18px, 1.3px at 14px; Excalidraw's own icons keep theirs */
 [hidden]{display:none!important}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap} /* read out, not shown */
 *{scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}

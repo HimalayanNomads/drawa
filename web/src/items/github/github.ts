@@ -36,8 +36,8 @@ import { runList } from './ghruns';
 import { definable, showRefs } from '../../panels/defs';
 
 export const GH_ICON =
-  '<svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="12.5" r="1.6"/><path d="M4 5.1v5.8M12 10.9V7a2.5 2.5 0 0 0-2.5-2.5H7M8.5 3 7 4.5 8.5 6"/></svg>';
-const REFRESH = '<svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3"/></svg>';
+  '<svg viewBox="0 0 24 24"><circle cx="6.5" cy="6" r="2.5"/><circle cx="17.5" cy="18" r="2.5"/><path d="M6.5 8.5v12"/><path d="M17.5 15.5v-6a3 3 0 0 0-3-3H12"/><path d="M14 4.5l-2 2 2 2"/></svg>';
+const REFRESH = ICON.reload;
 
 type Tab = 'pr' | 'issue' | 'runs';
 /** What the window shows. q and filter narrow the lists (GitHub search syntax; mine / review / assigned). repo: which

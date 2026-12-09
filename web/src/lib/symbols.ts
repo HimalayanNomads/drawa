@@ -7,6 +7,7 @@ import { api, q } from './api';
 import { $, make } from './dom';
 import { onPrefs, prefs, setPrefs } from './prefs';
 import { segmented } from './select';
+import { onSettingsOpen } from './settings';
 
 export interface CodeSymbol {
   name: string;
@@ -49,11 +50,11 @@ function sync() {
   sel.value = prefs().symbols;
   status.replaceChildren(
     ...(prefs().symbols === 'off'
-      ? ['Ctrl+K and diffs leave code symbols out.']
+      ? ['Left out of Ctrl+K and diffs']
       : installed
-        ? ['Ctrl+K lists functions, classes and more; click a name in a diff to see where it’s defined.']
+        ? ['Functions and classes in Ctrl+K and diffs']
         : [
-            'universal-ctags not found. ',
+            'Needs universal-ctags. ',
             ...(install
               ? ['Run ', make('code', '', install), ', then reopen Settings.']
               : ['Install it from ctags.io, then reopen Settings.']),
@@ -71,9 +72,7 @@ const check = () =>
     },
     () => {},
   );
-$('#btn-settings').addEventListener('click', () => {
-  if (!$('#settings').hidden) check();
-});
+onSettingsOpen(check);
 onPrefs(sync);
 sync();
 check();

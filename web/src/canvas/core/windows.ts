@@ -6,14 +6,15 @@
 // (cardtabs.ts), the Windows & Agents pane, the tab's count and Tidy all read and act through here.
 import { defineAction, recordActions } from '../../lib/actions';
 import { make, perFrame, ping } from '../../lib/dom';
+import { loading } from '../../lib/store';
 import { ItemActionType, type WindowsHomeMove } from '../../types/canvas';
 import { type AgentReport, AgentState } from '../../types/windows';
 import { onOwned, redraw } from '../graph/graph';
 import { docked, floating, syncPin } from './dock';
 import { exitFull } from './fullview';
-import { bringToFront, byIds, holder, onCanvas, onGone, parked, place, placed, rect } from './items';
+import { bringToFront, bulking, byIds, holder, onCanvas, onGone, parked, place, placed, rect, unholder } from './items';
 import { laneSlot } from './placegeom';
-import { centerOn } from './placement';
+import { anchor, centerOn } from './placement';
 import { changed, onChange, world } from './view';
 import { expand } from './window';
 
@@ -114,44 +115,53 @@ export function showTab(card: HTMLElement, el: HTMLElement | undefined) {
   changed();
 }
 
-/** Moving an element in the page scrolls everything in it back to the top: what puts the window's scrolled boxes back
- *  (its chat, its code). One layout read for all of them, then plain reads. ponytail: a window pulled in behind the
- *  chat is laid out only once its tab shows, so it opens at the top. */
-function scrollsIn(el: HTMLElement) {
-  const boxes = [...el.querySelectorAll<HTMLElement>('.win-b, .win-b *')]
+/** Moving an element in the page scrolls everything in it back to the top: what puts the windows' scrolled boxes back
+ *  (their chats, their code). Every read for the whole batch before any of them moves; none while restoring or
+ *  replaying in bulk, where nothing has been scrolled yet. ponytail: a window pulled in behind the chat is laid out
+ *  only once its tab shows, so it opens at the top. */
+function scrollsIn(list: HTMLElement[]) {
+  if (loading() || bulking()) return () => {};
+  const boxes = list
+    .flatMap(el => [...el.querySelectorAll<HTMLElement>('.win-b, .win-b *')])
     .filter(box => box.scrollTop > 0)
     .map(box => ({ box, top: box.scrollTop }));
   return () => boxes.forEach(({ box, top }) => (box.scrollTop = top));
 }
 
-/** Into its card, as a tab (`show`: selected too), not recorded: a restore, or a move undo or redo makes. From the
- *  sidebar, the screen or full view, it comes straight in. false: it can't (not a card's, already inside, gone). */
-export function moveIn(el: HTMLElement, show = false) {
-  const record = recordOf.get(el);
-  if (!record || inside(el) || !el.isConnected) return false;
-  if (el.classList.contains('full')) exitFull();
-  if (docked(el) || floating(el)) {
-    el.classList.remove('docked', 'floating');
-    syncPin(el);
+/** Into their card, as tabs (`show(el)`: that one selected too), not recorded: a restore, or a move undo or redo
+ *  makes. From the sidebar, the screen or full view, each comes straight in. Returns the ones that moved (not a
+ *  card's, already inside or gone: left out). */
+function moveAllIn(list: HTMLElement[], show: (el: HTMLElement) => boolean = () => false) {
+  const movable = list.filter(el => recordOf.has(el) && !inside(el) && el.isConnected);
+  if (!movable.length) return movable;
+  const scrolled = scrollsIn(movable);
+  for (const el of movable) {
+    const record = recordOf.get(el)!;
+    if (el.classList.contains('full')) exitFull();
+    if (docked(el) || floating(el)) {
+      el.classList.remove('docked', 'floating');
+      syncPin(el);
+    }
+    expand(el); // a collapsed window would be a tab showing only its tab
+    paneOf(record).append(el);
+    if (show(el) || record.shown === el) showTab(record.card, el);
+    else el.classList.remove('wshown');
   }
-  expand(el); // a collapsed window would be a tab showing only its tab
-  const scrolled = scrollsIn(el);
-  paneOf(record).append(el);
-  if (show || record.shown === el) showTab(record.card, el);
-  else el.classList.remove('wshown');
   scrolled();
   redraw();
   changed();
   notify();
-  return true;
+  return movable;
 }
+/** Into its card, as a tab (`show`: selected too), not recorded. false: it can't (not a card's, already inside, gone). */
+export const moveIn = (el: HTMLElement, show = false) => moveAllIn([el], () => show).length > 0;
 /** A window's canvas spot from its styles (kept there while it's inside or pinned): no layout read. */
 const spotOf = (el: HTMLElement): [number, number] => [parseFloat(el.style.left) || 0, parseFloat(el.style.top) || 0];
 
 /** The user pulls these into their card: one action, so one undo step that puts each back at its canvas spot. */
 function pullInRecorded(list: HTMLElement[], show?: HTMLElement) {
   const spots = list.map(spotOf), // read before any of them moves
-    moved = list.filter(el => moveIn(el, el === show) && el.dataset.id);
+    moved = moveAllIn(list, el => el === show).filter(el => el.dataset.id);
   if (!moved.length) return;
   recordActions({
     type: ItemActionType.PullIn,
@@ -185,16 +195,17 @@ export function moveOut(list: HTMLElement[], spots?: [number, number][]): Window
       others.push(slot);
       return slot;
     });
-  const scrolled = out.map(scrollsIn);
+  const scrolled = scrollsIn(out);
   out.forEach((el, index) => {
     if (record.shown === el) record.shown = undefined;
     el.classList.remove('wshown');
     world.append(el);
     place(el, slots[index].x, slots[index].y);
+    anchor(el, record.card, !!spots?.[list.indexOf(el)]); // dragged out: where you put it; else its lane slot
     bringToFront(el);
   });
   if (record.pane) record.pane.hidden = !record.shown;
-  scrolled.forEach(back => back());
+  scrolled();
   redraw();
   changed();
   notify();
@@ -222,7 +233,7 @@ const windowsByIds = (ids: string[]) => {
   return ids.map(id => found.get(id)).filter((el): el is HTMLElement => !!el);
 };
 defineAction<WindowsHomeMove>(ItemActionType.PullIn, {
-  apply: action => windowsByIds(action.ids).filter(el => moveIn(el, el.dataset.id === action.shown)).length > 0,
+  apply: action => moveAllIn(windowsByIds(action.ids), el => el.dataset.id === action.shown).length > 0,
   invert: action => ({ ...action, type: ItemActionType.PopOut }),
 });
 defineAction<WindowsHomeMove>(ItemActionType.PopOut, {
@@ -299,6 +310,7 @@ onChange(viewOnly => {
   for (const record of [...records.values()]) {
     if (!record.card.isConnected && !parked(record.card)) {
       moveAllOut(record.card);
+      if (record.pane) unholder(record.pane); // else the detached pane keeps the whole card alive
       records.delete(record.card);
       continue;
     }
