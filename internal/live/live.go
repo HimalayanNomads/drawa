@@ -280,6 +280,15 @@ func (l *Live) Unsend(id string) (bool, error) {
 	return cancelled, err
 }
 
+// StopTask stops one of the agent's background tasks by its id (false: its backend can't).
+func (l *Live) StopTask(id string) (bool, error) {
+	s, ok := l.be.(Stopper)
+	if !ok {
+		return false, nil
+	}
+	return true, s.StopTask(id)
+}
+
 // trackRead notes a user line: the echo of a queued message (by its uuid), or a background agent's report, which
 // starts a turn of its own. Mirrors what the page does with them (stream.ts), so a page attaching later knows which
 // of its messages are still queued (Snapshot).

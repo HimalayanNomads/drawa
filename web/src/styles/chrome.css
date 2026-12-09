@@ -114,7 +114,7 @@
 .fr-main{flex:1;min-width:0;display:flex;flex-direction:column}
 .fr-main b{font-size:13.5px;font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fr-main small{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.finder-sec{margin:8px 10px 2px;font:600 11px var(--sans);letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.finder-sec{margin:8px 10px 2px;font-size:11px;color:var(--muted)}
 .fr-k{flex:none;font:11.5px var(--mono);color:var(--muted)}
 .finder-row[data-state=busy] .fr-k{color:var(--accent-text)}.finder-row[data-state=asking] .fr-k{color:var(--run)}.finder-row[data-state=done] .fr-k{color:var(--add)}
 .finder-row[data-state=asking]{--kind:var(--run-hue)}.finder-row[data-state=done]{--kind:var(--add-hue)}

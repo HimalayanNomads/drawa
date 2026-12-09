@@ -8,7 +8,7 @@ import { changed, stage, toWorld, viewCenter } from '../canvas/core/view';
 import { removeButton } from '../canvas/core/window';
 import { forget } from '../canvas/graph/graph';
 import { defineAction, recordActions } from '../lib/actions';
-import { make, uuid } from '../lib/dom';
+import { headline, make, uuid } from '../lib/dom';
 import { each, persist } from '../lib/store';
 import { type Note, NoteActionType, type NoteAdd, type NoteData, type NoteEdit } from '../types/notes';
 
@@ -141,7 +141,7 @@ creatable('note', {
 });
 referable('note', {
   icon: '¶',
-  label: el => noteText(el).slice(0, 40),
+  label: el => headline(noteText(el), 40),
   content: el => ({ text: `Note from my canvas:\n${noteText(el).trim()}` }),
 });
 

@@ -19,7 +19,8 @@
 
 @media (max-width:1080px){#hint{display:none}} /* it's wide: below this it would cover the zoom controls */
 @media (max-width:760px){
-  #minimap{display:none}
+  #ppath,#bar .sep,#minimap{display:none}
+  #bar{right:12px}
   #drawer{width:auto;right:12px}
 }
 @media (max-width:560px){

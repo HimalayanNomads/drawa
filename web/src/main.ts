@@ -40,10 +40,14 @@ import { openFinder } from './canvas/core/find';
 import { menuSection } from './canvas/core/menu'; // the right-click menu: a window's tab, the empty canvas
 import './canvas/core/winkeys'; // W steps through windows, M collapses, Shift+F full view...
 import './canvas/core/layers'; // bring forward / send back: the tab's right-click menu, the selection bar, ] / [
+import './canvas/core/tidy'; // Tidy lane: re-flow a card's windows into a column on demand
+import './canvas/core/windowsload'; // a card's windows as saved: which are inside it, the tab it shows (and the old strip's and tray's keys)
+import './canvas/core/cardtabs'; // the tabs inside a card: the windows pulled into it
 import { openGit } from './items/git/git';
 import { openGitHub } from './items/github/github';
 import { loadTree, closeInspector, showTab } from './panels/files';
 import { reloadFiles, wordFileFind } from './panels/filefind';
+import { loadWindowsPane } from './panels/windowspane';
 import { cards, cur, newSession, meta, cycleCards } from './session/card/session';
 import { attach } from './session/card/live';
 import { refreshModels, seedInfo } from './session/card/gen';
@@ -54,7 +58,8 @@ import { agentsReady, installed, lastAgent, setLastAgent, title, blurb, chooser 
 
 const inspector = $('#inspector');
 const HISTORY_KEYS = '$mod+Shift+h',
-  FILES_KEYS = '$mod+Shift+e';
+  FILES_KEYS = '$mod+Shift+e',
+  WINDOWS_KEYS = 'Alt+KeyW'; // the physical key: on a Mac, Alt+W types ∑
 drawerPane(DrawerPane.History, {
   title: 'History',
   button: '#btn-history',
@@ -69,6 +74,13 @@ drawerPane(DrawerPane.Files, {
   search: '#filefind',
   load: reloadFiles,
   opening: wordFileFind,
+});
+drawerPane(DrawerPane.Windows, {
+  title: 'Windows & Agents',
+  button: '#btn-windows',
+  keys: WINDOWS_KEYS,
+  search: '#winfind',
+  load: loadWindowsPane,
 });
 
 $('#btn-new').onclick = () => newSession();
@@ -90,8 +102,8 @@ const showMore = (open: boolean) => {
 };
 showMore(false);
 tail.append(
-  ...['#btn-scratch', '#btn-git', '#btn-history', '#btn-files', '#btn-theme', '#btn-settings'].map(selector =>
-    $(selector),
+  ...['#btn-scratch', '#btn-git', '#btn-history', '#btn-files', '#btn-windows', '#btn-theme', '#btn-settings'].map(
+    selector => $(selector),
   ),
 );
 $('#bar').append(more, tail);
@@ -252,6 +264,14 @@ for (const c of [
     when: noDialog,
     run: () => toggleDrawer(DrawerPane.Files),
     tip: '`Ctrl+Shift+E` opens the project files: search them by name, or code symbols',
+  },
+  {
+    label: 'Windows & Agents',
+    keys: [WINDOWS_KEYS],
+    anywhere: true, // from a message box too, where the focus usually is (a Mac's ∑ is given up for it)
+    when: noDialog,
+    run: () => toggleDrawer(DrawerPane.Windows),
+    tip: "`Alt+W` lists every card's windows and agents: jump to one, pull it into its card or pop it out",
   },
 ])
   command({ ...c, group: 'Items' });

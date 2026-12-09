@@ -15,10 +15,12 @@ export interface MenuItem {
 }
 /** `els` is what was right-clicked: a window (or the selection it's in), or [] for the empty canvas. Return no
  *  items to leave the section out. */
-type Section = { title: string; items: (els: HTMLElement[]) => MenuItem[] };
+type Section = { title: string; items: (els: HTMLElement[]) => MenuItem[]; askedOnly: boolean };
 const sections: Section[] = [];
-/** Add a section. Sections show in registration order (main.ts's import order). */
-export const menuSection = (title: string, items: Section['items']) => void sections.push({ title, items });
+/** Add a section. Sections show in registration order (main.ts's import order). `askedOnly`: left out of the
+ *  right-click menu, shown only when openMenu names it (a button's own menu, as a card's count opens). */
+export const menuSection = (title: string, items: Section['items'], askedOnly = false) =>
+  void sections.push({ title, items, askedOnly });
 
 let menu: HTMLElement | null = null;
 /** Close the right-click menu. */
@@ -55,20 +57,21 @@ function menuRow(it: MenuItem) {
   return b;
 }
 
-/** Open the menu at a screen point; `only` limits it to one section (the selection bar's Layer button). */
-export function openMenu(els: HTMLElement[], x: number, y: number, only?: string) {
+/** Open the menu at a screen point; `only` limits it to those sections (the selection bar's Layer button, a card's
+ *  count), their titles shown only when there's more than one. */
+export function openMenu(els: HTMLElement[], x: number, y: number, only?: string[]) {
   closeMenu();
   const m = make('div', 'xsel-menu ctx-menu');
   m.setAttribute('role', 'menu');
   for (const s of sections) {
-    if (only && s.title !== only) continue;
+    if (only ? !only.includes(s.title) : s.askedOnly) continue;
     const list = s.items(els);
     if (!list.length) continue;
     const id = `ctx-${s.title.toLowerCase().replace(/\W+/g, '-')}`;
     const group = m.appendChild(make('div', 'ctx-group'));
     group.setAttribute('role', 'group');
     group.setAttribute('aria-labelledby', id);
-    if (!only) group.append(Object.assign(make('div', 'ctx-head', s.title), { id }));
+    if (!only || only.length > 1) group.append(Object.assign(make('div', 'ctx-head', s.title), { id }));
     group.append(...list.map(menuRow));
   }
   if (!m.childElementCount) return;

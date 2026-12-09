@@ -43,6 +43,10 @@ export function changed(viewOnly = false) {
 const grid = stage.insertBefore(make('div', 'grid'), world);
 const zLabel = $('#z-label');
 let gridG = 0;
+/** Zoomed far out (`<html data-far>`, styled in canvas.css): tabs grow so titles stay readable. Discrete steps,
+ *  flipped only when the zoom crosses one, so a zoom frame costs no style change. */
+const farLevel = (k: number) => (k < 0.3 ? '2' : k < 0.5 ? '1' : '');
+let far = '';
 /** Apply the view (pan and zoom) to the canvas layers and the dot grid; `glide` animates it. */
 export function apply(glide = false) {
   for (const el of [world, inkworld, stage]) el.classList.toggle('glide', glide);
@@ -58,6 +62,12 @@ export function apply(glide = false) {
     gridG = g;
     zLabel.textContent = `${Math.round(view.k * 100)}%`;
     grid.hidden = view.k < MIN;
+    const level = farLevel(view.k);
+    if (level !== far) {
+      far = level;
+      if (far) document.documentElement.dataset.far = far;
+      else delete document.documentElement.dataset.far;
+    }
   } // (under MIN the dots are a grey haze)
   grid.style.transform = `translate(${mod(view.x)}px, ${mod(view.y)}px)`;
   changed(true);

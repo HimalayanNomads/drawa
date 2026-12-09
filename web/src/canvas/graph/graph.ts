@@ -6,7 +6,7 @@ import { make, ping, truncate } from '../../lib/dom';
 import { each, persist } from '../../lib/store';
 import type { Change } from '../../panels/diff';
 import type { Session } from '../../types/session';
-import { byIds, hidden, items, liveRect, onCanvas, place, rect } from '../core/items';
+import { byIds, hidden, items, liveRect, nested, onCanvas, place, rect } from '../core/items';
 import { changed, onChange, view, world } from '../core/view';
 import {
   addRow,
@@ -116,7 +116,8 @@ function measure(e: Edge): () => void {
     e.target.classList.contains('full') ||
     !!e.target.dataset.home ||
     hidden(e.S.card) ||
-    hidden(e.target); // inside a collapsed group
+    hidden(e.target) || // inside a collapsed group
+    nested(e.target); // a tab inside its card: the card is right there
   if (hide)
     return () => {
       e.path.style.display = e.label.style.display = 'none';
@@ -260,12 +261,21 @@ export function dropSession(S: Session) {
   redraw();
 }
 
+const owning: Act[] = ['made', 'plan', 'agent'],
+  ownedFns: ((card: HTMLElement, el: HTMLElement) => void)[] = [];
+/** Run `fn(card, el)` when a card first owns a window it made, planned or ran an agent in (canvas/core/windows.ts
+ *  lists it among the card's windows). */
+export const onOwned = (fn: (card: HTMLElement, el: HTMLElement) => void) => {
+  ownedFns.push(fn);
+};
 /** Wire any other node to its session (plan documents). */
 export function link(S: Session, el: HTMLElement, act: Act) {
-  const e = edge(S, el);
+  const e = edge(S, el),
+    was = owning.some(a => e.counts[a]);
   e.counts[act] = Math.max(1, e.counts[act] ?? 0);
   paintEdge(e);
   redraw();
+  if (!was && owning.includes(act)) for (const fn of ownedFns) fn(S.card, el);
 }
 
 /* ---------- a session's own windows (Files, commands, plans, what its Claude made) fold with it ---------- */
@@ -298,7 +308,7 @@ document.addEventListener('collapse', ev => {
   let y = a.y + a.h + 10;
   for (const e of edges.get(S)!.values()) {
     const t = e.target;
-    if (!owned(e) || t.classList.contains('full')) continue;
+    if (!owned(e) || t.classList.contains('full') || hidden(t) || nested(t)) continue; // (a collapsed group's, or a tab in the card)
     if (min) {
       if (!t.classList.contains('min')) {
         t.dataset.folded = '1';

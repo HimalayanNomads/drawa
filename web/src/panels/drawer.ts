@@ -17,7 +17,7 @@ export function drawerPane(pane: DrawerPane, spec: DrawerPaneSpec) {
   shownPane ??= pane;
   const button = $(spec.button),
     caps = keysOf(spec.keys);
-  button.dataset.key = caps.map(cap => (cap === 'Shift' ? '⇧' : cap)).join('');
+  button.dataset.key = caps.map(cap => (({ Shift: '⇧', Alt: '⌥' }) as Record<string, string>)[cap] ?? cap).join('');
   button.title = `${button.title} (${caps.join('+')})`;
   button.onclick = () => toggleDrawer(pane);
 }

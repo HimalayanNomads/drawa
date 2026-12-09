@@ -11,11 +11,15 @@ import { changed, toWorld, view } from './view';
 /** Asked while an item is dragged (final=false, to highlight a target) and when it's released (final=true).
  *  Return true if the pointer is over something that takes the item: on release it then snaps back to where it was. */
 type DropHandler = (el: HTMLElement, x: number, y: number, final: boolean) => boolean;
-let dropHandler: DropHandler | undefined;
-/** Register the one drop handler (a session card's message box takes items dropped on it). */
+const dropHandlers: DropHandler[] = [];
+/** Register a drop handler (a session card's message box takes items dropped on it as references; a card's log takes
+ *  its own windows in as tabs). Every one is asked, so each can clear its own highlight; their targets don't overlap. */
 export const onDrop = (f: DropHandler) => {
-  dropHandler = f;
+  dropHandlers.push(f);
 };
+/** Ask every drop handler about this spot: true when one takes the item. */
+const dropAt = (el: HTMLElement, x: number, y: number, final: boolean) =>
+  dropHandlers.map(handler => handler(el, x, y, final)).some(Boolean);
 
 /** What else moves when an item is dragged. Each registered function answers for one item: canvas/core/select.ts (the
  *  selection it's in), items/group/group.ts (a group's windows). */
@@ -91,7 +95,7 @@ export function draggable(
       offsetX = dx / view.k;
       offsetY = dy / view.k;
       shift(0, 0);
-      if (alone) dropHandler?.(el, ev.clientX, ev.clientY, false);
+      if (alone) dropAt(el, ev.clientX, ev.clientY, false);
       onMove();
       if (!alone) changed(); // other items' arrows follow too
     };
@@ -112,10 +116,15 @@ export function draggable(
       removeEventListener('pointerup', up);
       removeEventListener('pointercancel', up);
       el.classList.remove('dragging');
-      if (moved && alone && dropHandler?.(el, ev.clientX, ev.clientY, true)) {
+      // a lone item is back where it started before a drop handler sees it: one that takes it (its card pulling it
+      // in) records that spot, which undo puts it back at. The handlers hit-test the pointer, not the item.
+      let taken = false;
+      if (moved && alone) {
         place(el, o.x, o.y);
-        onMove();
+        taken = dropAt(el, ev.clientX, ev.clientY, true);
+        if (!taken) shift(0, 0);
       }
+      if (taken) onMove();
       // lands on the grid (what comes along keeps its distance); Alt drops it exactly where the pointer let go
       else if (moved && !ev.altKey && !el.dataset.locked) {
         const x = o.x + offsetX,

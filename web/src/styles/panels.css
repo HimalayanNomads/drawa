@@ -24,7 +24,7 @@
 .bar.tabs>.seg+*{margin-left:auto} /* buttons sit at the strip's right end */
 
 /* history */
-#history,#files{padding:6px}
+#history,#files,#windows{padding:6px}
 .dbar{padding:4px 8px 4px 14px}
 #dtitle{flex:1;margin:0;font:600 13px var(--sans);color:var(--ink)} /* the open pane's name, plain: no tab around it */
 .drawerfind{position:sticky;top:0;z-index:var(--z-sticky);box-shadow:0 -6px 0 var(--bg),0 4px 0 var(--bg);width:100%;height:30px;margin-bottom:4px;padding:0 9px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink);font:12.5px var(--sans);outline:none;cursor:text}
@@ -165,3 +165,31 @@ body.has-full :is(#nav,#hint){display:none} /* a window in full view fills the s
 .diff .hunk .xp .icon{width:24px;height:20px}
 .diff .hunk .xp .icon:hover{color:var(--accent-text)}
 .diff .hunk.tail{margin-top:0;border-bottom:0;min-height:22px}
+
+/* Windows & Agents (panels/windowspane.ts): a section per card, its windows and agents as rows. The card's header
+   sticks under the filter box (30px tall plus its 4px margin) while that card's rows scroll, so you know whose they are */
+.wcard{margin-bottom:8px}
+.whead{position:sticky;top:34px;z-index:var(--z-sticky);display:flex;align-items:center;gap:2px;height:32px;padding-right:2px;border-bottom:1px solid var(--line);background:var(--bg)}
+.whead .icon{width:26px;height:26px;flex:none}
+.wfold[aria-expanded=false] svg{transform:rotate(-90deg)}
+.wname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font:600 12.5px var(--sans);color:var(--ink)}
+.wname:hover{color:var(--accent-text)}
+.wcount{flex:none;margin:0 4px;font:11px var(--sans);color:var(--muted)}
+.wact{font-size:13px;color:var(--ink-2)}
+.wcard h4{margin:8px 0 2px 8px;font:500 11px var(--sans);color:var(--muted)}
+.wrow{display:flex;align-items:center;gap:2px}
+.wtools{display:flex;flex:none}
+.wtools .icon{width:26px;height:26px}
+.wjump{display:flex;flex:1;align-items:center;gap:8px;min-width:0;height:28px;padding:0 8px;border-radius:var(--r-ctl);text-align:left;font-size:13px;color:var(--ink-2)}
+.wjump:hover,.wjump:focus-visible{background:var(--hover);color:var(--ink)}
+.wjump .glyph{flex:none;width:14px;text-align:center;color:var(--muted);font:12px var(--mono)}
+.wjump .label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wjump small{flex:none;font:11px var(--sans);color:var(--muted)}
+/* a row's move and close show on hover or focus, the way window tabs hide theirs; its "where" steps aside for them */
+@media (hover:hover){
+  .wrow:not(:hover,:focus-within) .wtools{display:none}
+  .wrow:not(.wagent):is(:hover,:focus-within) .where{display:none}
+}
+.wrow[data-state=running] .where,.wrow[data-state=background] .where{color:var(--accent-text)}
+.wrow[data-state=done] .where{color:var(--add)}
+.wrow[data-state=failed] .where{color:var(--danger)}

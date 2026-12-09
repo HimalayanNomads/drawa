@@ -12,7 +12,7 @@ import { creatable } from '../canvas/core/tools';
 import { changed } from '../canvas/core/view';
 import { makeWindow, removeButton, winTitle } from '../canvas/core/window';
 import type { Editor } from '../lib/codeedit';
-import { ICON, iconButton, make, pressed, toast, truncate, uuid } from '../lib/dom';
+import { headline, ICON, iconButton, make, pressed, toast, truncate, uuid } from '../lib/dom';
 import { enhance, md } from '../lib/markdown';
 import { onPrefs, prefs } from '../lib/prefs';
 import { each, persist } from '../lib/store';
@@ -32,6 +32,11 @@ const MAX = 20_000; // characters kept per doc (the whole layout shares localSto
 referable('doc', {
   icon: '▦',
   name: 'scratchpad',
+  // an untitled one goes by its text, as its tab will once it has a heading
+  label: el => {
+    const title = winTitle(el);
+    return title && title !== 'Scratchpad' ? title : headline(el.dataset.src ?? '') || title;
+  },
   copy: el => el.dataset.src ?? '',
   content: (el, label) => ({ text: `Markdown note "${label}" from my canvas:\n\n${el.dataset.src ?? ''}` }),
 });

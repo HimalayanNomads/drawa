@@ -31,6 +31,7 @@ export const ICON = {
     '<rect x="2" y="3" width="12" height="10" rx="1"/><rect x="7.5" y="7.5" width="5" height="4" fill="currentColor" stroke="none"/>',
   ),
   full: svg('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>'),
+  tidy: svg('<path d="M2.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 2.5h4v4h-4zM9.5 9.5h4v4h-4z"/>'), // a grid: line windows up
   collapse: svg('<path d="M3.5 8h9"/>'),
   more: svg('<circle cx="3.5" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="12.5" cy="8" r=".9"/>'),
   reload: svg('<path d="M13 8a5 5 0 1 1-1.46-3.54M13.5 2.5v3h-3"/>'),
@@ -70,6 +71,13 @@ export function uuid() {
 /** At most `max` characters, saying so at the end. The result stays within `max`, so clipping it again changes nothing. */
 export const truncate = (text: string, max: number, note = '\n… (truncated)') =>
   text.length > max ? text.slice(0, max - note.length) + note : text;
+
+/** What a Markdown text is called where only a line fits (a list row, Ctrl+K): its first heading without the #s,
+ *  else its first line, cut to `max` characters. */
+export function headline(text: string, max = 60) {
+  const line = (/^#{1,6}\s+(.+)$/m.exec(text)?.[1] ?? text.split('\n').find(row => row.trim()) ?? '').trim();
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+}
 
 /** Elements you type into: keys there aren't shortcuts, and pasting there isn't the canvas's. */
 export const EDITABLE = 'input, textarea, select, [contenteditable="plaintext-only"], [contenteditable="true"]';

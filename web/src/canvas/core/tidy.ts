@@ -1,11 +1,12 @@
 // Tidy: lay a card and the windows it made back out as its lane (placegeom.ts), only when asked. Which windows are
-// its own comes from the graph (graph/graph.ts `lane`: what it made, planned, its agents, Files and commands).
+// its own comes from the graph (graph/graph.ts `lane`: what it made, planned, its agents, Files and commands, the ones
+// on the canvas): windows inside the card (canvas/core/windows.ts) aren't in its lane.
 import { toast } from '../../lib/dom';
 import { command } from '../../lib/keys';
 import { lane, ownerOf, redraw } from '../graph/graph';
 import { recordItemMoves } from './itemactions';
 import { onCanvas, place, rect } from './items';
-import { tidyLane } from './placegeom';
+import { laneOrder, tidyLane } from './placegeom';
 import { selected, selectionAction } from './select';
 import { changed } from './view';
 
@@ -24,17 +25,23 @@ addEventListener('focusin', note, true);
 
 function tidy() {
   const card = cardIn(selected()) ?? (last?.isConnected ? last : undefined);
-  if (!card || !onCanvas(card)) return toast('Click a session card, or one of its windows, then tidy its lane.');
+  if (!card) return toast('Click a session card, or one of its windows, then tidy its lane.');
+  tidyCard(card);
+}
+/** Lay `card`'s lane out again: its canvas windows in a column to its right, in the order they're in now. */
+export function tidyCard(card: HTMLElement) {
+  if (!onCanvas(card)) return toast('Tidy lays out a card on the canvas, not one pinned or in full view.');
   const ws = lane(card).filter(el => !el.dataset.locked);
-  const rs = ws.map(rect),
-    order = ws.map((_, i) => i).sort((a, b) => rs[a].y - rs[b].y || rs[a].x - rs[b].x); // keeps their order
+  // every read before the first write: one layout
+  const from = rect(card),
+    rs = ws.map(rect),
+    order = laneOrder(rs); // keeps their order
   const to = tidyLane(
-      rect(card),
-      order.map(i => rs[i]),
-    ),
-    from = rect(card);
+    from,
+    order.map(index => rs[index]),
+  );
   if (!card.dataset.locked) place(card, to[0].x, to[0].y);
-  order.forEach((i, k) => place(ws[i], to[k + 1].x, to[k + 1].y));
+  order.forEach((index, slot) => place(ws[index], to[slot + 1].x, to[slot + 1].y));
   recordItemMoves([card, ...ws], [from, ...rs]); // one undo step puts the lane back
   redraw();
   changed();

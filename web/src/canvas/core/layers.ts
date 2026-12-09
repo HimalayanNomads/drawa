@@ -80,7 +80,7 @@ const barBtn = selectionAction(
   'Bring forward or send back (] / [, with Shift: all the way)',
   () => {
     const r = barBtn.getBoundingClientRect();
-    openMenu(selected(), r.left, r.bottom + 4, 'Layer');
+    openMenu(selected(), r.left, r.bottom + 4, ['Layer']);
   },
   els => els.some(stacked),
 );

@@ -14,6 +14,7 @@ export interface Agent {
   modes: string[];
   canWrite: boolean;
   canUnsend?: boolean;
+  canStop?: boolean;
   resume?: string;
   /** what its session IDs look like, a regex ("": it takes none) */
   sid?: string;
@@ -64,6 +65,8 @@ export function copySidTip(name: string, id: string) {
 export const installed = () => agents.filter(a => a.installed);
 /** Whether a queued message can still be taken back (deleted, or edited) until the agent reads it. */
 export const canUnsend = (name: string) => !!agents.find(a => a.name === name)?.canUnsend;
+/** Whether a running background agent of its can be stopped from the page. */
+export const canStop = (name: string) => !!agents.find(a => a.name === name)?.canStop;
 /** Why an agent takes no effort from Drawa: a link, or '' when it takes one. */
 export const noEffort = (name: string) => agents.find(a => a.name === name)?.noEffort ?? '';
 /** Whether an agent takes text only (no pictures in a message). */

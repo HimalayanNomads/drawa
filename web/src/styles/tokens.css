@@ -67,5 +67,6 @@
   --r-hair:1px; /* marks a few px across: resize handles, minimap boxes */
 }
 /* where things under the toolbar start (the drawer, the inspector, Settings, its ⋯ menu, the drawing tools, full
-   view): the toolbar's 40px groups sit 12px from the top at every width (chrome.css) */
+   view): the toolbar is smaller on phones (chrome.css), so they move up with it */
 :root{--below-bar:64px}
+@media (max-width:560px){:root{--below-bar:50px}}

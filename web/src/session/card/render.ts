@@ -1,7 +1,6 @@
-// Drawing a card from its state: the header (title, model, context use, sub-agents badge), status classes and the
+// Drawing a card from its state: the header (title, model, context use), status classes and the
 // message box's placeholder; and appending to its log, staying pinned to the bottom while you read there.
 import './session'; // entering here still loads the card module first, so sub-agent windows (items/agent.ts) register before cards, as they always have
-import { runningAgents } from '../../items/agent';
 import { copySidTip, installed, title, who } from '../../lib/agents';
 import { sendCombo } from '../../lib/sendkey';
 import type { Session } from '../../types/session';
@@ -17,24 +16,18 @@ export function renderCard(S: Session) {
   const m = S.card.querySelector<HTMLElement>('.win-h .m')!;
   const model = S.reportedModel.replace(/^claude-/, '').replace(/^[\w.-]+\//, ''); // opencode reports provider/model
   m.textContent = installed().length > 1 ? [title(S.backend), model].filter(Boolean).join(' · ') : model; // which agent, once there's a choice
-  const run = runningAgents(S).length,
-    badge = S.card.querySelector<HTMLElement>('.win-h .agents')!;
-  badge.hidden = !run;
-  badge.textContent = String(run);
-  badge.title = `${run} sub-agent${run === 1 ? '' : 's'} running. Click to show ${run === 1 ? 'its window' : 'the next one'}.`;
-  badge.setAttribute('aria-label', badge.title);
   // The CLI reports an API-equivalent estimate even on a subscription, where it isn't billed: hover only.
   m.title = !S.cost
     ? ''
     : S.backend === 'claude'
       ? `Estimated API-equivalent cost: $${S.cost.toFixed(2)} (not billed on a Claude subscription)`
       : `Cost ${who(S.backend)} reports so far: $${S.cost.toFixed(2)}`;
-  const ctx = S.card.querySelector<HTMLElement>('.win-h .ctx')!,
+  const ctx = S.card.querySelector<HTMLElement>('.status .ctx')!,
     pct = S.ctx.max ? Math.min(100, Math.round((S.ctx.used / S.ctx.max) * 100)) : 0;
   ctx.hidden = !S.ctx.used;
   ctx.style.setProperty('--p', `${pct}%`);
   ctx.dataset.level = pct >= 80 ? 'high' : pct >= 60 ? 'mid' : '';
-  ctx.textContent = `${pct}%`;
+  ctx.textContent = `${pct}% context`; // named: beside it, the usage rings show percentages too
   ctx.title = `Context: ${S.ctx.used.toLocaleString()} of ${S.ctx.max.toLocaleString()} tokens used. Click to write /compact (summarizes the conversation to free space).`;
   const sidBtn = S.card.querySelector<HTMLElement>('.win-h .sidbtn')!;
   sidBtn.hidden = !S.sid;

@@ -36,7 +36,7 @@ func TestUnknownBackendRefused(t *testing.T) {
 	srv := httptest.NewServer(Handler())
 	defer srv.Close()
 	cid := "22222222-2222-2222-2222-222222222222"
-	for _, path := range []string{"/api/send", "/api/respond", "/api/mode", "/api/interrupt"} {
+	for _, path := range []string{"/api/send", "/api/respond", "/api/mode", "/api/interrupt", "/api/stoptask"} {
 		status, _ := call(t, srv, "POST", path, `{"cid":"`+cid+`","backend":"nope","p":"hi","mode":"default"}`)
 		if status != 400 {
 			t.Errorf("%s with an unknown backend: status %d, want 400", path, status)
@@ -110,6 +110,24 @@ func TestHistoryOfBackendSurvivesAPanic(t *testing.T) {
 	for _, query := range []string{"", "login"} { // its list, and its search (where Codex pages through app-server)
 		if found := historyOfBackend("broken", panickingHistory{}, query); found != nil {
 			t.Fatalf("a panicking backend should be left out (query %q): %v", query, found)
+		}
+	}
+}
+
+// Stopping a background task takes a task id of the CLI's shape, and a card whose process is running.
+func TestStopTaskChecks(t *testing.T) {
+	srv := httptest.NewServer(Handler())
+	defer srv.Close()
+	cid := "55555555-5555-5555-5555-555555555555"
+	for body, want := range map[string]int{
+		`{"cid":"` + cid + `","task_id":"af76520586ccd1fce"}`: 409, // no process for this card
+		`{"cid":"` + cid + `","task_id":"--all"}`:             400,
+		`{"cid":"` + cid + `","task_id":""}`:                  400,
+		`{"cid":"` + cid + `","task_id":"a b"}`:               400,
+		`{"cid":"nope","task_id":"af76520586ccd1fce"}`:        400,
+	} {
+		if status, got := call(t, srv, "POST", "/api/stoptask", body); status != want {
+			t.Errorf("%s: %d %s, want %d", body, status, got, want)
 		}
 	}
 }

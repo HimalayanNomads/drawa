@@ -4,21 +4,23 @@
 // sub-agent's messages with the Agent call's id (parent_tool_use_id); on reload the server replays them from the
 // sub-agent's own transcript with the same tag, so both paths end up in agentMsg(). A finished agent's window leaves
 // the canvas by itself (unless you're using it); its row brings it back.
-import { make, relPath, ping, ICON, iconButton, truncate } from '../lib/dom';
-import { api, type SavedMessage } from '../lib/api';
+import { make, relPath, ICON, iconButton, toast, truncate } from '../lib/dom';
+import { api, post, type SavedMessage } from '../lib/api';
 import { persist } from '../lib/store';
 import { md, enhance } from '../lib/markdown';
-import { items, savedRect, bringToFront, park, drop, onCanvas, type Rect } from '../canvas/core/items';
-import { spotBeside, centerOn } from '../canvas/core/placement';
+import { items, savedRect, park, drop, nested, onCanvas, type Rect } from '../canvas/core/items';
+import { spotBeside } from '../canvas/core/placement';
 import { changed, world } from '../canvas/core/view';
-import { makeWindow, expand, winTitle } from '../canvas/core/window';
+import { makeWindow, winTitle } from '../canvas/core/window';
 import { link, savedPos, forget } from '../canvas/graph/graph';
 import { referable } from '../canvas/core/refs';
+import { forgetAgent, reportAgent, reveal } from '../canvas/core/windows';
+import { AgentState } from '../types/windows';
 import { renderCard } from '../session/card/render';
 import type { Session } from '../types/session';
 import { send } from '../session/card/live';
 import { toolArg, contentText, replay, rowStopped } from '../session/stream/stream';
-import { who } from '../lib/agents';
+import { canStop, who } from '../lib/agents';
 import { isSend } from '../lib/sendkey';
 
 interface Agent {
@@ -38,70 +40,38 @@ interface Agent {
   back?: () => void; // puts its window back where it was, while it's off the canvas
   moved?: boolean; // you dragged it somewhere: you're keeping it around
   t0: number;
-  took?: number; // when it started and how long it ran (ms), for its chip; 0: replayed, unknown
+  took?: number; // when it started and how long it ran (ms), for the Windows & Agents pane; 0: replayed, unknown
 }
 const agents = new Map<string, Agent>(); // Agent call id -> its agent (kept after its window leaves, so the row can reopen it)
 const ids = new Map<string, string>(); // Agent call id -> the agent's own id, which SendMessage addresses
 const alias = new Map<string, string>(); // a SendMessage call that resumed an agent -> the Agent call it belongs to
-const running = new Map<Session, Set<string>>(); // per card, its unfinished Agent calls (the tab's badge)
+const running = new Map<Session, Set<string>>(); // per card, its unfinished Agent calls (stopped when its process ends)
 const lazy = new Set<string>(); // finished agents whose log the server didn't send: fetched when the window is opened
 let filling = false; // that log arriving: old messages, not the agent working again
 const CLIP = 20_000;
 
 /** Set a sub-agent window's state (running, background, done, failed): its tab's word, and its card's running count. */
-function setState(a: Agent, s: 'running' | 'background' | 'done' | 'failed') {
+function setState(a: Agent, s: AgentState) {
   a.el.dataset.state = s;
   const set = running.get(a.S) ?? running.set(a.S, new Set()).get(a.S)!;
-  if (s === 'running' || s === 'background') set.add(a.call);
+  if (s === AgentState.Running || s === AgentState.Background) set.add(a.call);
   else set.delete(a.call);
-  renderCard(a.S); // its card's agent badge counts the running ones
-  drawChips(a.S);
-  a.state.textContent = s === 'running' ? 'running' : s === 'background' ? 'bg' : s === 'failed' ? 'failed' : 'done';
-  a.state.title = s === 'background' ? 'Running in the background' : s[0].toUpperCase() + s.slice(1);
+  renderCard(a.S);
+  // the Windows & Agents pane and the card's count (canvas/core/windows.ts)
+  const finished = s === AgentState.Done || s === AgentState.Failed;
+  reportAgent(a.call, {
+    card: a.S.card,
+    window: a.el,
+    state: s,
+    startedAt: a.t0,
+    endedAt: finished && a.t0 && a.took !== undefined ? a.t0 + a.took : undefined,
+    open: () => showAgent(a.call),
+    // a foreground one stops with its session's interrupt
+    stop: s === AgentState.Background && canStop(a.S.backend) ? () => stopAgent(a) : undefined,
+  });
+  a.state.textContent = s === AgentState.Background ? 'bg' : s;
+  a.state.title = s === AgentState.Background ? 'Running in the background' : s[0].toUpperCase() + s.slice(1);
 }
-/** The card's sub-agents as small chips above its message box ("✓ explore · 2m", "● reviewer · running"); each
- *  brings its window back. */
-// ponytail: only the last few; older ones keep their row in the card's log, which reopens them the same way
-const CHIPS = 6,
-  strips = new WeakMap<Session, HTMLElement>();
-const ago = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))}s` : `${Math.round(ms / 60_000)}m`);
-function drawChips(S: Session) {
-  let strip = strips.get(S);
-  if (!strip) {
-    if (!S.chips) return;
-    strips.set(S, (strip = make('div', 'achips')));
-    strip.setAttribute('role', 'group');
-    strip.setAttribute('aria-label', 'Sub-agents');
-    S.chips.after(strip);
-  }
-  const list = [...agents.values()].filter(a => a.S === S).slice(-CHIPS);
-  strip.hidden = !list.length;
-  strip.replaceChildren(
-    ...list.map(a => {
-      const st = a.el.dataset.state ?? 'running',
-        name = winTitle(a.el);
-      const note =
-        st === 'running'
-          ? 'running'
-          : st === 'background'
-            ? 'background'
-            : st === 'failed'
-              ? 'failed'
-              : a.took
-                ? ago(a.took)
-                : '';
-      const b = make('button', 'achip');
-      b.type = 'button';
-      b.dataset.state = st;
-      b.title = `${name}: ${st === 'done' ? 'finished' : st}. Open its window`;
-      b.append(make('span', '', name));
-      if (note) b.append(make('small', '', note));
-      b.onclick = () => showAgent(a.call);
-      return b;
-    }),
-  );
-}
-
 /** The message box: usable once the CLI has told us the agent's id (it arrives a moment after it starts). */
 function syncBox(a: Agent, call: string) {
   const ready = ids.has(call);
@@ -192,7 +162,7 @@ export function agentWindow(S: Session, call: string, inp: Record<string, any>, 
     a.moved = true;
   });
   agents.set(call, a);
-  setState(a, 'running');
+  setState(a, AgentState.Running);
   syncBox(a, call);
   link(S, el, 'agent');
   changed();
@@ -245,7 +215,7 @@ export function agentTitle(id: string) {
     }
 }
 /** A card's sub-agents that haven't finished (foreground and background), oldest first. */
-export const runningAgents = (S: Session) => [...(running.get(S) ?? [])];
+const runningAgents = (S: Session) => [...(running.get(S) ?? [])];
 
 /** A card closed or cleared: its agents go with it (windows, and everything kept to reopen them). */
 export function dropAgents(S: Session) {
@@ -256,12 +226,12 @@ export function dropAgents(S: Session) {
     a.el.remove();
     drop(a.el); // (a parked one too: its group lets go)
     agents.delete(call);
+    forgetAgent(call);
     ids.delete(call);
     lazy.delete(call);
     for (const [k, c] of alias) if (c === call) alias.delete(k);
   }
   running.delete(S);
-  drawChips(S);
 }
 /** The card's process ended: agents still running can't finish any more. */
 export function agentsStopped(S: Session) {
@@ -270,6 +240,20 @@ export function agentsStopped(S: Session) {
     agentDone(call, why, true);
     rowStopped(S, call, why);
   } // its window and its row in the card
+}
+
+/** Stop a background agent by its id (what the CLI stops it by); false when that failed (said in a toast). The CLI
+ *  then reports it stopped down the stream, which finishes its row and window. */
+function stopAgent(agent: Agent): Promise<boolean> {
+  const id = ids.get(agent.call);
+  if (!id) return Promise.resolve(false);
+  return post('stoptask', { cid: agent.S.cid, backend: agent.S.backend, task_id: id }).then(
+    () => true,
+    (error: Error) => {
+      toast(`Couldn't stop the "${winTitle(agent.el)}" agent: ${error.message}`);
+      return false;
+    },
+  );
 }
 
 /** The relay: what the card shows, and what its Claude is asked to do (SendMessage to the agent). */
@@ -311,10 +295,7 @@ export function showAgent(call: string) {
     a.back = undefined;
     link(a.S, a.el, 'agent');
   }
-  expand(a.el);
-  bringToFront(a.el);
-  centerOn(a.el);
-  ping(a.el);
+  reveal(a.el); // on the canvas, in the sidebar or a tab inside its card
   changed();
 }
 
@@ -347,7 +328,7 @@ export function agentMsg(parent: string, m: Record<string, any>) {
     // resumed by a message: working again, so back on the canvas
     a.done = false;
     a.t0 = Date.now();
-    setState(a, 'running');
+    setState(a, AgentState.Running);
     syncBox(a, call);
     if (!a.el.isConnected) showAgent(call);
   }
@@ -390,7 +371,7 @@ export function agentDone(call: string, text: string, failed: boolean, backgroun
   if (background) {
     a.bg = true;
     syncBox(a, call);
-    return setState(a, 'background');
+    return setState(a, AgentState.Background);
   }
   a.result = text;
   a.done = true;
@@ -402,9 +383,9 @@ export function agentDone(call: string, text: string, failed: boolean, backgroun
     a.res.innerHTML = md(truncate(text, CLIP, '\n\n… (truncated)'));
     enhance(a.res);
   }
-  setState(a, failed ? 'failed' : 'done');
+  setState(a, failed ? AgentState.Failed : AgentState.Done);
   syncBox(a, call);
-  if (a.S.replaying || !inUse(a)) hideAgent(call);
+  if (!nested(a.el) && (a.S.replaying || !inUse(a))) hideAgent(call); // a tab inside its card stays there
 }
 
 // the saved layout keeps where each agent window on the canvas is; its content comes back from the transcript replay

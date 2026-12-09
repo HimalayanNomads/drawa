@@ -9,12 +9,13 @@ import { addLink, endById, userLinks } from '../graph/links';
 import { canvasStrokes, hasInkOver, shapesOn, strokeRect, textsOn } from '../ink/inksel';
 import { SHAPE_NAME } from '../ink/shapegeom';
 import type { Stroke } from '../ink/stroke';
-import { bringToFront, items, onCanvas, type Rect, rect, shortId } from './items';
-import { centerOn, spotBeside } from './placement';
+import { items, type Rect, rect, shortId } from './items';
+import { spotBeside } from './placement';
 import { readItem } from './refs';
 import { snapshot } from './snapshot';
 import { changed } from './view';
-import { expand, setTitle, titleOf } from './window';
+import { setTitle, titleOf } from './window';
+import { reveal } from './windows';
 
 type Args = Record<string, any>;
 interface Creatable {
@@ -123,12 +124,7 @@ export function showItem(id: string) {
   } catch {
     return toast("That item isn't on the canvas any more.");
   }
-  expand(el);
-  if (onCanvas(el)) {
-    bringToFront(el);
-    centerOn(el);
-  } else el.scrollIntoView({ block: 'nearest' }); // pinned to the sidebar
-  ping(el);
+  reveal(el); // on the canvas, in the sidebar or a tab inside its card
 }
 
 type Block = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };

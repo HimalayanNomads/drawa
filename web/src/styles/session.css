@@ -7,12 +7,15 @@
 /* waiting on you: its tab (status dot, state line) stays up even when the card isn't hovered or focused */
 .card[data-state=asking]>.win-h{opacity:1;visibility:visible}
 .card>.win-h{min-width:min(240px,100%)} /* room for the status dot and the context meter */
+/* a phone's card tab can't fit title, count and agent/model: the model shrank to a sliver ("(") beside the count. The
+   message bar's pickers still name the model. */
+@media (max-width:480px){.card>.win-h .m{display:none}}
 .card .dot{width:8px;height:8px;margin-right:6px;border-radius:50%;background:var(--line-2);flex:none;transition:background .2s}
 .card[data-state=busy] .dot{background:var(--accent);animation:pulse 1s ease-in-out infinite alternate}
 .card[data-state=asking] .dot{background:var(--run-hue);animation:pulse .7s ease-in-out infinite alternate}
 .card[data-state=done] .dot{background:var(--add-hue)}
-/* context meter in the tab: fills as the conversation uses up the context window */
-.ctx{flex:none;position:relative;cursor:pointer;height:18px;min-width:40px;margin-right:4px;padding:0 6px;border-radius:var(--r-tag);font:10.5px/18px var(--mono);color:var(--muted);overflow:hidden;
+/* context meter in the status line under the message box: fills as the conversation uses up the context window */
+.ctx{flex:none;position:relative;cursor:pointer;height:20px;min-width:40px;margin-right:4px;border:0;padding:0 4px;border-radius:var(--r-tag);font:11px/20px var(--mono);color:var(--muted);overflow:hidden;
   background:linear-gradient(90deg,color-mix(in oklab,var(--c,var(--muted)) 22%,transparent) var(--p),transparent var(--p))}
 .ctx[data-level=mid]{--c:var(--run);color:var(--run)}.ctx[data-level=high]{--c:var(--danger);color:var(--danger)}
 .ctx:hover{color:var(--ink)}
@@ -20,7 +23,7 @@
 .card .log{position:relative;flex:1;min-height:0;overflow-y:auto;padding:16px 18px 24px;cursor:auto}
 /* back to the latest message: floats over the log's bottom edge (a negative margin, so the log keeps its height) */
 .card .tobottom{position:relative;z-index:var(--z-over);align-self:center;flex:none;margin:-40px 0 8px;border:1px solid var(--line-2);background:var(--bg);color:var(--ink)}
-.card .tobottom:hover{border-color:var(--accent);color:var(--accent-text)}
+.card .tobottom:hover{background:var(--hover)}
 .card .tobottom[hidden]{display:none}
 .log>*{animation:enter .22s var(--ease)}
 .log>.earlier{display:flex;width:100%;justify-content:center;margin:0 0 14px;color:var(--muted)}
@@ -28,14 +31,44 @@
 .log>:not(svg){content-visibility:auto;contain-intrinsic-size:auto 48px}
 .log.busy::after{content:"Working\2026";display:block;margin:12px 0 0 8px;font-size:13px;color:var(--muted);animation:pulse 1s ease-in-out infinite alternate}
 
-/* composer: a footer strip holding a bordered field with a prompt mark, so it reads as "type here" */
-.card .dock{position:relative;flex:none;padding:10px;border-top:1px solid var(--line);background:var(--rail)}
-/* model + effort: their own row above the message field, so they never crowd out the textarea itself */
-.card .gensel{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
-.card .gensel .xsel{height:26px;padding:0 8px 0 10px;gap:4px;border-color:var(--line-2);background:var(--bg);font-size:12px;color:var(--muted)}
-.card .gensel .xsel:hover,.card .gensel .xsel[aria-expanded=true]{border-color:var(--accent)}
+/* composer: a footer strip holding a bordered field with a prompt mark, so it reads as "type here": the one bordered,
+   high-contrast box in the dock; everything else in it is quiet text (spacing, not edges, sets the zones apart) */
+.card .dock{position:relative;display:flex;flex-direction:column;flex:none;padding:8px 12px 12px;background:var(--rail)}
+/* a window inside its card (canvas/core/cardtabs.ts) fills the chat's place; the others wait unseen, state and all
+   (the chat too) */
+.card .wpane{position:relative;flex:1;min-height:0}
+.card .wpane[hidden]{display:none}
+.card>.win-b:has(>.wpane:not([hidden]))>:is(.log,.tobottom){display:none}
+.card .wpane>.item{position:absolute;inset:0;left:0!important;top:0!important;width:auto!important;height:auto!important;z-index:auto!important;--edge:transparent}
+.card .wpane>.item:not(.wshown){visibility:hidden}
+/* its own tab becomes the slim header: ← Chat, its title and tools, ⇱ (dragging it takes the window out) */
+.card .wpane>.win>.win-h{width:100%;min-width:0;max-width:none!important;padding:0 4px;border:0;border-bottom:1px solid var(--line);border-radius:0}
+.card .wpane>.win.wshown>.win-h{opacity:1;visibility:visible} /* (the minimal interface's hiding: the header is all it has) */
+.card .wpane>.win>.win-h::after,.card .wpane>.win>.win-h>.minbtn,.card .wpane>.win>.grip{display:none}
+.card .wpane>.win>.win-h>.t{font-weight:400;color:var(--muted)}
+.card .wpane>.win>.win-h>.icon:not(.on){opacity:1}
+/* its strip (stick, pin, full view) stays out of it: only copy, in line */
+.card .wpane>.win.win>.win-h>.win-x:has(.copybtn){position:static;display:flex;padding:0}
+.card .wpane>.win>.win-h .win-x>span{background:none}
+.card .wpane>.win>.win-h :is(.floatbtn,.pinbtn,.fullbtn,.pullbtn){display:none!important}
+.win-h>:is(.backbtn,.outbtn){display:none}
+.card .wpane>.win>.win-h>.outbtn{display:inline-grid;font-size:12px}
+.card .wpane>.win>.win-h>.backbtn{display:inline-flex;align-items:center;flex:none;height:24px;margin-right:4px;padding:0 8px;border-radius:var(--r-ctl);font-size:12px;color:var(--muted)}
+.card .wpane>.win>.win-h>.backbtn:hover{background:var(--hover);color:var(--ink)}
+/* while a window shows, the dock is the message box alone, without its border until you reach for it: the window's
+   own input is the one in front */
+.card>.win-b:has(>.wpane:not([hidden]))>.dock>:not(.compose,.cmds){display:none}
+.card>.win-b:has(>.wpane:not([hidden]))>.dock>.compose:not(:hover,:focus-within){border-color:transparent;background:none}
+/* a window dragged over its own card: let go to pull it in */
+.card.pulltarget{--edge:var(--accent)}
+/* model + effort and the status line: one quiet line under the message field (order), so they never crowd out the
+   textarea; ghost dropdowns that show their edge only when reached for */
+.card .gensel{order:1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:8px 0 0}
+.card .gensel .xsel{height:22px;padding:0 4px;gap:4px;border-color:transparent;background:none;font-size:11px;color:var(--muted)}
+.card .gensel .xsel:first-child{margin-left:-4px} /* its text in line with the message field's edge */
+.card .gensel .xsel:hover,.card .gensel .xsel[aria-expanded=true]{border-color:var(--line-2);color:var(--ink)}
 .card .gensel .xsel-label{max-width:110px}
-.card .gensel .effortnote{align-self:center;font-size:12px;color:var(--accent-text)}
+.card .gensel .effortnote{align-self:center;font-size:11px;color:var(--muted)}
 /* status line: tools/context text and the two usage rings together, one row. A full-width flex item forces it
    below the model/effort dropdowns; its content hugs the right edge, under the effort dropdown. */
 .card .gensel .status{flex:1 1 140px;display:flex;flex-wrap:nowrap;justify-content:flex-end;align-items:center;gap:10px;font:11px/1.4 var(--mono);color:var(--muted);cursor:default;min-width:0}
@@ -43,30 +76,30 @@
 .card .gensel .status:has(.stext:empty){flex-basis:auto;margin:0 0 0 auto}
 .card .gensel .status .ringwrap{display:flex;align-items:center;gap:5px;flex:none}
 .card .gensel .status .ring{position:relative;flex:none;width:22px;height:22px;border-radius:50%;cursor:default;
-  background:conic-gradient(var(--accent) calc(var(--p,0)*1%),color-mix(in oklab,var(--muted) 25%,transparent) 0)}
-.card .gensel .status .ring::before{content:attr(data-label);position:absolute;inset:3px;display:grid;place-items:center;border-radius:50%;background:var(--rail);font-size:10px;color:var(--ink)}
-.card .gensel .status .pct{font:11px var(--mono);color:var(--ink)}
+  background:conic-gradient(var(--muted) calc(var(--p,0)*1%),color-mix(in oklab,var(--muted) 25%,transparent) 0)}
+.card .gensel .status .ring::before{content:attr(data-label);position:absolute;inset:3px;display:grid;place-items:center;border-radius:50%;background:var(--rail);font-size:11px;letter-spacing:-.04em;color:var(--muted)}
+.card .gensel .status .pct{font:11px var(--mono);color:var(--muted)}
 .card .compose{display:flex;align-items:flex-end;gap:8px;margin:0;padding:6px 6px 6px 10px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);cursor:text;transition:border-color .15s,box-shadow .15s}
 .card .compose::before{content:"\203A";content:"\203A" / "";align-self:flex-start;flex:none;padding-top:3px;color:var(--muted);font:16px/1.35 var(--mono)}
-.card .compose:hover{border-color:color-mix(in oklab,var(--accent) 45%,var(--field-edge))}
+.card .compose:hover{border-color:color-mix(in oklab,var(--ink) 30%,var(--field-edge))}
 .card .compose:focus-within{border-color:var(--focus)}
 .card .compose .xsel{flex:none;align-self:flex-end;height:30px;padding:0 6px 0 9px;gap:4px;border-color:transparent;background:none;font-size:12px;color:var(--muted)}
 .card .compose .xsel:hover,.card .compose .xsel[aria-expanded=true]{border-color:var(--line);background:var(--hover)}
 .card .compose .xsel .xsel-label{max-width:120px}
-.card .compose .xsel[data-mode=plan]{color:var(--accent-text)}.card .compose .xsel[data-mode=acceptEdits]{color:var(--edit)}.card .compose .xsel[data-mode=auto]{color:var(--write)}.card .compose .xsel[data-mode=bypassPermissions]{color:var(--danger)}
+.card .compose .xsel[data-mode=plan]{color:var(--read)}.card .compose .xsel[data-mode=acceptEdits]{color:var(--edit)}.card .compose .xsel[data-mode=auto]{color:var(--write)}.card .compose .xsel[data-mode=bypassPermissions]{color:var(--danger)}
 .card .compose.shell{border-color:var(--run)}
 /* how to send (the key is a setting): only while typing in the box, so an idle card stays compact */
 .card .compose.shell::before{content:"$";color:var(--run)}
 .card.droptarget .compose{border-color:var(--accent);background:var(--sel)}
-.card textarea{flex:1;min-height:24px;max-height:180px;overflow-y:hidden;padding:4px 0;border:0;background:none;font-size:14px;line-height:1.5;resize:none;outline:none;cursor:text}
-.card textarea::placeholder{color:var(--muted)}
+.card .compose textarea{flex:1;min-height:24px;max-height:180px;overflow-y:hidden;padding:4px 0;border:0;background:none;font-size:14px;line-height:1.5;resize:none;outline:none;cursor:text}
+.card .compose textarea::placeholder{color:var(--muted)}
 .send{display:grid;place-items:center;width:30px;height:30px;flex:none;border-radius:var(--r-ctl);background:var(--accent);color:var(--on-accent);transition:background .15s,transform .1s}
 .send:active{transform:scale(.94)}
 .send.stop{background:var(--ink);color:var(--bg)}
 .send.stop[data-state]{opacity:.5;cursor:progress}
 
 /* Claude's task list, pinned above the message box */
-.card .tasks{margin:0 0 8px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--bg)}
+.card .tasks{margin:0 0 8px}
 .tasks>summary{position:relative;height:32px;gap:8px;padding:0 10px;border-radius:0;overflow:hidden}
 .tasks>summary b{flex:none;font:500 12px var(--sans);color:var(--ink)}
 .tasks>summary .now{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--muted)}
@@ -89,7 +122,8 @@
 .cmd.on b{color:var(--accent-text)}
 
 /* references to canvas items: chips above the composer, and inside sent bubbles */
-.card .refs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.card .refs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}
+.card .dock .chip{border-color:transparent;background:var(--hover)} /* the message field stays the dock's one box */
 .chip{display:inline-flex;align-items:center;max-width:100%;height:26px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--bg);font-size:12px;overflow:hidden}
 .chip>button:first-child{height:100%;padding:0 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
 .chip>button:first-child:hover{background:var(--hover)}
@@ -112,10 +146,10 @@
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 
 /* ---------- the conversation ---------- */
-/* your turns have an accent edge, so they stand out on a scroll-through; the marker reads "You" to screen readers */
-.me{display:grid;grid-template-columns:22px 1fr;margin:20px 0 12px;padding:6px 12px 6px 0;border-left:2px solid var(--accent);font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+/* your turns have a strong edge, so they stand out on a scroll-through; the marker reads "You" to screen readers */
+.me{display:grid;grid-template-columns:22px 1fr;margin:20px 0 12px;padding:6px 12px 6px 0;border-left:2px solid var(--line-2);font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .log>.me:first-child{margin-top:0}
-.me::before{content:"\203A";content:"\203A" / "You:";text-align:center;color:var(--accent-text);font:600 16px/1.35 var(--mono)}
+.me::before{content:"\203A";content:"\203A" / "You:";text-align:center;color:var(--muted);font:600 16px/1.35 var(--mono)}
 .me.queued{opacity:.55}.me.queued::after{content:"queued";grid-column:2;margin-top:2px;font:500 11px var(--sans);color:var(--muted)}.me.queued[data-state=sending]::after{content:"sending\2026"}
 .me.failed{opacity:.55;text-decoration:line-through}
 .me.queued{position:relative;padding-right:58px}.me>.unsend{position:absolute;right:4px;bottom:3px;display:flex;gap:2px}.me>.unsend .icon{width:24px;height:24px}
@@ -204,22 +238,12 @@ summary .jump:hover{background:var(--sel)}
 .ask.perm.done.yes .answered{color:var(--add)}.ask.perm.done.no .answered{color:var(--danger)}
 .ask.perm.done code{flex:1;min-width:0;padding:0;border:0;background:none;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:none}
 
-/* the card's sub-agents (items/agent.ts), small square-cut chips above the message box; each reopens its window */
-.card .achips{display:flex;gap:6px;margin:0 0 8px;overflow-x:auto;scrollbar-width:none}
-.card .achips[hidden]{display:none}
-.achip{flex:none;display:inline-flex;align-items:center;gap:5px;max-width:200px;height:22px;padding:0 7px;border:1px solid var(--line);border-radius:var(--r-tag);background:var(--bg);font-size:12px;color:var(--ink-2)}
-.achip:hover{border-color:var(--line-2);background:var(--hover)}
-.achip>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.achip>small{flex:none;font-size:11px;color:var(--muted)}
-.achip>small::before{content:"\00B7";margin-right:5px}
-.achip::before{flex:none;content:"\2713";color:var(--add)}
-.achip:is([data-state=running],[data-state=background])::before{content:"\25CF";color:var(--accent-text)}
-.achip[data-state=failed]::before{content:"\2715";color:var(--danger)}
-/* running sub-agents: the agent glyph, a count, and a pulsing dot while any run */
-.card .win-h .agents{flex:none;display:inline-flex;align-items:center;gap:5px;height:20px;margin-right:4px;padding:0 6px;border-radius:var(--r-ctl);color:var(--muted);font:11px/1 var(--mono);cursor:pointer}
-.card .win-h .agents::before{content:"\29C9";font-size:12px}
-.card .win-h .agents::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--write-hue);animation:agentpulse 1.4s ease-in-out infinite}
-.card .win-h .agents:hover{background:var(--hover);color:var(--ink)}
+/* the tab's count (session/card/wincount.ts): "▣ 4 ▾", with ⧉ pulsing while an agent runs; it opens the card's menu */
+.card .win-h .wcount{flex:none;display:inline-flex;align-items:center;gap:4px;height:20px;margin-right:4px;padding:0 4px;border-radius:var(--r-ctl);color:var(--muted);font:11px/1 var(--mono);cursor:pointer}
+.card .win-h .wcount[hidden]{display:none}
+.card .win-h .wcount:hover,.card .win-h .wcount[aria-expanded=true]{background:var(--hover);color:var(--ink)}
+.card .win-h .wcount .caret{width:4px;height:4px;margin:0 2px 2px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg)} /* a drawn chevron: ▾ falls back to a dot in the mono font */
+.card .win-h .wcount .wa{color:var(--accent-text);animation:agentpulse 1.4s ease-in-out infinite}
 @keyframes agentpulse{50%{opacity:.25}}
 /* text Claude Code added itself (a skill's instructions): a quiet row, its Markdown in a scrollable box when opened */
 .meta>summary b{font:500 13px var(--sans);color:var(--muted)}

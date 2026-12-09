@@ -1,9 +1,10 @@
-// The drawer's panes (panels/drawer.ts): past sessions or the project's files, each opened by its own toolbar button.
+// The drawer's panes (panels/drawer.ts): past sessions, the project's files or every card's windows and agents, each opened by its own toolbar button.
 
 /** What the drawer shows. The values are the ids of the panes' elements in index.html. */
 export enum DrawerPane {
   History = 'history',
   Files = 'files',
+  Windows = 'windows',
 }
 
 /** One pane: what the drawer calls it, what opens it and how it fills itself. */

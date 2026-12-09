@@ -1,5 +1,5 @@
 // Lane placement and Tidy, checked without a browser. Run: cd web && npx --yes tsx src/canvas/core/placegeom.check.ts
-import { laneSlot, snap, tidyLane } from './placegeom';
+import { laneOrder, laneSlot, snap, tidyLane } from './placegeom';
 
 const eq = (got: unknown, want: unknown, what: string) => {
   const g = JSON.stringify(got),
@@ -52,4 +52,70 @@ eq(
   ],
   'tidy: the source on the grid, its windows in one column to its right, GAP apart',
 );
+eq(
+  laneSlot(card, [card, { x: 496, y: 0, w: 416, h: 320 }, { x: 496, y: 352, w: 256, h: 200 }], 256, 200),
+  { x: 944, y: 0, w: 256, h: 200 },
+  'past the lane height: a new column right of the widest, top-aligned',
+);
+eq(
+  laneSlot(card, [card], 416, 700),
+  { x: 496, y: 0, w: 416, h: 700 },
+  'too tall for the lane: an empty column takes it',
+);
+eq(
+  laneSlot(card, [card, { x: 496, y: 0, w: 416, h: 320 }], 416, 700),
+  { x: 944, y: 0, w: 416, h: 700 },
+  'too tall, column taken: the next column',
+);
+eq(
+  laneSlot(card, [card, { x: 496, y: 0, w: 416, h: 700 }], 256, 200),
+  { x: 944, y: 0, w: 256, h: 200 },
+  'nothing stacks under a too-tall window',
+);
+eq(
+  laneSlot({ x: 0, y: 0, w: 460, h: 1000 }, [{ x: 496, y: 0, w: 416, h: 700 }], 256, 200),
+  { x: 496, y: 736, w: 256, h: 200 },
+  'a taller source makes a taller lane',
+);
+eq(
+  tidyLane(card, [
+    { x: 0, y: 0, w: 416, h: 300 },
+    { x: 0, y: 0, w: 256, h: 200 },
+    { x: 0, y: 0, w: 300, h: 100 },
+    { x: 0, y: 0, w: 416, h: 700 },
+    { x: 0, y: 0, w: 256, h: 50 },
+  ]).map(r => [r.x, r.y]),
+  [
+    [0, 0],
+    [496, 0],
+    [496, 336],
+    [944, 0],
+    [1280, 0],
+    [1728, 0],
+  ],
+  'tidy wraps at the lane height; a too-tall window has its column alone',
+);
+{
+  // Tidy twice: the second changes nothing, even once the lane has wrapped
+  const once = (rs: { x: number; y: number; w: number; h: number }[]) => {
+    const order = laneOrder(rs),
+      to = tidyLane(
+        card,
+        order.map(index => rs[index]),
+      ),
+      out = [...rs];
+    order.forEach((index, k) => (out[index] = to[k + 1]));
+    return out;
+  };
+  const messy = [
+    { x: 900, y: 40, w: 416, h: 320 },
+    { x: 500, y: 700, w: 256, h: 300 },
+    { x: 600, y: 10, w: 416, h: 280 },
+    { x: 1400, y: 300, w: 256, h: 200 },
+    { x: 520, y: 400, w: 416, h: 260 },
+  ];
+  const first = once(messy);
+  eq(new Set(first.map(r => r.x)).size > 1, true, 'the messy lane wraps');
+  eq(once(first), first, 'tidying a tidy lane changes nothing');
+}
 console.log('placegeom: ok');

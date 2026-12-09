@@ -14,7 +14,8 @@ export interface Rect {
 /** Where items live: the canvas, and where windows go when lifted off it (sidebar, floating, full view). Items are
  *  always direct children of these, so listing them never walks into chat logs. */
 const holders: Element[] = [world];
-/** A place items can be moved to off the canvas (canvas/core/dock.ts, canvas/core/fullview.ts). */
+/** A place items can be moved to off the canvas (canvas/core/dock.ts, canvas/core/fullview.ts, a card's tabs in
+ *  canvas/core/windows.ts). One taken off the page (a closed card's) no longer counts. */
 export const holder = <T extends Element>(el: T) => {
   holders.push(el);
   return el;
@@ -55,6 +56,7 @@ export const onGone = (f: (el: HTMLElement) => void) => goneFns.push(f);
 /** Every canvas item, including windows pinned to the sidebar (they still belong to the canvas). */
 export const items = (kind?: string) =>
   holders
+    .filter(h => h.isConnected)
     .flatMap(h => [...h.children])
     .filter(
       (el): el is HTMLElement => el.classList.contains('item') && (!kind || (el as HTMLElement).dataset.kind === kind),
@@ -66,6 +68,8 @@ export const placed = () =>
 /** Inside a collapsed group (items/group/group.ts sets data-hidden-in): out of sight, so placement, arrows, Ctrl+K and the
  *  selection leave it alone. */
 export const hidden = (el: HTMLElement) => !!el.dataset.hiddenIn;
+/** Inside another item (a tab in its card, canvas/core/windows.ts): no arrows of its own, and no canvas spot. */
+export const nested = (el: HTMLElement) => !!el.parentElement?.closest('.item');
 /** Can you see this window now: page visible, not collapsed, on screen. For polling only while it's watched. */
 export function watched(el: HTMLElement) {
   if (document.hidden || el.classList.contains('min') || !el.isConnected) return false;
