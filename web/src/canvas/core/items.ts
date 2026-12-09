@@ -72,7 +72,7 @@ export const placed = () =>
   [...world.children].filter((el): el is HTMLElement => el.classList.contains('item') && !hidden(el as HTMLElement));
 /** Inside a collapsed group (items/group/group.ts sets data-hidden-in): out of sight, so placement, arrows, Ctrl+K and the
  *  selection leave it alone. */
-export const hidden = (el: HTMLElement) => !!el.dataset.hiddenIn;
+export const hidden = (el: HTMLElement) => !!el.dataset.hiddenIn || el.hidden; // el.hidden: turned off by a setting
 /** Inside another item (a tab in its card, canvas/core/windows.ts): no arrows of its own, and no canvas spot. */
 export const nested = (el: HTMLElement) => !!el.parentElement?.closest('.item');
 /** Can you see this window now: page visible, not collapsed, on screen. For polling only while it's watched. */

@@ -54,7 +54,7 @@
     <button type="button" role="tab" id="set-tab-appearance" aria-controls="set-appearance" aria-selected="false" tabindex="-1">Appearance</button>
     <button type="button" role="tab" id="set-tab-editor" aria-controls="set-editor" aria-selected="false" tabindex="-1">Editor</button>
     <button type="button" role="tab" id="set-tab-terminal" aria-controls="set-terminal" aria-selected="false" tabindex="-1">Terminal</button>
-    <button type="button" role="tab" id="set-tab-notifications" aria-controls="set-notifications" aria-selected="false" tabindex="-1">Notifications</button>
+    <button type="button" role="tab" id="set-tab-notifications" aria-controls="set-notifications" aria-selected="false" tabindex="-1">Sessions</button>
   </div>
   <section id="set-appearance" role="tabpanel" aria-labelledby="set-tab-appearance" hidden>
     <label for="theme-mode">Theme</label>
@@ -101,6 +101,8 @@
   <section id="set-notifications" role="tabpanel" aria-labelledby="set-tab-notifications" hidden>
     <label for="completion">When a turn ends<small>A toast here, a browser notification when away. Questions always alert</small></label>
     <select id="completion"></select>
+    <label for="session-activity">Edits and commands<small>Hide leaves just the card: no Files or commands windows, and no arrows</small></label>
+    <select id="session-activity"></select>
   </section>
 <p class="saved"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 7.75v.01"/></svg><span>Saved to <code>~/.drawa/config.json</code>, for every project</span></p>
 </div>

@@ -3,6 +3,7 @@
 // a session that reads 100 files is still one window and one edge. A file becomes its own canvas node only when
 // you open it from the file tree. The windows themselves are canvas/graph/sessionwins.ts's; this module draws the arrows.
 import { make, perFrame, ping, truncate } from '../../lib/dom';
+import { onPrefs, prefs } from '../../lib/prefs';
 import { each, persist } from '../../lib/store';
 import type { Change } from '../../panels/diff';
 import type { Session } from '../../types/session';
@@ -76,6 +77,7 @@ function paintEdge(e: Edge) {
 /** Does this edge move when the view pans or zooms (one end pinned or floating)? */
 // a pan or zoom moves only edges with a pinned or floating end (the rest are in world coordinates)
 const loose = (e: Edge) => !onCanvas(e.S.card) || !onCanvas(e.target);
+onPrefs(() => schedule(false)); // the edits-and-commands setting shows or hides arrows
 onChange(viewOnly => {
   if (viewOnly && [...edges.values()].some(m => [...m.values()].some(loose))) schedule(true);
 });
@@ -117,8 +119,9 @@ function measure(e: Edge): () => void {
     e.target.classList.contains('full') ||
     !!e.target.dataset.home ||
     hidden(e.S.card) ||
-    hidden(e.target) || // inside a collapsed group
-    nested(e.target); // a tab inside its card: the card is right there
+    hidden(e.target) || // inside a collapsed group, or turned off (a Files or commands window)
+    nested(e.target) || // a tab inside its card: the card is right there
+    (prefs().sessionActivity === 'hide' && !(e.counts.plan || e.counts.agent || e.counts.ref)); // edits, reads, runs, made
   if (hide)
     return () => {
       e.path.style.display = e.label.style.display = 'none';
