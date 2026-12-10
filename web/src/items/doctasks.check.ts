@@ -11,4 +11,19 @@ eq(tickTask(src, 2, true), src.replace('1. [ ] three', '1. [x] three'), 'numbere
 eq(tickTask(src, 3, true), src.replace('> - [ ] quoted', '> - [x] quoted'), 'quoted');
 eq(tickTask(src, 9, true), src, 'out of range: unchanged');
 eq(tickTask('- [ ] \n- [ ] real', 0, true), '- [ ] \n- [x] real', 'an empty item draws no box');
+eq(
+  tickTask('~~~\n```\n- [ ] in code\n~~~\n- [ ] real', 0, true),
+  '~~~\n```\n- [ ] in code\n~~~\n- [x] real',
+  'backticks inside a tilde fence',
+);
+eq(
+  tickTask('````\n```\n- [ ] in code\n````\n- [ ] real', 0, true),
+  '````\n```\n- [ ] in code\n````\n- [x] real',
+  'a shorter run does not close',
+);
+eq(
+  tickTask('```\n```js\n- [ ] in code\n```\n- [ ] real', 0, true),
+  '```\n```js\n- [ ] in code\n```\n- [x] real',
+  'an info string does not close',
+);
 console.log('doctasks ok');

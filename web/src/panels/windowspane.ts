@@ -27,6 +27,8 @@ import { DrawerPane } from '../types/drawer';
 import { type AgentReport, AgentState } from '../types/windows';
 import { paneShown, toggleDrawer } from './drawer';
 
+// agents whose stop was asked for and hasn't come down the stream yet: a redraw keeps their Stop button disabled
+const stopping = new Set<HTMLElement>();
 const list = $('#winlist'),
   box = $<HTMLInputElement>('#winfind');
 
@@ -107,18 +109,22 @@ function agentRow(agent: AgentReport) {
   jump.append(glyph(agentIcon(agent.state)), make('span', 'label', titleOf(agent.window) || 'Agent'));
   jump.append(make('small', 'where', agent.state === AgentState.Background ? 'background' : agent.state), time);
   if (agent.startedAt && running(agent)) time.dataset.since = String(agent.startedAt);
-  jump.onclick = agent.open;
+  jump.onclick = () => agent.open();
   row.dataset.win = agent.window.dataset.id ?? '';
   row.append(jump);
   const tools = make('span', 'wtools');
   const { stop } = agent;
   if (stop) {
     const button = iconButton(ICON.stop, 'Stop this agent', () => {
-      button.disabled = true; // until its end comes down the stream and the row redraws
+      button.disabled = true;
+      stopping.add(agent.window);
       void stop().then(stopped => {
-        button.disabled = !stopped;
+        if (stopped) return;
+        stopping.delete(agent.window);
+        button.disabled = false;
       });
     });
+    button.disabled = stopping.has(agent.window);
     tools.append(button);
   }
   if (agent.window.isConnected) tools.append(moveButton(agent.window));
@@ -216,6 +222,7 @@ export function openWindowsPane(card?: HTMLElement) {
 }
 
 onWindowsChange(() => {
+  for (const win of stopping) if (!agentIn(win)?.stop) stopping.delete(win); // it ended, or it's gone
   if (paneShown(DrawerPane.Windows)) render();
 });
 searchBox(box, {

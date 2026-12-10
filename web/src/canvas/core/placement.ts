@@ -55,7 +55,7 @@ export function spotBeside(
     from && src
       ? ((joins && spawnHook(joins, w, h)) ?? nearestFree(laneSlot(src, occupied(), w, h)))
       : nearestFree({ x: center.x - w / 2, y: center.y - h / 2, w, h });
-  if (!bulking() && !loading() && (!from || !src || !onCanvas(from) || inView(src))) reveal(spot);
+  if (!bulking() && !loading() && (!from || !src || !onCanvas(from) || inView(src))) revealRect(spot);
   return spot;
 }
 
@@ -120,7 +120,7 @@ const inView = (r: Rect) =>
   r.y * view.k + view.y < innerHeight &&
   (r.y + r.h) * view.k + view.y > 0;
 /** Pan (no zoom) just enough to show `r`'s top-left part, clear of the toolbar; nothing when it's already in view. */
-export function reveal(r: Rect, pad = 32, top = 64) {
+export function revealRect(r: Rect, pad = 32, top = 64) {
   const left = r.x * view.k + view.x,
     topEdge = r.y * view.k + view.y;
   // too big to show whole: its top-left part

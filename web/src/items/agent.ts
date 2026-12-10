@@ -41,7 +41,7 @@ interface Agent {
   back?: () => void; // puts its window back where it was, while it's off the canvas
   moved?: boolean; // you dragged it somewhere: you're keeping it around
   t0: number;
-  took?: number; // when it started and how long it ran (ms), for the Windows & Agents pane; 0: replayed, unknown
+  took?: number; // when it started (0: replayed, unknown) and how long it ran (ms, unset while running or with no start), for the Windows & Agents pane
 }
 const agents = new Map<string, Agent>(); // Agent call id -> its agent (kept after its window leaves, so the row can reopen it)
 const ids = new Map<string, string>(); // Agent call id -> the agent's own id, which SendMessage addresses
@@ -67,7 +67,7 @@ function setState(a: Agent, s: AgentState) {
     state: s,
     startedAt: a.t0,
     endedAt: finished && a.t0 && a.took !== undefined ? a.t0 + a.took : undefined,
-    open: () => showAgent(a.call),
+    open: show => showAgent(a.call, show),
     // a foreground one stops with its session's interrupt
     stop: s === AgentState.Background && canStop(a.S.backend) ? () => stopAgent(a) : undefined,
   });
@@ -288,8 +288,9 @@ export function relayed(text: string) {
 }
 
 /** From the card's Agent row: bring its window into view (back onto the canvas if it left). A finished agent's log
- *  wasn't sent with the session (it can be long, and most are never opened): fetched the first time. */
-export function showAgent(call: string) {
+ *  wasn't sent with the session (it can be long, and most are never opened): fetched the first time. `show` false:
+ *  brought back without moving the view, for a caller that shows it itself. */
+export function showAgent(call: string, show = true) {
   const a = agents.get(call);
   if (!a) return;
   if (lazy.delete(call) && a.S.sid) {
@@ -321,7 +322,7 @@ export function showAgent(call: string) {
     }
     link(a.S, a.el, 'agent');
   }
-  reveal(a.el); // on the canvas, in the sidebar or a tab inside its card
+  if (show) reveal(a.el); // on the canvas, in the sidebar or a tab inside its card
   fit(a);
   changed();
 }
@@ -344,15 +345,18 @@ export function agentMessaged(call: string, to: string) {
 }
 
 /** A SendMessage woke a finished agent (its result names the agent): it runs again, in the background, until a task
- *  notification reports back. Returns its Agent call, or nothing when it isn't ours or was still running. */
+ *  notification reports back. Returns its Agent call, or nothing when it isn't ours or was already in the background. */
 export function agentResumed(id: string) {
   const call = agentCall(id),
     agent = call ? agents.get(call) : undefined;
-  if (!call || !agent?.done) return;
-  agent.done = false;
+  if (!call || !agent || (!agent.done && agent.bg)) return;
+  // its first messages can beat this result, and agentMsg has then already set it running, in the foreground
+  if (agent.done) {
+    agent.done = false;
+    agent.t0 = agent.S.replaying ? 0 : Date.now(); // replayed: when it woke isn't known
+    agent.took = undefined;
+  }
   agent.bg = true;
-  agent.t0 = agent.S.replaying ? 0 : Date.now(); // replayed: when it woke isn't known
-  agent.took = undefined;
   setState(agent, AgentState.Background);
   syncBox(agent, call);
   return call;

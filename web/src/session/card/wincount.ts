@@ -81,7 +81,7 @@ onWindowsChange(() => knownCards().forEach(paint));
 /** An agent's window, shown inside its card (brought back first if it left the page, pulled in if it's outside). */
 function openInCard(card: HTMLElement, agent: AgentReport) {
   if (!agent.window.isConnected || !inside(agent.window)) {
-    agent.open();
+    agent.open(false); // reveal below is the one view move
     pullIn(agent.window, true);
   }
   reveal(agent.window);

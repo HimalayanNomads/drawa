@@ -22,8 +22,8 @@ export type AgentReport = {
   startedAt: number;
   /** when it finished, if it has and that's known */
   endedAt?: number;
-  /** brings its window back and into view */
-  open: () => void;
+  /** brings its window back and into view (`show` false: back only, the view stays put) */
+  open: (show?: boolean) => void;
   /** stops it, while it runs in the background and its card's agent can (false: that failed) */
   stop?: () => Promise<boolean>;
 };

@@ -45,6 +45,8 @@ referable('doc', {
 
 const shown = new WeakMap<HTMLElement, string>(); // the source each doc's view was last drawn from
 const editors = new Map<HTMLElement, Editor>(); // the docs being edited, and their editors
+// each doc's press-outside listener, so a doc deleted mid-edit can take it off the document too
+const pressAway = new WeakMap<HTMLElement, (event: PointerEvent) => void>();
 // watches each doc's body, not its window: a collapsed doc's tab is on screen while its body isn't drawn. A doc in a
 // collapsed group is only invisible (it keeps its size and scroll), which the observer still counts as on screen, so
 // it's skipped and looked at again when the group opens.
@@ -75,6 +77,8 @@ onGone(el => {
   if (body) visibleDocs.unobserve(body);
   editors.get(el)?.destroy();
   editors.delete(el);
+  const away = pressAway.get(el);
+  if (away) document.removeEventListener('pointerdown', away, true);
 }); // deleted while editing, for good
 
 /** Show the source rendered. The content sits inside the scroller so a redraw keeps the ink layer next to it. */
@@ -185,6 +189,7 @@ export function docWindow(o: { id?: string; title?: string; text?: string; rect?
   const away = (e: PointerEvent) => {
     if (!el.contains(e.target as Node)) void toggle(false);
   };
+  pressAway.set(el, away);
   const toggle = async (edit = !editors.has(el)) => {
     const ed = editors.get(el);
     if (!edit) {
