@@ -16,19 +16,20 @@ export function renderCard(S: Session) {
   const m = S.card.querySelector<HTMLElement>('.win-h .m')!;
   // the model is in the picker under the message box; the tab names only the agent, once there's a choice
   m.textContent = installed().length > 1 ? title(S.backend) : '';
-  // The CLI reports an API-equivalent estimate even on a subscription, where it isn't billed: hover only.
-  m.title = !S.cost
-    ? ''
-    : S.backend === 'claude'
-      ? `Estimated API-equivalent cost: $${S.cost.toFixed(2)} (not billed on a Claude subscription)`
-      : `Cost ${who(S.backend)} reports so far: $${S.cost.toFixed(2)}`;
   const ctx = S.card.querySelector<HTMLElement>('.status .ctx')!,
     pct = S.ctx.max ? Math.min(100, Math.round((S.ctx.used / S.ctx.max) * 100)) : 0;
   ctx.hidden = !S.ctx.used;
   ctx.style.setProperty('--p', `${pct}%`);
   ctx.dataset.level = pct >= 80 ? 'high' : pct >= 60 ? 'mid' : '';
   ctx.textContent = `${pct}% context`; // named: beside it, the usage rings show percentages too
-  ctx.title = `Context: ${S.ctx.used.toLocaleString()} of ${S.ctx.max.toLocaleString()} tokens used. Click to write /compact (summarizes the conversation to free space).`;
+  // The CLI reports an API-equivalent estimate even on a subscription, where it isn't billed: hover only, on the
+  // meter because it's always shown (the tab's agent name is empty with one agent installed)
+  const cost = !S.cost
+    ? ''
+    : S.backend === 'claude'
+      ? `\nEstimated API-equivalent cost: $${S.cost.toFixed(2)} (not billed on a Claude subscription)`
+      : `\nCost ${who(S.backend)} reports so far: $${S.cost.toFixed(2)}`;
+  ctx.title = `Context: ${S.ctx.used.toLocaleString()} of ${S.ctx.max.toLocaleString()} tokens used. Click to write /compact (summarizes the conversation to free space).${cost}`;
   const sidBtn = S.card.querySelector<HTMLElement>('.win-h .sidbtn')!;
   sidBtn.hidden = !S.sid;
   if (S.sid) sidBtn.title = copySidTip(S.backend, S.sid);

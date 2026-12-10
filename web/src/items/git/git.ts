@@ -73,16 +73,17 @@ function closeGit() {
  *  it, or bring it into view when it's open somewhere you can't. */
 export function toggleGit() {
   if (win) return void (watched(win.el) ? closeGit() : openGit());
-  const el = openGit();
   let pinned = true;
   try {
     pinned = localStorage.getItem(PINNED_KEY) !== '0';
   } catch {}
+  // pinned, it goes to the sidebar: centring it on the canvas first would throw away your zoom and place
+  const el = openGit(undefined, !pinned);
   if (pinned) toggleDock(el);
 }
 
 /** Open (or bring into view) the Git window. */
-export function openGit(r?: Rect): HTMLElement {
+export function openGit(r?: Rect, center = !r): HTMLElement {
   if (win) {
     centerOn(win.el);
     ping(win.el);
@@ -177,7 +178,7 @@ export function openGit(r?: Rect): HTMLElement {
   stale(false);
   refresh();
   win.poll = setTimeout(tick, FAST);
-  if (!r) centerOn(el); // a free spot can be off-screen: bring the new window into view
+  if (center) centerOn(el); // a free spot can be off-screen: bring the new window into view
   changed();
   return el;
 }

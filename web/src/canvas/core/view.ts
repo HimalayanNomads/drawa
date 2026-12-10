@@ -132,11 +132,11 @@ export function zoomView(k: number, cx: number, cy: number, settle = true) {
   view.x = cx - (cx - view.x) * (k / view.k);
   view.y = cy - (cy - view.y) * (k / view.k);
   view.k = k;
+  clearTimeout(settling); // a settle still pending from a wheel would cut into this zoom too
   if (!settle) return;
   // once the zoom comes to rest it moves to the nearest crisp level: the 16px grid then lands on whole screen
   // pixels, so a window's 1px outline is as sharp on its right as on its left (at 1.5x scaling, any other zoom
   // puts one side between pixels); not during the gesture, where snapping would swallow small trackpad steps
-  clearTimeout(settling);
   settling = setTimeout(() => {
     const crisp = crispZoom(view.k);
     if (crisp === view.k) return;
