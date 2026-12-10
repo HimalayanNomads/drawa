@@ -7,6 +7,7 @@ import { requestEnded } from '../../canvas/graph/graph';
 import { toContent, type Ref } from '../../canvas/core/refs';
 import { cards } from './session';
 import { appendToLog, renderCard } from './render';
+import { promptBubble, bubbleText } from './turns';
 import type { Session } from '../../types/session';
 import { refChip, putBack } from '../composer/composer';
 import { handleMessage, type Msg } from '../stream/stream';
@@ -31,7 +32,7 @@ export async function send(
 ): Promise<boolean> {
   askPermission(); // first message: a good moment to ask (it's a user action) whether you want notifications
   S.log.querySelector('.empty')?.remove();
-  const bubble = appendToLog(S, make('div', 'me queued', prompt)),
+  const bubble = appendToLog(S, promptBubble(prompt, 'queued')),
     id = uuid();
   bubble.dataset.uuid = id; // Claude's echo carries it too (shown() goes by it)
   if (refs.length || images.length) {
@@ -122,7 +123,7 @@ function requeue(S: Session, ids: string[]) {
     b.dataset.uuid = id;
     b.classList.add('queued');
     S.queued.push(b);
-    const text = b.firstChild?.nodeType === Node.TEXT_NODE ? (b.firstChild.textContent ?? '') : '';
+    const text = bubbleText(b);
     // its references and pictures can't be rebuilt from the transcript: such a message can only be deleted, not edited
     if (text && !b.querySelector('.refdump, .refs.sent')) unsent.set(b, { prompt: text, refs: [], images: [] });
     if (canUnsend(S.backend)) takeBackButtons(S, b);

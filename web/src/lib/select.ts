@@ -353,7 +353,8 @@ export function enhance(select: HTMLSelectElement, rich?: Rich): void {
 export function segmented(select: HTMLSelectElement): void {
   const row = make('div', 'seg');
   row.setAttribute('role', 'radiogroup');
-  const name = select.id && document.querySelector(`label[for="${select.id}"]`)?.textContent;
+  // the label's own text, not a note beside it ("this browser" in Settings)
+  const name = select.id && document.querySelector(`label[for="${select.id}"]`)?.firstChild?.textContent?.trim();
   if (name) row.setAttribute('aria-label', name);
   select.after(row);
   select.hidden = true;
@@ -363,14 +364,19 @@ export function segmented(select: HTMLSelectElement): void {
       const on = select.options[i]?.selected ?? false;
       b.classList.toggle('on', on);
       b.setAttribute('aria-checked', String(on));
+      (b as HTMLElement).tabIndex = on ? 0 : -1;
     });
   /** Draw one segment per option. */
   const render = () => {
     row.replaceChildren(
       ...[...select.options].map(o => {
         const b = make('button', '', o.textContent);
+        // an option's data-icon (an svg) goes before its label: a picture of the choice (the canvas background)
+        if (o.dataset.icon) b.insertAdjacentHTML('afterbegin', o.dataset.icon);
         b.setAttribute('role', 'radio');
         if (o.title) b.title = o.title;
+        if (!o.text) b.setAttribute('aria-label', o.title); // a picture-only choice (a canvas color) is named by its title
+        b.tabIndex = o.selected ? 0 : -1;
         b.onclick = () => {
           if (o.selected) return;
           select.value = o.value;
@@ -394,6 +400,25 @@ export function segmented(select: HTMLSelectElement): void {
       },
     });
   }
+  // a radio group's keys: Tab stops on the picked one, arrows (and Home, End) pick and focus a neighbour
+  row.onkeydown = e => {
+    const buttons = [...row.children] as HTMLElement[],
+      index = select.selectedIndex,
+      last = buttons.length - 1;
+    const to = {
+      ArrowRight: index + 1,
+      ArrowDown: index + 1,
+      ArrowLeft: index - 1,
+      ArrowUp: index - 1,
+      Home: 0,
+      End: last,
+    }[e.key];
+    if (to === undefined || index < 0) return;
+    e.preventDefault();
+    const next = (to + buttons.length) % buttons.length;
+    buttons[next].click();
+    buttons[next].focus();
+  };
   new MutationObserver(render).observe(select, { childList: true, subtree: true, characterData: true });
   select.addEventListener('change', sync);
   render();

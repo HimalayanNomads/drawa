@@ -1,9 +1,15 @@
 /* The canvas: stage, world transform, edges, ink, minimap. */
 #stage{position:fixed;inset:0;overflow:clip; /* not hidden: a hidden overflow can still be scrolled by focus() or scrollIntoView on an off-screen window, which shifts the canvas under the pen */ cursor:default;touch-action:none;
   background-color:var(--canvas)}
-/* the dot grid: its own layer a cell (at most 48px) bigger than the screen, moved by a transform (canvas/core/view.ts apply) */
-#stage>.grid{position:absolute;left:0;top:0;width:calc(100% + 96px);height:calc(100% + 96px);pointer-events:none;will-change:transform;
-  background-image:radial-gradient(circle,var(--dot) 1px,transparent 1.3px);background-size:24px 24px}
+/* the background pattern (<html data-bg>, your canvasBg setting): its own layer a cell (at most 32px) bigger than the
+   screen, moved by a transform and sized per zoom (canvas/core/view.ts apply). Each mark sits in the middle of its cell,
+   where view.ts puts the placement grid's points. */
+#stage>.grid{position:absolute;left:0;top:0;width:calc(100% + 96px);height:calc(100% + 96px);pointer-events:none;will-change:transform}
+[data-bg=dots] #stage>.grid{background-image:radial-gradient(circle,var(--dot) 1px,transparent 1.3px)}
+[data-bg=grid] #stage>.grid{background-image:
+  linear-gradient(to right,transparent calc(50% - .5px),var(--grid-line) calc(50% - .5px) calc(50% + .5px),transparent calc(50% + .5px)),
+  linear-gradient(to bottom,transparent calc(50% - .5px),var(--grid-line) calc(50% - .5px) calc(50% + .5px),transparent calc(50% + .5px))}
+[data-bg=plain] #stage>.grid{display:none}
 #stage.hand{cursor:grab}
 #stage.movesel:not(.hand){cursor:grab} /* empty canvas inside a selection's box drags the selection, like a window's tab */
 #stage.movesel:not(.hand):active{cursor:grabbing}
@@ -17,21 +23,14 @@
 /* every element that carries a kind (canvas items, Ctrl+K rows, reference chips) takes its color from one map */
 [data-kind=session]{--kind:var(--k-session)}[data-kind=run]{--kind:var(--k-run)}[data-kind=diagram]{--kind:var(--k-diagram)}[data-kind=sketch]{--kind:var(--k-sketch)}[data-kind=plan]{--kind:var(--k-plan)}[data-kind=note]{--kind:var(--k-note)}[data-kind=file]{--kind:var(--k-file)}[data-kind=files]{--kind:var(--k-file)}[data-kind=git]{--kind:var(--k-git)}[data-kind=github]{--kind:var(--k-github)}[data-kind=snippet]{--kind:var(--k-snippet)}[data-kind=image]{--kind:var(--k-image)}[data-kind=agent]{--kind:var(--k-agent)}[data-kind=doc]{--kind:var(--k-doc)}[data-kind=group]{--kind:var(--k-group)}[data-kind=preview]{--kind:var(--k-preview)}[data-kind=terminal]{--kind:var(--k-terminal)}
 
-/* edges: color = action, dashed flow = a tool is running on it right now */
+/* edges: one thin neutral line from a card to what it touched; color only while a tool is acting on it right now.
+   Which action it was (read ×3, edit...) shows on the line's label, and only then: at rest the canvas stays quiet. */
 #edges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
-.edge{fill:none;stroke-width:1.75;vector-effect:non-scaling-stroke;opacity:.85}
-.edge.read{stroke:var(--read-hue);stroke-dasharray:2 5;stroke-linecap:round;marker-end:url(#m-read)}
-.edge.edit{stroke:var(--edit-hue);marker-end:url(#m-edit)}.edge.write{stroke:var(--write-hue);marker-end:url(#m-write)}.edge.run{stroke:var(--run-hue);marker-end:url(#m-run)}
-.edge.plan{stroke:var(--accent);stroke-width:2.25;marker-end:url(#m-plan)}
-.edge.ref{stroke:var(--ink-2);stroke-dasharray:6 5;marker-end:url(#m-ref)}
-.edge.agent{stroke:var(--write-hue);stroke-dasharray:1 5;stroke-linecap:round} /* a sub-agent the session started */
-.edge.made{stroke:var(--accent);stroke-dasharray:3 4;marker-end:url(#m-plan)} /* Claude put this item on the canvas */
-#m-read path{fill:var(--read-hue)}#m-edit path{fill:var(--edit-hue)}#m-write path{fill:var(--write-hue)}#m-run path{fill:var(--run-hue)}#m-plan path{fill:var(--accent)}#m-ref path{fill:var(--ink-2)}
-.edge.live{stroke-width:2.25;stroke-dasharray:7 6;animation:flow .7s linear infinite;opacity:1}
-@keyframes flow{to{stroke-dashoffset:-13}}
-/* edge labels: a flat tag in the edge's color, opaque so the line doesn't run through the text */
-.elabel{position:absolute;transform:translate(-50%,-50%);padding:1px 7px;border-radius:var(--r-tag);background:color-mix(in oklab,currentColor 16%,var(--canvas));font:600 10.5px/16px var(--sans);letter-spacing:.02em;white-space:nowrap;pointer-events:none;z-index:var(--z-sticky)}
-.elabel.plan,.elabel.made{color:var(--accent-text)}.elabel.agent{color:var(--write)}.elabel.ref{color:var(--ink-2)}.elabel.read{color:var(--read)}.elabel.edit{color:var(--edit)}.elabel.write{color:var(--write)}.elabel.run{color:var(--run)}
+.edge{fill:none;stroke:var(--line-2);stroke-width:1;vector-effect:non-scaling-stroke}
+.edge.live{stroke-width:1.5}
+.edge.live.read{stroke:var(--read-hue)}.edge.live.edit{stroke:var(--edit-hue)}.edge.live.write{stroke:var(--write-hue)}.edge.live.run{stroke:var(--run-hue)}
+.elabel{display:none;position:absolute;transform:translate(-50%,-50%);padding:0 5px;border-radius:var(--r-tag);background:var(--canvas);font:11px/16px var(--sans);white-space:nowrap;pointer-events:none;z-index:var(--z-sticky);color:var(--muted)}
+.elabel.live{display:block}
 
 /* ink: drawn above every canvas item; the capture layer takes the pointer only in draw mode */
 #inkworld{position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0;pointer-events:none}
@@ -117,23 +116,39 @@ body.erasing #ink path:hover{opacity:.45}
 .selbox::after,.win.group[data-outline]::after{--sq:linear-gradient(var(--accent),var(--accent));
   background:var(--sq) left top/8px 8px no-repeat,var(--sq) right top/8px 8px no-repeat,var(--sq) left bottom/8px 8px no-repeat,var(--sq) right bottom/8px 8px no-repeat}
 .marquee{position:fixed;z-index:var(--z-float);border:1px solid var(--accent);background:color-mix(in oklab,var(--accent) 8%,transparent);pointer-events:none}
-.selbar{display:flex;align-items:center;gap:6px;padding:4px 4px 4px 10px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-box);box-shadow:var(--shadow);font-size:12.5px}
-.selbar .n{color:var(--muted);margin-right:4px;white-space:nowrap}
-.selbar .btn{height:26px;padding:0 10px;font-size:12px}
-.selbar .icon{width:26px;height:26px}
+/* the bar by a selection (canvas/core/select.ts): one surface like the toolbar's islands (chrome.css), its buttons
+   flat inside it; a hairline sets the clear × apart */
+.selbar{display:flex;align-items:center;gap:2px;padding:4px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-box);font-size:13px}
+.selbar .n{margin:0 6px 0 6px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.selbar .btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border:0;border-radius:var(--r-ctl);background:none;box-shadow:none;color:var(--ink-2);font-size:13px;white-space:nowrap}
+.selbar .btn:hover{background:var(--hover);color:var(--ink)}
+.selbar .btn:active{transform:none}
+.selbar .btn:focus-visible,.selbar .icon:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.selbar svg[viewBox="0 0 24 24"]{width:15px;height:15px}
+.selbar .btn svg{color:var(--muted)}
+.selbar .btn:hover svg{color:inherit}
+.selbar .del:hover{color:var(--danger)}
+.selbar .selclear{width:32px;height:32px;margin-left:4px;color:var(--muted);position:relative}
+.selbar .selclear:hover{background:var(--hover);color:var(--ink)}
+.selbar .selclear::before{content:"";position:absolute;left:-4px;top:6px;bottom:6px;border-left:1px solid var(--line)} /* the hairline before it */
+/* a phone: icons only (each button keeps its name as aria-label and the actions their tooltips) */
+@media (max-width:480px){.selbar .btn .label{display:none}.selbar .btn{width:32px;padding:0;justify-content:center}}
 /* drawings in the canvas selection: outlined in the accent, like selected windows */
 #ink .ink-sel,#ink .ink-sel *{stroke:var(--accent);stroke-width:2px;paint-order:stroke;vector-effect:non-scaling-stroke}
 
 /* the right-click menu (canvas/menu.ts): titled sections of icon, label and key caps; looks like the dropdowns */
-.xsel-menu.ctx-menu{min-width:232px;max-height:calc(100vh - 16px);padding:3px 4px 4px} /* tall enough for every section: no scrolling a menu */
+.xsel-menu.ctx-menu{min-width:216px;max-width:min(320px,calc(100vw - 16px));max-height:calc(100vh - 16px);padding:3px 4px 4px} /* tall enough for every section: no scrolling a menu */
 .ctx-group+.ctx-group{margin-top:3px;padding-top:3px;border-top:1px solid var(--line)}
-.ctx-head{padding:5px 10px 2px;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);user-select:none}
-.xsel-item.ctx-item{width:100%;grid-template-columns:16px minmax(0,1fr) auto;column-gap:10px;padding:5px 8px 5px 10px;border:0;background:none;text-align:left;font:inherit;color:inherit}
+.ctx-head{padding:5px 8px 2px;font-size:11px;color:var(--muted);user-select:none}
+.xsel-item.ctx-item{width:100%;grid-template-columns:15px minmax(0,1fr) auto;column-gap:9px;padding:5px 8px;border:0;background:none;text-align:left;font:inherit;color:inherit}
 .ctx-item:hover{background:var(--hover)}
 .ctx-item:focus-visible{outline:none;background:var(--hover);box-shadow:inset 0 0 0 1px var(--focus)}
 .ctx-item .xsel-text{grid-column:2}
 .ctx-icon{grid-column:1;grid-row:1;display:flex;color:var(--ink-2)}
-.xsel-item .ctx-icon svg{width:16px;height:16px;visibility:visible}
+.xsel-item .ctx-icon svg{width:15px;height:15px;visibility:visible}
+/* a canvas color's swatch (canvas/core/view.ts tintSwatch): its edge keeps a color close to --bg visible */
+.tint-swatch{display:block;width:14px;height:14px;border-radius:var(--r-tag);border:1px solid var(--line-2)}
 .ctx-item:hover .ctx-icon,.ctx-item:focus-visible .ctx-icon{color:var(--ink)}
 .ctx-keys{grid-column:3;grid-row:1;display:flex;gap:3px;padding-left:12px}
+.ctx-note{font-size:12px;color:var(--muted)}
 .ctx-keys kbd{min-width:18px;padding:1px 5px;border:0;border-radius:var(--r-tag);background:var(--code);color:var(--muted);text-align:center;line-height:16px}

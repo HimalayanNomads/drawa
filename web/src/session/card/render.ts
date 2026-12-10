@@ -1,11 +1,10 @@
-// Drawing a card from its state: the header (title, model, context use, sub-agents badge), status classes and the
+// Drawing a card from its state: the header (title, model, context use), status classes and the
 // message box's placeholder; and appending to its log, staying pinned to the bottom while you read there.
 import './session'; // entering here still loads the card module first, so sub-agent windows (items/agent.ts) register before cards, as they always have
-import { runningAgents } from '../../items/agent';
 import { copySidTip, installed, title, who } from '../../lib/agents';
 import { sendCombo } from '../../lib/sendkey';
 import type { Session } from '../../types/session';
-import { renderInfo } from './gen';
+import { modelName, renderInfo } from './gen';
 
 /** Header, status classes and composer placeholder from the session's current state. */
 export function renderCard(S: Session) {
@@ -15,31 +14,31 @@ export function renderCard(S: Session) {
   const t = S.card.querySelector<HTMLElement>('.t')!;
   if (!t.isContentEditable) t.textContent = S.title; // being renamed: a busy card re-renders often, don't wipe what you type
   const m = S.card.querySelector<HTMLElement>('.win-h .m')!;
-  const model = S.reportedModel.replace(/^claude-/, '').replace(/^[\w.-]+\//, ''); // opencode reports provider/model
-  m.textContent = installed().length > 1 ? [title(S.backend), model].filter(Boolean).join(' · ') : model; // which agent, once there's a choice
-  const run = runningAgents(S).length,
-    badge = S.card.querySelector<HTMLElement>('.win-h .agents')!;
-  badge.hidden = !run;
-  badge.textContent = String(run);
-  badge.title = `${run} sub-agent${run === 1 ? '' : 's'} running. Click to show ${run === 1 ? 'its window' : 'the next one'}.`;
-  badge.setAttribute('aria-label', badge.title);
-  // The CLI reports an API-equivalent estimate even on a subscription, where it isn't billed: hover only.
-  m.title = !S.cost
-    ? ''
-    : S.backend === 'claude'
-      ? `Estimated API-equivalent cost: $${S.cost.toFixed(2)} (not billed on a Claude subscription)`
-      : `Cost ${who(S.backend)} reports so far: $${S.cost.toFixed(2)}`;
-  const ctx = S.card.querySelector<HTMLElement>('.win-h .ctx')!,
+  // the model is in the picker under the message box; the tab names only the agent, once there's a choice
+  m.textContent = installed().length > 1 ? title(S.backend) : '';
+  const ctx = S.card.querySelector<HTMLElement>('.status .ctx')!,
     pct = S.ctx.max ? Math.min(100, Math.round((S.ctx.used / S.ctx.max) * 100)) : 0;
   ctx.hidden = !S.ctx.used;
   ctx.style.setProperty('--p', `${pct}%`);
   ctx.dataset.level = pct >= 80 ? 'high' : pct >= 60 ? 'mid' : '';
-  ctx.textContent = `${pct}%`;
-  ctx.title = `Context: ${S.ctx.used.toLocaleString()} of ${S.ctx.max.toLocaleString()} tokens used. Click to write /compact (summarizes the conversation to free space).`;
+  ctx.textContent = `${pct}% context`; // named: beside it, the usage rings show percentages too
+  // The CLI reports an API-equivalent estimate even on a subscription, where it isn't billed: hover only, on the
+  // meter because it's always shown (the tab's agent name is empty with one agent installed)
+  const cost = !S.cost
+    ? ''
+    : S.backend === 'claude'
+      ? `\nEstimated API-equivalent cost: $${S.cost.toFixed(2)} (not billed on a Claude subscription)`
+      : `\nCost ${who(S.backend)} reports so far: $${S.cost.toFixed(2)}`;
+  ctx.title = `Context: ${S.ctx.used.toLocaleString()} of ${S.ctx.max.toLocaleString()} tokens used. Click to write /compact (summarizes the conversation to free space).${cost}`;
   const sidBtn = S.card.querySelector<HTMLElement>('.win-h .sidbtn')!;
   sidBtn.hidden = !S.sid;
   if (S.sid) sidBtn.title = copySidTip(S.backend, S.sid);
   renderInfo(S);
+  // the tab no longer names the model, so "Default model" in the picker says which one the process runs
+  const fallback = S.modelSel?.querySelector<HTMLOptionElement>('option[value=""]');
+  const fallbackText = S.reportedModel ? `Default · ${modelName(S)}` : 'Default model';
+  // only on a change: renders run per stream event, and each write re-syncs an open picker's menu
+  if (fallback && fallback.textContent !== fallbackText) fallback.textContent = fallbackText;
   S.log.classList.toggle('busy', S.pending > 0);
   S.log.setAttribute('aria-busy', String(S.pending > 0));
   S.stopBtn.hidden = !busy;

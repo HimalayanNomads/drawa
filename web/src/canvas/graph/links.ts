@@ -7,7 +7,7 @@ import { command } from '../../lib/keys';
 import { persist } from '../../lib/store';
 import { minimalUI, onUIMode } from '../../lib/uimode';
 import { track } from '../core/drag';
-import { byIds, hidden, liveRect, onCanvas, type Rect, shortId } from '../core/items';
+import { byIds, hidden, liveRect, nested, onCanvas, type Rect, shortId } from '../core/items';
 import { changed, onChange, toWorld, world } from '../core/view';
 import '../ink/ink'; // Draw mode first: its keys (Esc, Ctrl+Z while drawing) are handled before an arrow's
 import { strokeRect } from '../ink/inksel';
@@ -87,7 +87,7 @@ function shape(k: ReturnType<typeof curve>) {
 /** Measure first (layout reads), then `write` (DOM writes): so a batch of arrows lays out once, not per arrow. */
 function measure(l: Link) {
   const hide = [l.from, l.to].some(e =>
-    isItem(e) ? e.classList.contains('full') || hidden(e) : !!e.el?.dataset.hiddenIn,
+    isItem(e) ? e.classList.contains('full') || hidden(e) || nested(e) : !!e.el?.dataset.hiddenIn,
   );
   const k = hide ? null : shape(curve(endRect(l.from), endRect(l.to)));
   return () => writeLink(l, k);

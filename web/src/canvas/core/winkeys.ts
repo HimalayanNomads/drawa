@@ -10,6 +10,7 @@ import { menuSection } from './menu';
 import { centerOn } from './placement';
 import { selected, selectOnly } from './select';
 import { rename, toggleCollapse } from './window';
+import { inside, reveal } from './windows';
 
 /** Every item that isn't hidden inside a collapsed group. */
 const visibleItems = () => items().filter(el => !hidden(el));
@@ -38,10 +39,14 @@ function step(dir: 1 | -1) {
   if (!list.length) return;
   const i = list.indexOf(active()!);
   const el = list[i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length];
-  bringToFront(el);
-  if (onCanvas(el)) centerOn(el);
-  else el.scrollIntoView({ block: 'nearest' }); // pinned or floating: already on screen
-  ping(el);
+  if (inside(el))
+    reveal(el); // a tab inside its card: that tab, selected
+  else {
+    bringToFront(el);
+    if (onCanvas(el)) centerOn(el);
+    else el.scrollIntoView({ block: 'nearest' }); // pinned or floating: already on screen
+    ping(el);
+  }
   selectOnly(el); // Delete, the arrows and Ctrl+G act on it
 }
 

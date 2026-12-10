@@ -4,10 +4,10 @@
 // "New terminal" opens one; the modes (terminal and normal, as in Neovim) are in xterm.ts.
 
 import { items, onGone, savedRect } from '../../canvas/core/items';
-import { centerOn, freeSpot } from '../../canvas/core/placement';
+import { centerOn, spotBeside } from '../../canvas/core/placement';
 import { referable } from '../../canvas/core/refs';
 import { removable } from '../../canvas/core/select';
-import { changed, viewCenter } from '../../canvas/core/view';
+import { changed } from '../../canvas/core/view';
 import { makeWindow, removeButton, setTitle, winTitle } from '../../canvas/core/window';
 import { api, post } from '../../lib/api';
 import { onDisconnect } from '../../lib/connection';
@@ -163,14 +163,13 @@ async function start(shell: Shell) {
 
 /** A terminal window. A new one (no `shell`) starts a shell and takes the keyboard; a restored one reattaches. */
 export function terminalWindow(saved: Partial<SavedTerminal> = {}) {
-  const center = viewCenter();
   const { el: item, body } = makeWindow({
     kind: 'terminal',
     cls: 'tnode',
     title: saved.title ?? 'Terminal',
     minW: 240,
     minH: 140,
-    rect: saved.rect ?? freeSpot({ x: center.x - 320, y: center.y - 200, w: 640, h: 400 }),
+    rect: saved.rect ?? spotBeside(null, 640, 400),
     actions: [
       iconButton(
         ICON.expand,

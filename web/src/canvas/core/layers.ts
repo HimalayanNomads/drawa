@@ -1,6 +1,7 @@
 // Layer order: bring forward / send backward / to front / to back, from the right-click menu (canvas/core/menu.ts), the
 // selection bar and ] / [ (with Shift: all the way). Only windows on the canvas take part: pinned and floating ones
 // sit above it anyway. The order is the 'z' key canvas/core/items.ts already saves.
+import { LUCIDE } from '../../lib/dom';
 import { command } from '../../lib/keys';
 import { drawing } from '../ink/ink';
 import { hidden, items, onCanvas, overlaps, rect, restack } from './items';
@@ -53,15 +54,15 @@ const MOVES: [Move, string, string][] = [
 ];
 /** An icon for a layer action. */
 // to front / to back: two sheets, the moving one filled; forward / backward: an arrow past a line
-const sheet = (d: string) => `<svg viewBox="0 0 16 16">${d}</svg>`;
+const sheet = (d: string) => `<svg viewBox="0 0 24 24">${d}</svg>`;
 const ICONS: Record<Move, string> = {
   front: sheet(
-    '<path d="M2.5 5.5h7v7h-7z" stroke-dasharray="1.5 1.5"/><path d="M6.5 2.5h7v7h-7z" fill="currentColor" fill-opacity=".25"/>',
+    '<rect x="3.5" y="9" width="11.5" height="11.5" rx="3" stroke-dasharray="2.5 3"/><rect x="9" y="3.5" width="11.5" height="11.5" rx="3" fill="currentColor" fill-opacity=".25"/>',
   ),
-  forward: sheet('<path d="M8 13V5M5 8l3-3 3 3M3 2.5h10"/>'),
-  backward: sheet('<path d="M8 3v8M5 8l3 3 3-3M3 13.5h10"/>'),
+  forward: sheet('<path d="M12 20V9M7.5 12.5 12 8l4.5 4.5M5 4h14"/>'),
+  backward: sheet('<path d="M12 4v11M7.5 11.5 12 16l4.5-4.5M5 20h14"/>'),
   back: sheet(
-    '<path d="M6.5 2.5h7v7h-7z" stroke-dasharray="1.5 1.5"/><path d="M2.5 5.5h7v7h-7z" fill="currentColor" fill-opacity=".25"/>',
+    '<rect x="9" y="3.5" width="11.5" height="11.5" rx="3" stroke-dasharray="2.5 3"/><rect x="3.5" y="9" width="11.5" height="11.5" rx="3" fill="currentColor" fill-opacity=".25"/>',
   ),
 };
 /** What the layer actions act on: the selection, else the active window. */
@@ -78,9 +79,10 @@ for (const [how, label, key] of MOVES)
 const barBtn = selectionAction(
   'Layer',
   'Bring forward or send back (] / [, with Shift: all the way)',
+  LUCIDE.layers,
   () => {
     const r = barBtn.getBoundingClientRect();
-    openMenu(selected(), r.left, r.bottom + 4, 'Layer');
+    openMenu(selected(), r.left, r.bottom + 4, ['Layer']);
   },
   els => els.some(stacked),
 );

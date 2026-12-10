@@ -27,6 +27,8 @@ const KEY = () => `drawa:canvas:${project.root}`;
 
 let ready = false,
   restoring = false; // saving before or during restore would drop whatever isn't loaded yet
+/** The saved layout is being loaded: what's made now isn't new to the user (placement doesn't move the view). */
+export const loading = () => restoring;
 let held = false; // the saved layout couldn't be read: saving would replace it with an empty one, so wait for the user
 const cache = new Map<string, string | undefined>(); // each slice's JSON as last saved (and slices nobody here owns)
 // slices whose loader failed: their saved JSON is written back as it was until the owner's state changes

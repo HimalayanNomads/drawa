@@ -36,6 +36,34 @@ func TestClaudeUnsend(t *testing.T) {
 	}
 }
 
+// StopTask writes stop_task for the task's id, and passes on the CLI's refusal.
+func TestClaudeStopTask(t *testing.T) {
+	for _, refusal := range []string{"", "no such task"} {
+		r, w := io.Pipe()
+		c := &claude{stdin: w}
+		go func() {
+			line, _ := bufio.NewReader(r).ReadBytes('\n')
+			var req struct {
+				RequestID string `json:"request_id"`
+				Request   map[string]any
+			}
+			json.Unmarshal(line, &req)
+			if req.Request["subtype"] != "stop_task" || req.Request["task_id"] != "af7652" {
+				t.Errorf("wrote %s", line)
+			}
+			resp := map[string]any{"subtype": "success", "request_id": req.RequestID, "response": map[string]any{}}
+			if refusal != "" {
+				resp = map[string]any{"subtype": "error", "request_id": req.RequestID, "error": refusal}
+			}
+			b, _ := json.Marshal(map[string]any{"type": "control_response", "response": resp})
+			c.answered(string(b))
+		}()
+		if err := c.StopTask("af7652"); (err != nil) != (refusal != "") {
+			t.Errorf("StopTask with refusal %q: %v", refusal, err)
+		}
+	}
+}
+
 // An untrusted clone's card and one-shot calls start with the user's settings only.
 func TestUntrustedArgv(t *testing.T) {
 	cloned, trusted := config.Cloned, config.Trusted

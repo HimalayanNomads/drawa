@@ -1,7 +1,7 @@
 // History: Claude Code's saved transcripts for this folder. Opening one puts its card (and its graph) on the canvas.
 
 import { bulk, type Rect } from '../../canvas/core/items';
-import { centerOn } from '../../canvas/core/placement';
+import { centerOn, rebuilding } from '../../canvas/core/placement';
 import { dropSession, redraw } from '../../canvas/graph/graph';
 import { clearInk } from '../../canvas/ink/stroke';
 import { agentsStopped, dropAgents } from '../../items/agent';
@@ -199,14 +199,18 @@ export async function resume(
  *  streaming shows from its next message on; replaying the live buffer's open message too would need the server to
  *  send it along. A message completed during the fetch can show twice. */
 export async function reload(S: Session) {
-  if (!S.sid) return;
-  dropSession(S);
-  dropPlans(S);
-  dropAgents(S);
-  clearInk(S.log);
-  Object.assign(S, { blocks: {}, tools: {} });
-  const asks = [...S.log.querySelectorAll('.ask:not(.done)')]; // still waiting on you: not in the transcript
-  await fill(S, api(sessionPath(S.sid, S.backend)), false, asks);
+  const sid = S.sid;
+  if (!sid) return;
+  // its windows are made again from the spots kept here, exactly where they are now, not re-slotted in the lane
+  await rebuilding(S.card, async () => {
+    dropSession(S);
+    dropPlans(S);
+    dropAgents(S);
+    clearInk(S.log);
+    Object.assign(S, { blocks: {}, tools: {} });
+    const asks = [...S.log.querySelectorAll('.ask:not(.done)')]; // still waiting on you: not in the transcript
+    await fill(S, api(sessionPath(sid, S.backend)), false, asks);
+  });
   redraw();
 }
 

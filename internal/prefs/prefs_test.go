@@ -87,8 +87,15 @@ func TestSet(t *testing.T) {
 	if got, err := Set(map[string]any{"theme": "dark", "darkScheme": "rose-pine-moon"}); err != nil || got["theme"] != "dark" || got["darkScheme"] != "rose-pine-moon" || got["ui"] != "minimal" {
 		t.Fatalf("Set theme = %v, %v", got, err)
 	}
+	if got, err := Set(map[string]any{"canvasBg": "grid"}); err != nil || got["canvasBg"] != "grid" {
+		t.Fatalf("Set canvasBg = %v, %v", got, err)
+	}
+	if got, err := Set(map[string]any{"canvasTint": "sage"}); err != nil || got["canvasTint"] != "sage" {
+		t.Fatalf("Set canvasTint = %v, %v", got, err)
+	}
 	for _, bad := range []map[string]any{{"ui": "tiny"}, {"ui": 1}, {"nope": "full"}, {"ui": "full", "nope": "x"},
-		{"theme": "auto"}, {"lightScheme": "../x"}, {"darkScheme": "Rose Pine"}, {"darkScheme": ""}} {
+		{"theme": "auto"}, {"lightScheme": "../x"}, {"darkScheme": "Rose Pine"}, {"darkScheme": ""},
+		{"canvasBg": "lines"}, {"canvasBg": ""}, {"canvasTint": "#ff0000"}, {"canvasTint": ""}} {
 		if _, err := Set(bad); !errors.Is(err, ErrInvalid) {
 			t.Errorf("Set(%v) = %v, want ErrInvalid", bad, err)
 		}

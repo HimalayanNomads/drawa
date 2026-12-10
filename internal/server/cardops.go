@@ -16,7 +16,10 @@ import (
 // ARNs with / and @); they end up on its command line, so nothing starting with - (it would read as an option).
 var modelRe = regexp.MustCompile(`^[\w.\[\]/@][\w.\[\]:/@-]{0,199}$`)
 
-// handleCardOp is the per-card operations: send a message (or take back a queued one), answer an approval, change mode, answer a canvas
+// taskRe: a background task's id as the CLI makes them ("a3f9…" for an agent, "b4wpo0eg6" for a shell).
+var taskRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
+// handleCardOp is the per-card operations: send a message (or take back a queued one), stop a background task, answer an approval, change mode, answer a canvas
 // call, interrupt, or close. live.Mu only guards the Registry map itself (live.Start spawns outside it, so two
 // concurrent /api/send calls for a new card still start one process); once a *Live is in hand, every card's I/O
 // runs unlocked from every other card's, and its backend serializes writes to that one card's process.
@@ -111,6 +114,28 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 			}
 		}
 		sendJSON(w, map[string]any{"cancelled": cancelled}, 200)
+		return
+
+	case "/api/stoptask":
+		// stop one background agent by the task id the CLI gave it (task_started); its end comes down the stream
+		id := str(body["task_id"])
+		if !taskRe.MatchString(id) {
+			http.Error(w, "", 400)
+			return
+		}
+		if lv == nil || !lv.Alive() {
+			sendJSON(w, map[string]any{"error": "not running"}, 409)
+			return
+		}
+		if can, err := lv.StopTask(id); !can || err != nil {
+			msg := "this agent can't stop a task"
+			if err != nil {
+				msg = err.Error()
+			}
+			sendJSON(w, map[string]any{"error": msg}, 502)
+			return
+		}
+		sendJSON(w, map[string]any{"ok": true}, 200)
 		return
 
 	case "/api/respond":

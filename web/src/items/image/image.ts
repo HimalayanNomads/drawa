@@ -10,6 +10,7 @@ import { persist, each } from '../../lib/store';
 import { getBlob, putBlob, dropBlob, base64 } from '../../lib/blobs';
 import { items, rect, savedRect, type Rect } from '../../canvas/core/items';
 import { toWorld, viewCenter, changed } from '../../canvas/core/view';
+import { W } from '../../canvas/core/placegeom';
 import { spotAt } from '../../canvas/core/placement';
 import { makeWindow, winTitle, removeButton } from '../../canvas/core/window';
 import { onReconnect } from '../../lib/connection';
@@ -245,7 +246,7 @@ addEventListener('drop', e => {
 /* ---------- Claude, saving, sending ---------- */
 creatable('image', {
   needs: 'path',
-  size: () => ({ w: 480, h: 360 }),
+  size: () => ({ w: W.L, h: 352 }),
   create: async (a, r) => {
     // the server already stored Claude's file (a.image is its key); addImage scales it to what Claude can take back,
     // storing that copy (the same key when no scaling was needed)

@@ -2,19 +2,20 @@
 // Boot: wire the toolbar and panels, restore the canvas, load history + files.
 // Features register themselves on import (saved-layout slices, referable kinds); the imports below are the app.
 import './lib/fonts'; // applies the saved font choice right away
-import './lib/theme';
+import { isDark, toggleTheme } from './lib/theme';
+import { type Prefs, setPrefs } from './lib/prefs';
 import './lib/uimode'; // full or minimal interface, from your settings file (lib/prefs.ts)
-import './lib/settings'; // the toolbar's Settings panel
+import { setSettingsOpen } from './lib/settings'; // the Settings panel, opened from the ☰ menu
 import { symbolsOn } from './lib/symbols'; // code symbols for Ctrl+K and diffs; its Settings control asks the server whether ctags is there
 import './lib/tooltip'; // the app's own tooltips for every title="…"
 import './lib/update'; // checks GitHub for a newer release and offers to install it
 import { api } from './lib/api';
-import { $, make, ICON, project, typing, pressed } from './lib/dom';
+import { $, LUCIDE, project, typing, pressed } from './lib/dom';
 import { command } from './lib/keys';
-import { showTip } from './lib/help';
+import { showHelp, showTip } from './lib/help';
 import { persist, restore, saveSoon } from './lib/store';
 import { onReconnect } from './lib/connection';
-import { apply, zoomAt, onChange, stage, view as camera } from './canvas/core/view';
+import { apply, zoomAt, onChange, stage, TINTS, view as camera } from './canvas/core/view';
 import { fit } from './canvas/core/placement';
 import { edgeGrip } from './canvas/core/drag';
 import { rect, items } from './canvas/core/items';
@@ -38,13 +39,17 @@ import './items/group/group'; // Ctrl+G groups the selected windows into a frame
 import './items/preview/preview'; // Ctrl+K opens project files in windows
 import { newTerminal } from './items/terminal/terminal'; // Ctrl+` opens a shell in a window
 import { openFinder } from './canvas/core/find';
-import { menuSection } from './canvas/core/menu'; // the right-click menu: a window's tab, the empty canvas
+import { menuSection, openMenu } from './canvas/core/menu'; // the right-click menu: a window's tab, the empty canvas; the ☰ menu
 import './canvas/core/winkeys'; // W steps through windows, M collapses, Shift+F full view...
 import './canvas/core/layers'; // bring forward / send back: the tab's right-click menu, the selection bar, ] / [
-import { openGit } from './items/git/git';
+import './canvas/core/tidy'; // Tidy lane: re-flow a card's windows into a column on demand
+import './canvas/core/windowsload'; // a card's windows as saved: which are inside it, the tab it shows
+import './canvas/core/cardtabs'; // the tabs inside a card: the windows pulled into it
+import { toggleGit } from './items/git/git';
 import { openGitHub } from './items/github/github';
 import { loadTree, closeInspector, showTab } from './panels/files';
 import { reloadFiles, wordFileFind } from './panels/filefind';
+import { loadWindowsPane } from './panels/windowspane';
 import { cards, cur, newSession, meta, cycleCards, nothingToWorkIn } from './session/card/session';
 import { attach } from './session/card/live';
 import { refreshModels, seedInfo } from './session/card/gen';
@@ -55,52 +60,59 @@ import { agentsReady, installed, lastAgent, setLastAgent, title, blurb, chooser 
 
 const inspector = $('#inspector');
 const HISTORY_KEYS = '$mod+Shift+h',
-  FILES_KEYS = '$mod+Shift+e';
+  FILES_KEYS = '$mod+Shift+e',
+  SETTINGS_KEYS = '$mod+Comma', // the physical key, as editors bind it
+  WINDOWS_KEYS = 'Alt+KeyW'; // the physical key: on a Mac, Alt+W types ∑
 drawerPane(DrawerPane.History, {
   title: 'History',
-  button: '#btn-history',
   keys: HISTORY_KEYS,
   search: '#sessfind',
   load: loadSessions,
 });
 drawerPane(DrawerPane.Files, {
   title: 'Files',
-  button: '#btn-files',
   keys: FILES_KEYS,
   search: '#filefind',
   load: reloadFiles,
   opening: wordFileFind,
 });
+drawerPane(DrawerPane.Windows, {
+  title: 'Windows & Agents',
+  button: '#btn-windows',
+  keys: WINDOWS_KEYS,
+  search: '#winfind',
+  load: loadWindowsPane,
+});
 
 $('#btn-new').onclick = () => newSession();
 
-// Phones: the toolbar's tail folds into a ⋯ menu rather than scrolling off the edge. The wrapper is display:contents
-// on wider screens (chrome.css), so the buttons sit in the bar as before.
-const more = make('button', 'btn'),
-  tail = make('div');
-more.id = 'btn-more';
-tail.id = 'bar-more';
-more.innerHTML = ICON.more;
-more.title = 'More';
-more.setAttribute('aria-label', 'More');
-more.setAttribute('aria-controls', 'bar-more');
-/** Open or close the toolbar's overflow menu. */
-const showMore = (open: boolean) => {
-  tail.classList.toggle('open', open);
-  more.setAttribute('aria-expanded', String(open));
-};
-showMore(false);
-tail.append(
-  ...['#btn-scratch', '#btn-term', '#btn-git', '#btn-history', '#btn-files', '#btn-theme', '#btn-settings'].map(
-    selector => $(selector),
-  ),
+// The ☰ menu, top left: what's used now and then (the tools you reach for often are the islands' buttons). Its rows
+// are a menu section only this button asks for, so it gets the right-click menu's keys and look.
+const menuButton = $('#btn-menu');
+// the canvas's background pattern and color live in Settings (canvas/core/view.ts owns those controls); Ctrl+K
+// switches them too. Set once, so they stay out of the menu.
+const BACKGROUNDS: Record<Prefs['canvasBg'], string> = { dots: 'Dots', grid: 'Grid', plain: 'Plain' };
+const backgrounds = Object.keys(BACKGROUNDS) as Prefs['canvasBg'][];
+for (const canvasBg of backgrounds)
+  command({ label: `Canvas background: ${BACKGROUNDS[canvasBg]}`, group: 'Canvas', run: () => setPrefs({ canvasBg }) });
+const tints = Object.keys(TINTS) as Prefs['canvasTint'][];
+for (const canvasTint of tints)
+  command({ label: `Canvas color: ${TINTS[canvasTint]}`, group: 'Canvas', run: () => setPrefs({ canvasTint }) });
+menuSection(
+  '',
+  () => [
+    { label: 'History', icon: LUCIDE.history, keys: HISTORY_KEYS, run: () => toggleDrawer(DrawerPane.History) },
+    { label: 'Files', icon: LUCIDE.files, keys: FILES_KEYS, run: () => toggleDrawer(DrawerPane.Files) },
+    { label: isDark() ? 'Light mode' : 'Dark mode', icon: isDark() ? LUCIDE.sun : LUCIDE.moon, run: toggleTheme },
+    { label: 'Settings', icon: LUCIDE.settings, keys: SETTINGS_KEYS, run: () => setSettingsOpen(true) },
+    { label: 'Keyboard shortcuts', icon: LUCIDE.help, keys: '?', run: showHelp },
+  ],
+  true,
 );
-$('#bar').append(more, tail);
-more.onclick = () => showMore(!tail.classList.contains('open'));
-tail.addEventListener('click', () => showMore(false)); // picking one closes the menu
-addEventListener('pointerdown', e => {
-  if (!more.contains(e.target as Node) && !tail.contains(e.target as Node)) showMore(false);
-});
+menuButton.onclick = () => {
+  const box = menuButton.getBoundingClientRect();
+  openMenu([], box.left, box.bottom + 6, [''], menuButton);
+};
 
 /** New session ▾: which agent a new card runs. The button itself (and N) starts the last one picked; with only one
  *  agent installed there's nothing to pick, so no chevron. */
@@ -130,7 +142,7 @@ function newSessionMenu() {
 }
 $('#btn-scratch').onclick = () => docWindow({ edit: true });
 $('#btn-term').onclick = () => void newTerminal();
-$('#btn-git').onclick = () => openGit();
+$('#btn-git').onclick = () => toggleGit();
 $('#iclose').onclick = closeInspector;
 for (const tab of document.querySelectorAll('.seg [data-r]')) pressed(tab, tab.classList.contains('on'));
 for (const b of document.querySelectorAll<HTMLElement>('[data-r]'))
@@ -157,9 +169,17 @@ const PAN: Record<string, [number, number]> = {
 const ZOOM: Record<string, number> = { '+': 1.25, '=': 1.25, '-': 1 / 1.25 };
 let lastDown: EventTarget | null = null;
 /** Fit the view to the selection, or to everything when nothing is selected. */
+// with nothing selected, Shift+2 zooms to the window you last clicked in (a click in a window doesn't select it)
+let clicked: HTMLElement | null = null;
+addEventListener(
+  'pointerdown',
+  e => (clicked = (e.target as Element).closest?.<HTMLElement>('#world .item') ?? null),
+  true,
+);
 const fitSelection = () => {
-  const s = selected();
-  fit(true, s.length ? s.map(rect) : undefined);
+  const s = selected(),
+    target = s.length ? s : clicked?.isConnected ? [clicked] : [];
+  fit(true, target.length ? target.map(rect) : undefined);
 };
 /** Outside Draw mode, whose keys these are (P/A/E/T and 7/5/0/8 pick its tools, canvas/ink/ink.ts). */
 const notDrawing = () => !drawing;
@@ -237,8 +257,22 @@ for (const c of [
     tip: '`S` opens a scratchpad for Markdown, code and diagrams',
   },
   { label: 'Insert picture', keys: ['Digit9'], when: notDrawing, run: () => pickImage.click() },
-  { label: 'Git', keys: ['g'], when: notDrawing, run: () => openGit(), tip: '`G` opens Git: changes, commit and push' },
+  {
+    label: 'Git',
+    keys: ['g'],
+    when: notDrawing,
+    run: () => toggleGit(),
+    tip: '`G` opens Git (pinned to the side) and closes it again: changes, commit and push',
+  },
   { label: 'GitHub', keys: ['Shift+g'], run: () => openGitHub() },
+  {
+    label: 'Settings',
+    keys: [SETTINGS_KEYS],
+    anywhere: true,
+    when: noDialog,
+    run: () => setSettingsOpen(true),
+    tip: '`Ctrl+,` opens Settings',
+  },
   {
     label: 'History',
     keys: [HISTORY_KEYS],
@@ -255,23 +289,28 @@ for (const c of [
     run: () => toggleDrawer(DrawerPane.Files),
     tip: '`Ctrl+Shift+E` opens the project files: search them by name, or code symbols',
   },
+  {
+    label: 'Windows & Agents',
+    keys: [WINDOWS_KEYS],
+    anywhere: true, // from a message box too, where the focus usually is (a Mac's ∑ is given up for it)
+    when: noDialog,
+    run: () => toggleDrawer(DrawerPane.Windows),
+    tip: "`Alt+W` lists every card's windows and agents: jump to one, pull it into its card or pop it out",
+  },
 ])
   command({ ...c, group: 'Items' });
 /** A toolbar button's icon, for the right-click menu's New and Open sections. */
 // the right-click menu's New and Open sections (canvas/core/menu.ts), with the toolbar's own icons
 const iconOf = (sel: string) => $(sel).querySelector('svg')?.outerHTML;
-const NOTE = '<svg viewBox="0 0 16 16"><path d="M2.5 2.5h11v7l-4 4h-7zM13.5 9.5h-4v4"/></svg>';
-const PR =
-  '<svg viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.5"/><circle cx="4" cy="12.5" r="1.5"/><circle cx="12" cy="12.5" r="1.5"/><path d="M4 5v6M12 11V6.5a2 2 0 0 0-2-2H7.5M9 3 7.5 4.5 9 6"/></svg>';
 menuSection('New', () => [
-  { label: 'Session', icon: ICON.plus, keys: 'N', run: () => newSession() },
-  { label: 'Sticky note', icon: NOTE, keys: 'T', run: noteHere },
+  { label: 'Session', icon: iconOf('#btn-new'), keys: 'N', run: () => newSession() },
+  { label: 'Sticky note', icon: LUCIDE.note, keys: 'T', run: noteHere },
   { label: 'Scratchpad', icon: iconOf('#btn-scratch'), keys: 'S', run: () => docWindow({ edit: true }) },
   { label: 'Terminal', icon: iconOf('#btn-term'), keys: 'Ctrl+`', run: () => void newTerminal() },
 ]);
 menuSection('Open', () => [
-  { label: 'Git', icon: iconOf('#btn-git'), keys: 'G', run: () => openGit() },
-  { label: 'GitHub', icon: PR, keys: 'Shift+G', run: () => openGitHub() },
+  { label: 'Git', icon: iconOf('#btn-git'), keys: 'G', run: () => toggleGit() },
+  { label: 'GitHub', icon: LUCIDE.pr, keys: 'Shift+G', run: () => openGitHub() },
   {
     label: symbolsOn() ? 'Search files & symbols' : 'Search files & windows',
     icon: iconOf('#btn-find'),
@@ -294,7 +333,7 @@ addEventListener(
   true,
 );
 /** Is this a key from a hardware keyboard (not an on-screen keyboard or an IME)? */
-// a key pressed outside a field means a hardware keyboard (an iPad's, say): show the tools' key hints even on touch.
+// a key pressed outside a field means a hardware keyboard (an iPad's, say): show the launch tips even on touch.
 // On-screen keyboards and IMEs send 'Unidentified'/'Process' or composing events, which aren't one
 const keyboard = (e: KeyboardEvent) => {
   if (e.isComposing || e.key === 'Unidentified' || e.key === 'Process') return;
@@ -306,18 +345,9 @@ const keyboard = (e: KeyboardEvent) => {
 addEventListener('keydown', keyboard, true);
 // Esc backs out one layer: this registers after everything else's Esc, so anything nearer (Draw mode, full view, the
 // selection, Settings) takes it first, and a field, menu or dialog with focus before any of them
-/** The open toolbar menu, side panel or drawer, nearest first, and how to close it. */
+/** The open side panel or drawer, nearest first, and how to close it. */
 const closable = (): (() => void) | undefined =>
-  tail.classList.contains('open')
-    ? () => {
-        showMore(false);
-        more.focus();
-      }
-    : !inspector.hidden
-      ? closeInspector
-      : drawerOpen()
-        ? closeDrawer
-        : undefined;
+  !inspector.hidden ? closeInspector : drawerOpen() ? closeDrawer : undefined;
 command({
   label: 'Close the menu or side panel',
   group: 'Canvas',
@@ -332,18 +362,24 @@ pickImage.onchange = () => {
   pickImage.value = '';
 };
 
-// The hint teaches pan/zoom once, then gets out of the way.
-const hint = $('#hint');
-/** Hide the empty-canvas hint once you start using the canvas. */
-const dismiss = () => hint.classList.add('gone');
+// The hint teaches pan/zoom on the first launch in this browser, then gets out of the way; after that the launch tips
+// (lib/help.ts) do the teaching.
+const HINT_KEY = 'drawa:hint-seen',
+  hint = $('#hint');
+if (localStorage.getItem(HINT_KEY)) hint.remove();
+/** Hide the empty-canvas hint once you start using the canvas; seen only if it was on screen (narrow screens, full
+ *  view and a pinned sidebar hide it), so it comes back on a launch where it can be. */
+let tipWaits = false; // the launch tip waits for the hint: shown under it, it would count as seen unread
+const dismiss = () => {
+  if (hint.classList.contains('gone')) return;
+  if (hint.isConnected && hint.checkVisibility()) localStorage.setItem(HINT_KEY, '1');
+  hint.classList.add('gone');
+  if (tipWaits) showTip();
+  tipWaits = false;
+};
 stage.addEventListener('wheel', dismiss, { once: true });
-stage.addEventListener(
-  'pointerdown',
-  e => {
-    if (e.target === stage) dismiss();
-  },
-  { once: true },
-);
+// capture: the canvas's own press handler (select.ts) stops the event before a bubbling listener would see it
+stage.addEventListener('pointerdown', dismiss, { once: true, capture: true });
 setTimeout(dismiss, 12000);
 
 /* ---------- boot ---------- */
@@ -351,7 +387,7 @@ project.root = (await api<{ root: string }>('info')).root;
 project.name = project.root.split('/').pop() || project.root;
 document.title = `${project.name} · Drawa`;
 $('#pname').textContent = project.name;
-$('#ppath').textContent = project.root;
+$('.brand').title = project.root; // the path: in the name's tooltip, the island stays small
 
 // Models and skills / slash commands come from Claude itself (slow the first time: the server asks a fresh process).
 api<typeof meta>('meta')
@@ -378,4 +414,5 @@ onReconnect(() => {
 loadTree();
 loadSessions();
 cur?.ta.focus({ preventScroll: true });
-showTip();
+if (hint.isConnected && !hint.classList.contains('gone') && hint.checkVisibility()) tipWaits = true;
+else showTip();

@@ -1,7 +1,6 @@
 // Messages the CLI adds to a conversation itself, not typed by you: a skill's instructions, and an agent's report to
 // this session. Both fold into a quiet row whose Markdown renders only when opened.
 
-import { refIcon } from '../../canvas/core/refs';
 import { agentTitle } from '../../items/agent';
 import { make } from '../../lib/dom';
 import { enhance, md } from '../../lib/markdown';
@@ -36,25 +35,21 @@ const HANDOFF =
 const reports = new WeakMap<Element, string>();
 
 /** An agent's message to this session, usually its final report in the harness's hand-back frame: shown as the report
- *  itself under who sent it. Returns false when `text` isn't one. `live`: arriving now, so it opens. `meta`: the CLI
+ *  itself under who sent it, folded (reports run long; its row opens it). Returns false when `text` isn't one. `meta`: the CLI
  *  flagged it isMeta; without that (the live echo of a queued hand-back has no flag) only one of our agents counts,
  *  so a typed look-alike stays a plain bubble. */
-export function handoff(S: Session, text: string, live: boolean, meta = true) {
+export function handoff(S: Session, text: string, meta = true) {
   const h = HANDOFF.exec(text);
   if (!h) return false;
   const [, from, inner] = h,
     title = agentTitle(from),
     body = report(inner);
   if (!meta && !title) return false;
-  const d = appendToLog(
-    S,
-    toolRow('handoff', title ? `Report from the "${title}" agent` : `Message from agent ${from.slice(0, 8)}`),
-  );
-  d.dataset.kind = 'agent'; // colored like the agent's window, chip and Ctrl+K row
-  d.querySelector('summary b')!.setAttribute('data-glyph', refIcon('agent'));
+  // a row like a tool call's: what it is, then who sent it
+  const d = appendToLog(S, toolRow('handoff', title ? 'Report' : 'Message'));
+  d.querySelector('summary .arg')!.textContent = title ?? `agent ${from.slice(0, 8)}`;
   reports.set(d, body);
   onOpen(d, body);
-  d.open = live; // a report arriving now is worth reading; replayed ones stay folded (and unrendered)
   return true;
 }
 /** The report a hand-back row shows, rendered or not (for passing the conversation on as context). */

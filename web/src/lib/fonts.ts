@@ -1,4 +1,4 @@
-// Global fonts: interface (--sans) and code (--mono), chosen in the toolbar's Settings panel. Remembered per browser.
+// Global fonts: interface (--sans) and code (--mono), chosen in the Settings panel (the ☰ menu). Remembered per browser.
 import { $ } from './dom';
 import { enhance } from './select';
 

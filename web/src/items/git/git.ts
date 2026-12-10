@@ -2,7 +2,9 @@
 // and the pull request for this branch. Repos in the project's subfolders get a group each (gitrepo.ts draws one
 // repo). One per canvas; it refreshes itself every few seconds while it's open and expanded.
 
+import { docked, toggleDock } from '../../canvas/core/dock';
 import { type Rect, savedRect, watched } from '../../canvas/core/items';
+import { W } from '../../canvas/core/placegeom';
 import { centerOn, spotBeside } from '../../canvas/core/placement';
 import { referable } from '../../canvas/core/refs';
 import { changed } from '../../canvas/core/view';
@@ -51,12 +53,41 @@ let win:
 const FAST = 4000,
   SLOW = 30_000; // git status polling: FAST after a change, doubling up to SLOW while nothing changes
 
+// whether Git last closed pinned to the sidebar, per browser: it opens the way you left it (pinned the first time)
+const PINNED_KEY = 'drawa:git:pinned';
+/** Close the Git window, remembering whether it was pinned. */
+function closeGit() {
+  if (!win) return;
+  try {
+    localStorage.setItem(PINNED_KEY, docked(win.el) ? '1' : '0');
+  } catch {}
+  clearInterval(win.gh);
+  clearTimeout(win.poll);
+  win.stop.abort();
+  forget(win.el);
+  win.el.remove();
+  win = undefined;
+  changed();
+}
+/** The toolbar's Git button and G: open Git (pinned unless you last closed it unpinned), close it when you can see
+ *  it, or bring it into view when it's open somewhere you can't. */
+export function toggleGit() {
+  if (win) return void (watched(win.el) ? closeGit() : openGit());
+  let pinned = true;
+  try {
+    pinned = localStorage.getItem(PINNED_KEY) !== '0';
+  } catch {}
+  // pinned, it goes to the sidebar: centring it on the canvas first would throw away your zoom and place
+  const el = openGit(undefined, !pinned);
+  if (pinned) toggleDock(el);
+}
+
 /** Open (or bring into view) the Git window. */
-export function openGit(r?: Rect) {
+export function openGit(r?: Rect, center = !r): HTMLElement {
   if (win) {
     centerOn(win.el);
     ping(win.el);
-    return;
+    return win.el;
   }
   const meta = make('span', 'm');
   const again = iconButton(ICON.reload, '', () => reload(), 'grefresh');
@@ -66,24 +97,11 @@ export function openGit(r?: Rect) {
     title: 'git',
     minW: 300,
     minH: 200,
-    rect: r ?? spotBeside(null, 380, 520),
+    rect: r ?? spotBeside(null, W.M, 528),
     actions: [
       again,
       iconButton(GH_ICON, 'GitHub: pull requests and issues (Shift+G)', () => openGitHub()),
-      iconButton(
-        ICON.x,
-        'Close',
-        () => {
-          clearInterval(win!.gh);
-          clearTimeout(win!.poll);
-          win!.stop.abort();
-          forget(el);
-          el.remove();
-          win = undefined;
-          changed();
-        },
-        'closebtn',
-      ),
+      iconButton(ICON.x, 'Close', () => closeGit(), 'closebtn'),
     ],
   });
   el.dataset.id = 'git'; // one per project: arrows and pins find it again after a reload
@@ -160,8 +178,9 @@ export function openGit(r?: Rect) {
   stale(false);
   refresh();
   win.poll = setTimeout(tick, FAST);
-  if (!r) centerOn(el); // a free spot can be off-screen: bring the new window into view
+  if (center) centerOn(el); // a free spot can be off-screen: bring the new window into view
   changed();
+  return el;
 }
 
 /** A line above the lists for what isn't one repo's: the status couldn't be read, git init failed. */

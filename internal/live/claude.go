@@ -36,7 +36,7 @@ func init() {
 	Register("claude", Kind{
 		Bin: "claude", Label: "claude (Claude Code CLI)", Install: "install it: https://claude.com/claude-code", Title: "Claude Code",
 		Blurb: "Your Claude subscription, through the claude CLI", Resume: "claude --resume",
-		Modes: config.Modes, Sid: config.UUIDRe, Unsend: true,
+		Modes: config.Modes, Sid: config.UUIDRe, Unsend: true, Stop: true,
 		Spawn: spawnClaude, Meta: claudeMeta, History: claudeHistory{}, OneShot: claudeOneShot,
 	})
 }
@@ -188,6 +188,19 @@ func (c *claude) Send(content any, id string) error {
 // Unsend takes a message back out of the CLI's queue, if Claude hasn't read it yet: it reads queued messages at
 // the end of a turn, or between tool calls.
 func (c *claude) Unsend(id string) (bool, error) {
+	got, err := c.request(map[string]any{"subtype": "cancel_async_message", "message_uuid": id})
+	return got["cancelled"] == true, err
+}
+
+// StopTask stops one background task (stop_task, what the CLI's own task list sends): the CLI then reports it with a
+// task_notification whose status is "stopped".
+func (c *claude) StopTask(id string) error {
+	_, err := c.request(map[string]any{"subtype": "stop_task", "task_id": id})
+	return err
+}
+
+// request sends a control request and waits for its control_response: the response's payload, or its error.
+func (c *claude) request(req map[string]any) (map[string]any, error) {
 	rid := requestID()
 	ch := make(chan map[string]any, 1)
 	c.waitMu.Lock()
@@ -197,26 +210,22 @@ func (c *claude) Unsend(id string) (bool, error) {
 	c.waits[rid] = ch
 	c.waitMu.Unlock()
 	defer func() { c.waitMu.Lock(); delete(c.waits, rid); c.waitMu.Unlock() }()
-	err := c.write(map[string]any{
-		"type": "control_request", "request_id": rid,
-		"request": map[string]any{"subtype": "cancel_async_message", "message_uuid": id},
-	})
-	if err != nil {
-		return false, err
+	if err := c.write(map[string]any{"type": "control_request", "request_id": rid, "request": req}); err != nil {
+		return nil, err
 	}
 	select {
 	case r := <-ch:
 		if e, _ := r["error"].(string); e != "" {
-			return false, fmt.Errorf("%s", e)
+			return nil, fmt.Errorf("%s", e)
 		}
 		got, _ := r["response"].(map[string]any)
-		return got["cancelled"] == true, nil
+		return got, nil
 	case <-time.After(5 * time.Second): // an older CLI that doesn't know the request may never answer
-		return false, fmt.Errorf("no answer")
+		return nil, fmt.Errorf("no answer")
 	}
 }
 
-// answered hands a control_response to the Unsend waiting for it.
+// answered hands a control_response to the request waiting for it.
 func (c *claude) answered(line string) {
 	var d struct{ Response map[string]any }
 	if json.Unmarshal([]byte(line), &d) != nil || d.Response == nil {

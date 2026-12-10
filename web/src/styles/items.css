@@ -1,9 +1,7 @@
 /* What each kind of canvas item puts inside its window (the window itself is window.css), plus the two
    items that aren't windows: file nodes and text notes. */
 
-/* tab glyphs, in the kind's color */
 .tnode>.win-h .t,.tnode>.win-h .m,.lnode>.win-h .t,.lnode>.win-h .m{font:500 11.5px var(--mono)}
-.tnode>.win-h .t{color:var(--run)}
 
 /* terminal: the commands a session ran, newest first */
 .cmds-list{flex:1;min-height:0;overflow:auto;padding:4px 0;font:12px/1.5 var(--mono)}
@@ -32,10 +30,8 @@
 
 /* snippet: terminal output pulled out onto the canvas */
 .xnode[data-type=code]>.win-h .t::before{content:"</>";font-size:10.5px}
-.xnode[data-type=code]{--kind:var(--edit)}
 .xnode[data-type=text]>.win-h .t::before{content:"\00B6"}
-.xnode[data-type=text]{--kind:var(--ink-2)}
-.xnode[data-type=text]>.win-h .t{font:600 12.5px var(--sans)}
+.xnode[data-type=text]>.win-h .t{font:500 12px var(--sans)}
 .xnode[data-type=text] .xnode-b{font:13.5px/1.55 var(--sans);color:var(--ink);background:var(--bg)}
 .xnode-b code,.xnode-b code.hljs{display:block;font:inherit;white-space:inherit;background:none;padding:0}
 .xnode>.win-h .t{font:500 11.5px var(--mono);font-variant-ligatures:none}
@@ -49,7 +45,7 @@
 .gnode>.win-h .t,.gnode>.win-h .m{font:500 11.5px var(--mono)}
 .glist{flex:1;min-height:0;overflow:auto;padding:4px 0 8px}
 .gsec{position:sticky;top:0;z-index:var(--z-sticky);display:flex;align-items:center;gap:8px;padding:8px 8px 4px 12px;background:var(--bg);font-size:12px}
-.gsec b{font-weight:600}.gsec .n{color:var(--muted);font:11.5px var(--mono);margin-right:auto}
+.gsec b{font-weight:500}.gsec .n{color:var(--muted);font:11.5px var(--mono);margin-right:auto}
 .gsec .btn{height:24px;padding:0 8px;font-size:11.5px}
 .grow{display:flex;align-items:center;gap:6px;padding:0 6px 0 8px}
 .grow:hover{background:var(--hover)}
@@ -89,12 +85,12 @@
 .grouped .ghl:hover{background:var(--hover)} /* a repo's head sits on a faint surface (opaque: it sticks), so its files read as under it */
 /* every repo's head is two lines: chevron, name and count, then its branch (or the picker) under the name */
 .ghead{display:flex;align-items:center;gap:8px;flex:1 1 0;max-width:100%;min-width:0;height:32px;padding:0;background:none;text-align:left;font:inherit;color:inherit}
-.ghead .gp{flex:0 1 auto;max-width:none;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis} /* .gp's 60% is for file rows */
+.ghead .gp{flex:0 1 auto;max-width:none;min-width:0;overflow:hidden;text-overflow:ellipsis} /* .gp's 60% is for file rows */
 .ghead .gd{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gtail{display:flex;align-items:center;gap:8px;flex:1 0 100%;min-width:0;height:22px;margin-top:-6px;padding:0 0 6px 24px} /* 24px: the chevron and its gap, so it starts under the name */
 .gpick+.gb:empty{display:none}
 .ghl .gb{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--muted)}
-.ghl .n{flex:none;min-width:18px;text-align:right;font-size:11.5px;color:var(--edit)}
+.ghl .n{flex:none;min-width:18px;text-align:right;font-size:11.5px;color:var(--muted)}
 .gchev{flex:none;display:grid;place-items:center;width:16px;color:var(--muted)}
 .gchev svg{width:13px;height:13px}
 .ghead[aria-expanded=false] .gchev svg{transform:rotate(-90deg)}
@@ -149,7 +145,7 @@
 
 /* a pinned Mermaid diagram, with its source editor under the drawing */
 .dnode-b{position:relative;flex:1;min-height:0;display:grid;place-items:center;padding:14px;cursor:pointer;container-type:size}
-.dnode-b::after{content:"Click for full view";position:absolute;right:8px;bottom:6px;padding:2px 7px;border-radius:var(--r-tag);background:var(--hover);font:500 11px var(--sans);color:var(--muted);opacity:0;transition:opacity .15s;pointer-events:none}
+.dnode-b::after{content:"Click for full view";position:absolute;right:8px;bottom:6px;font-size:11px;color:var(--muted);opacity:0;transition:opacity .15s;pointer-events:none}
 .dnode-b:hover::after{opacity:1}
 .full .dnode-b{cursor:auto}.full .dnode-b::after{content:"Scroll to zoom, drag to pan"}
 .dnode-b svg{max-width:100%;max-height:100%}
@@ -167,20 +163,15 @@
 
 /* ---------- plan review: a document window ---------- */
 .pnode[data-state=review]{--edge:color-mix(in oklab,var(--accent) 70%,var(--line))}
-.pnode[data-state=review]>.win-h{box-shadow:inset 0 2px 0 var(--accent)}
 .pnode[data-state=approved]{--edge:color-mix(in oklab,var(--add) 50%,var(--line))}
 .pnode>.win-h{min-width:min(300px,100%)}
-.pstate{flex:none;margin-right:4px;padding:1px 7px;border-radius:var(--r-tag);font-size:11px;font-weight:500;color:var(--muted);background:var(--hover);white-space:nowrap}
-.pnode[data-state=review] .pstate{color:var(--on-accent);background:var(--accent)}
-.pnode[data-state=approved] .pstate{color:var(--add);background:var(--add-bg)}
-.pnode[data-state=rejected] .pstate{color:var(--danger);background:color-mix(in oklab,var(--danger) 12%,transparent)}
-.pnode[data-state=revising] .pstate{color:var(--write);background:color-mix(in oklab,var(--write) 14%,transparent)}
+.pstate{flex:none;margin-right:4px;font-size:11px;color:var(--muted);white-space:nowrap}
 .pnode[data-state=rejected] .pnode-b{opacity:.55}
 .pnode[data-state=rejected] .pnode-f,.pnode[data-state=approved] .pnode-f{display:none}
 .pnode-b{position:relative;flex:1;min-height:0;overflow:auto;margin:0;padding:18px 26px 26px 22px;font-size:14px}
 .pnode-b h1{font-size:19px}.pnode-b h2{font-size:16px;margin-top:1.3em}.pnode-b h3{font-size:14.5px}
 .pblk{border-radius:var(--r-tag);transition:background .15s}
-.pblk:hover{background:color-mix(in oklab,var(--accent) 6%,transparent)}
+.pblk:hover{background:var(--hover)}
 /* a revision: what changed since the previous version (removed blocks are left out of feedback snapshots) */
 .pnew{box-shadow:inset 3px 0 0 var(--add);background:var(--add-bg)}
 .pnew:not(ul,ol),.pgone:not(ul,ol){padding-left:10px}
@@ -191,20 +182,20 @@
 .pnode-b[data-changes=off] :is(.pgone,.pdel){display:none}
 .pnode-b[data-changes=off] :is(ins,.pnew){background:none;box-shadow:none}
 .pnode-b[data-changes=off] .pnew:not(ul,ol){padding-left:0}
-.padd{position:absolute;right:8px;z-index:var(--z-over);width:24px;height:24px;border-radius:var(--r-ctl);background:var(--accent);color:var(--on-accent);box-shadow:var(--shadow)}
+.padd{position:absolute;right:8px;z-index:var(--z-over);width:24px;height:24px;border-radius:var(--r-ctl);background:var(--accent);color:var(--on-accent)}
 .padd:hover{background:color-mix(in oklab,var(--accent) 88%,var(--ink));color:var(--on-accent)}
 .pedit{margin:6px 0 12px;padding:8px;border:1px solid var(--accent);border-radius:var(--r-box);background:var(--bg)}
 .pedit textarea,.pnode-f textarea{width:100%;resize:none;min-height:44px;padding:6px 8px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink);font:13.5px/1.5 var(--sans);outline:none}
 .pedit textarea{border:0;padding:2px 4px}
 .pnode-f textarea:focus{border-color:var(--focus)}
 .pedit .row,.pnode-f .row{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px;margin-top:6px}
-.pnote{display:flex;align-items:flex-start;gap:8px;margin:4px 0 12px 14px;padding:7px 8px 7px 12px;border-radius:var(--r-box);background:color-mix(in oklab,var(--run) 16%,var(--bg));color:var(--ink);font-size:13px;line-height:1.5}
+.pnote{display:flex;align-items:flex-start;gap:8px;margin:4px 0 12px 14px;padding:7px 8px 7px 12px;border-radius:var(--r-box);background:var(--hover);color:var(--ink);font-size:13px;line-height:1.5}
 .pnote span{flex:1;white-space:pre-wrap}
 .pnote .icon{width:22px;height:22px;flex:none}
 .pnote .icon svg{width:12px;height:12px}
 .pnode-f{flex:none;padding:10px 12px 12px;border-top:1px solid var(--line);background:var(--rail)}
 .pnode-f .btn.draw{margin-right:auto}
-.pnode-f .btn.draw::before{content:"\270E";font-size:13px;color:var(--run)}
+.pnode-f .btn.draw::before{content:"\270E";font-size:13px}
 .pnode-f .btn.reject:not(:disabled):hover{color:var(--danger);border-color:color-mix(in oklab,var(--danger) 50%,var(--line))}
 
 /* ---------- file node: a file Claude touched, labelled with its extension ---------- */
@@ -213,8 +204,7 @@
 .fnode:hover,.fnode.dragging{border-color:var(--line-2)}
 .fnode.sel{border-color:var(--accent)}
 .fnode{--kind:var(--read)}.fnode[data-state=edit]{--kind:var(--edit)}.fnode[data-state=write]{--kind:var(--write)}.fnode[data-state=fail]{--kind:var(--danger)}
-.fnode .g{display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:var(--r-tag);font:600 10px var(--mono);letter-spacing:.02em;text-transform:uppercase;
-  color:var(--kind);background:color-mix(in oklab,var(--kind) 15%,transparent)}
+.fnode .g{display:grid;place-items:center;width:32px;height:32px;flex:none;font:500 11px var(--mono);color:var(--kind)}
 .fnode .n{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25}
 .fnode .n b{font:500 12.5px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fnode .n small{font:11px var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -271,7 +261,6 @@
 /* a sub-agent's window: its task (folded), what it did, and its result */
 .anode .alog{flex:1;min-height:0;overflow-y:auto;padding:10px 14px 16px;font-size:13px}
 .anode .alog>.md{margin:6px 0}
-.anode .atask>summary b{color:var(--kind)}
 .anode .ares{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
 .anode .ares::before{content:"Result";display:block;margin-bottom:4px;font:500 11px var(--sans);color:var(--muted)}
 .anode[data-state=failed]{--edge:var(--danger)}
@@ -291,9 +280,36 @@
 /* a Markdown doc: rendered like a reply, scrolls inside; editing swaps in its source */
 .mdoc-b{position:relative;flex:1;min-height:0;overflow:auto;padding:4px 18px 16px;cursor:text}
 .mdoc-md{margin:0}
-/* the source editor: the file editor's look (.pvnode-ed), in a field of its own that scrolls */
-.mdoc-ed{flex:1;min-height:0;margin:8px;overflow:auto;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);cursor:text}
-.mdoc-ed:focus-within{border-color:var(--focus)}
+/* an empty scratchpad: a calm note centred in its body, no box of its own */
+.mdoc-md:has(>.mdoc-empty){position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px}
+.mdoc-empty{display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center}
+.mdoc-empty p{margin:0}
+.mdoc-empty-icon{display:grid;place-items:center;width:40px;height:40px;margin-bottom:12px;border-radius:var(--r-box);background:var(--sel);color:var(--accent-text)}
+.mdoc-empty-icon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+.mdoc-empty-title{font:600 14px var(--sans);color:var(--ink)}
+.mdoc-empty-hint{margin-top:2px!important;font:12.5px var(--sans);color:var(--muted)}
+.mdoc-empty .mdoc-empty-go{margin-top:16px;height:32px;padding:0 14px;border:0;border-radius:var(--r-ctl);background:var(--accent);color:var(--on-accent);font:500 13px var(--sans);cursor:pointer}
+.mdoc-empty .mdoc-empty-go:hover{background:color-mix(in oklab,var(--accent) 88%,var(--ink))}
+.mdoc-empty-tip{margin-top:12px!important;font:11.5px var(--sans);color:var(--muted)} /* quieter by size: a fainter color would drop under 4.5:1 */
+.mdoc-empty-starters{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:8px}
+.mdoc-empty .mdoc-empty-chip{height:26px;padding:0 10px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink-2);font:12px var(--sans);cursor:pointer}
+.mdoc-empty .mdoc-empty-chip:hover{border-color:var(--line-2);background:var(--hover);color:var(--ink)}
+.mdoc-empty-vim{margin-top:20px!important;font:11.5px var(--sans);color:var(--muted)}
+.mdoc-empty-vim .btn.link{height:auto;padding:0;border:0;background:none;font:inherit;font-weight:500;color:var(--accent-text);cursor:pointer}
+.mdoc-empty-vim .btn.link:hover{text-decoration:underline}
+/* the source editor: the file editor's colors (.pvnode-ed) filling the body edge to edge, no field of its own (the
+   window's --edge already shows focus). Prose: lines wrap; a quiet gutter (muted numbers, no fold arrows, no
+   border or fill, the current line's number a shade darker); no active-line band */
+.mdoc-ed{flex:1;min-width:0;min-height:0;overflow:auto;background:var(--bg);cursor:text}
+.pvnode-ed.mdoc-ed .cm-editor{font-size:12.5px}
+.pvnode-ed.mdoc-ed .cm-scroller{line-height:1.6}
+.pvnode-ed.mdoc-ed .cm-content{padding:12px 0}
+.pvnode-ed.mdoc-ed .cm-line{padding:0 16px 0 10px}
+.pvnode-ed.mdoc-ed .cm-gutters{border:0;background:none;color:var(--muted)}
+.pvnode-ed.mdoc-ed .cm-foldGutter{display:none!important} /* CodeMirror sets its gutters display:flex !important */
+.pvnode-ed.mdoc-ed .cm-lineNumbers .cm-gutterElement{min-width:2ch;padding:0 2px 0 12px} /* the text's own size and line height: numbers sit on its baseline */
+.pvnode-ed.mdoc-ed .cm-activeLineGutter{background:none;color:var(--ink-2)}
+.pvnode-ed.mdoc-ed .cm-activeLine{background:none}
 .mdoc-ed .cm-placeholder{color:var(--muted)}
 
 /* ---------- groups (items/group.ts): a frame behind its windows ---------- */
@@ -335,7 +351,7 @@ body:not(.drawing) #stage:not(.hand) .inode-b .ink-shape .ink-line{pointer-event
    on the same lines in the other */
 .pvnode-ed .cm-editor{flex:1;min-height:100%;background:var(--bg);color:var(--ink);font-size:12px}
 .pvnode-ed .cm-editor.cm-focused{outline:none}
-.pvnode-ed .cm-scroller{font-family:var(--mono);line-height:19px;overflow:visible}
+.pvnode-ed .cm-scroller{font-family:var(--mono);font-variant-ligatures:none;line-height:19px;overflow:visible}
 .pvnode-ed .cm-content{padding:10px 0;tab-size:8 !important}
 .pvnode-ed .cm-line{padding:0 14px}
 .pvnode-ed .cm-lineNumbers .cm-gutterElement{padding:0 3px 0 14px} /* + the fold gutter: the view's 12px */
@@ -344,8 +360,8 @@ body:not(.drawing) #stage:not(.hand) .inode-b .ink-shape .ink-line{pointer-event
 .pvnode-ed .cm-cursor{border-left-color:var(--ink)}
 .pvnode-ed .cm-gutters{background:var(--bg);color:var(--muted);border-right:1px solid var(--line)}
 /* see-through, so a selection (Vim's visual mode too) drawn under the text shows through the current line */
-.pvnode-ed .cm-activeLine{background:color-mix(in oklab,var(--ink) 5%,transparent)}
-.pvnode-ed .cm-activeLineGutter{background:var(--hover);color:var(--ink)}
+.pvnode-ed .cm-activeLine{background:color-mix(in oklab,var(--ink) 3%,transparent)}
+.pvnode-ed .cm-activeLineGutter{background:none;color:var(--ink)} /* the number alone marks the line: a band there read heavy */
 /* as specific as CodeMirror's own focused-selection rule, or its pale default wins and hides light text */
 .pvnode-ed .cm-selectionBackground,.pvnode-ed .cm-editor.cm-focused>.cm-scroller>.cm-selectionLayer .cm-selectionBackground{background:color-mix(in oklab,var(--accent) 32%,var(--bg))}
 .pvnode-ed .cm-matchingBracket,.pvnode-ed .cm-editor.cm-focused .cm-matchingBracket{background:var(--sel);outline:1px solid var(--line-2)}
@@ -374,7 +390,10 @@ body:not(.drawing) #stage:not(.hand) .inode-b .ink-shape .ink-line{pointer-event
 .tscreen .xterm{height:100%}
 .tscreen .xterm-viewport{background:transparent!important}
 /* normal mode (the frame has focus, not the shell): only half lit, so terminal mode is the bright one */
-.tnode:focus-within:not(:has(.xterm-helper-textarea:focus)){--edge:color-mix(in oklab,var(--kind) 45%,var(--line))}
+.tnode:focus-within:not(:has(.xterm-helper-textarea:focus)){--edge:color-mix(in oklab,var(--focus) 45%,var(--line))}
 .tbanner{display:flex;align-items:center;gap:10px;padding:6px 10px;border-top:1px solid var(--line);color:var(--ink-2);font-size:12px}
 .tbanner[hidden]{display:none}
 .tbanner span{flex:1}
+
+.mdoc-md li>input[type=checkbox]{cursor:pointer;accent-color:var(--accent)}
+.mdoc-md li:has(>input:checked){color:var(--muted);text-decoration:line-through;text-decoration-color:color-mix(in oklab,var(--muted) 60%,transparent)}

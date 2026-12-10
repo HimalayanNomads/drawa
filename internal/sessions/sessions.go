@@ -351,9 +351,11 @@ func Load(sid, agent string) []map[string]any {
 	defer f.Close()
 	for _, d := range decodeAll(f) {
 		t, content := d.Type, d.Message.Content
-		// an agent's hand-back that arrived while Claude was busy is kept only as the queued command Claude read (typed
-		// messages queued the same way also get a user line of their own): pass it on as the report it is
-		if a := d.Attachment; t == "attachment" && a.Type == "queued_command" && strings.HasPrefix(a.Prompt, "<agent-message ") {
+		// an agent's hand-back or a background task's notification that arrived while Claude was busy is kept only as
+		// the queued command Claude read (typed messages queued the same way also get a user line of their own): pass it
+		// on as the report it is, or the page keeps that background agent running forever
+		if a := d.Attachment; t == "attachment" && a.Type == "queued_command" &&
+			(strings.HasPrefix(a.Prompt, "<agent-message ") || strings.HasPrefix(a.Prompt, "<task-notification>")) {
 			t, content, d.IsMeta = "user", []any{map[string]any{"type": "text", "text": a.Prompt}}, true
 		}
 		if (t != "user" && t != "assistant") || d.IsSidechain {

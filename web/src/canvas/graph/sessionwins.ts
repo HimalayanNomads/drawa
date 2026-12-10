@@ -7,9 +7,10 @@ import { $, make, ping, iconButton } from '../../lib/dom';
 import { onPrefs, prefs, setPrefs } from '../../lib/prefs';
 import { segmented } from '../../lib/select';
 import { persist } from '../../lib/store';
-import { addItem, place, rect, savedRect, type Rect } from '../core/items';
+import { addItem, place, rect, type Rect } from '../core/items';
 import { draggable } from '../core/drag';
-import { spotBeside } from '../core/placement';
+import { W } from '../core/placegeom';
+import { anchor, comeBack, handSpot, type Spot, spotBeside, spotOf } from '../core/placement';
 import { changed } from '../core/view';
 import { makeWindow } from '../core/window';
 import { referable } from '../core/refs';
@@ -55,8 +56,15 @@ export const files = new Map<string, FileInfo>();
 const lists = new Map<Session, FileList>();
 const terms = new Map<Session, TermNode>();
 /** Positions restored from the saved layout: "f:<path>" pinned files, "l:<sid>" Files windows, "t:<sid>" commands windows, "p:<id>" plans. */
-export const savedPos: Record<string, Rect | { x: number; y: number }> = {};
-persist('nodes', nodePositions, v => Object.assign(savedPos, v), 0);
+export const savedPos: Record<string, Spot | { x: number; y: number }> = {};
+// a hand-placed window's `hand` is saved too (optional: older layouts load without it), so after a reload it still
+// follows its card; the card's spot isn't, since a restore puts every window back exactly
+persist(
+  'nodes',
+  () => nodePositions(handSpot),
+  v => Object.assign(savedPos, v),
+  0,
+);
 referable('files', {
   icon: '≡',
   label: () => 'files a session touched',
@@ -117,11 +125,11 @@ export function paintFile(f: FileInfo) {
 export function fileList(S: Session): FileList {
   const have = lists.get(S);
   if (have) return have;
-  const saved = S.sid ? (savedPos[`l:${S.sid}`] as Rect | undefined) : undefined;
+  const saved = S.sid ? (savedPos[`l:${S.sid}`] as Spot | undefined) : undefined;
   const count = make('span', 'm'),
     list = make('div', 'flist');
   const reads = iconButton(
-    '<svg viewBox="0 0 16 16"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>',
+    '<svg viewBox="0 0 24 24"><path d="M3 12c2-4 5.25-6 9-6s7 2 9 6c-2 4-5.25 6-9 6s-7-2-9-6Z"/><circle cx="12" cy="12" r="2.75"/></svg>',
     'Hide files that were only read',
     () => {
       const hide = l.el.classList.toggle('hide-reads');
@@ -134,13 +142,14 @@ export function fileList(S: Session): FileList {
     kind: 'files',
     cls: 'lnode',
     title: 'files',
-    rect: { min: true, ...spotBeside(S.card, 300, 380, 150, 0), ...saved },
+    rect: { min: saved?.min ?? true, ...comeBack(S.card, saved, W.S, 384) },
     minW: 220,
     minH: 120,
     actions: [reads],
   });
-  el.dataset.id = `l:${S.cid}`;
-  el.hidden = activityOff(); // stable across reloads (the card's id is saved), so arrows and pins come back
+  el.dataset.id = `l:${S.cid}`; // stable across reloads (the card's id is saved), so arrows and pins come back
+  el.hidden = activityOff();
+  anchor(el, S.card, saved?.hand);
   head.querySelector('.t')!.after(count);
   body.append(list);
   const l: FileList = { el, list, count, rows: new Map() };
@@ -217,7 +226,7 @@ function fileNode(f: FileInfo): HTMLElement {
   };
   el.append(
     iconButton(
-      '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+      '<svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>',
       'Remove from canvas',
       () => {
         forget(el);
@@ -236,9 +245,8 @@ function fileNode(f: FileInfo): HTMLElement {
 export function termNode(S: Session): TermNode {
   const have = terms.get(S);
   if (have) return have;
-  const r = rect(S.card),
-    saved = S.sid ? (savedPos[`t:${S.sid}`] as Rect | undefined) : undefined;
-  const at = saved ?? spotBeside(S.card, 420, 240, 40 - r.w, r.h + 90); // below the card (inside its group, if it's in one)
+  const saved = S.sid ? (savedPos[`t:${S.sid}`] as Spot | undefined) : undefined;
+  const at = comeBack(S.card, saved, W.M, 240); // in the card's lane (inside its group, if it's in one)
   const count = make('span', 'm'),
     list = make('div', 'cmds-list');
   // collapsed to its tab by default: the run count says enough until you want the output (your choice is saved)
@@ -246,12 +254,13 @@ export function termNode(S: Session): TermNode {
     kind: 'run',
     cls: 'tnode',
     title: 'commands',
-    rect: { min: true, ...at, ...saved },
+    rect: { min: saved?.min ?? true, ...at },
     minW: 240,
     minH: 120,
   });
   el.dataset.id = `t:${S.cid}`;
   el.hidden = activityOff();
+  anchor(el, S.card, saved?.hand);
   head.querySelector('.t')!.after(count);
   body.append(list);
   const t = { el, list, count, n: 0 };
@@ -263,7 +272,7 @@ export function termNode(S: Session): TermNode {
 export function dropWindows(S: Session) {
   // a rebuild (reload() after a gap) makes them again from savedPos: keep where they are now, not where the page
   // loaded them, or a window you moved jumps back
-  if (S.sid) Object.assign(savedPos, nodePositions());
+  if (S.sid) Object.assign(savedPos, nodePositions(spotOf));
   terms.get(S)?.el.remove();
   terms.delete(S);
   const l = lists.get(S);
@@ -289,15 +298,15 @@ export function refreshSelection() {
 }
 
 /** Where the pinned file nodes and commands windows are, for the saved layout. */
-function nodePositions() {
+function nodePositions(spot: (el: HTMLElement) => Rect) {
   const pos: typeof savedPos = {};
   for (const [path, f] of files)
     if (f.node) {
       const r = rect(f.node);
       pos[`f:${path}`] = { x: r.x, y: r.y };
     }
-  for (const [S, l] of lists) if (S.sid) pos[`l:${S.sid}`] = savedRect(l.el);
-  for (const [S, t] of terms) if (S.sid) pos[`t:${S.sid}`] = savedRect(t.el);
+  for (const [S, l] of lists) if (S.sid) pos[`l:${S.sid}`] = spot(l.el);
+  for (const [S, t] of terms) if (S.sid) pos[`t:${S.sid}`] = spot(t.el);
   return pos;
 }
 

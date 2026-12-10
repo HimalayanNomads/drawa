@@ -6,6 +6,7 @@ import { $, confirmBox, perFrame } from '../../lib/dom';
 import { view, changed } from '../core/view';
 import { track } from '../core/drag';
 import { pictureZoomed } from '../core/fullview';
+import { syncMode } from '../core/mode';
 import { command } from '../../lib/keys';
 import { rowAt } from './inkrows';
 import { startLink } from '../graph/links';
@@ -31,6 +32,7 @@ export function setDrawing(on: boolean) {
   btn.setAttribute('aria-pressed', String(on));
   btn.classList.toggle('on', on);
   document.body.classList.toggle('drawing', on); // lifts the drawing surface over pinned windows (canvas.css)
+  syncMode(); // Select or Hand unpressed while drawing, pressed again after
   if (!on) {
     setTool('pen');
     finishText();

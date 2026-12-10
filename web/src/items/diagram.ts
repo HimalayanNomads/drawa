@@ -3,6 +3,7 @@ import type { Mermaid } from 'mermaid';
 import { dragOut } from '../canvas/core/drag';
 import { isFull, toggleFull } from '../canvas/core/fullview';
 import { items, type Rect, savedRect } from '../canvas/core/items';
+import { W } from '../canvas/core/placegeom';
 import { spotBeside } from '../canvas/core/placement';
 import { referable } from '../canvas/core/refs';
 import { creatable } from '../canvas/core/tools';
@@ -177,7 +178,7 @@ const origin = (d: HTMLElement) =>
   (d.closest('#inspector') ? ($('#ipath').textContent ?? '') : '');
 
 /** Pin button: next to the diagram's card, else the middle of the view. */
-const spotFor = (d: HTMLElement): Rect => spotBeside(d.closest<HTMLElement>('.card'), 440, 320);
+const spotFor = (d: HTMLElement): Rect => spotBeside(d.closest<HTMLElement>('.card'), W.L, 320);
 
 /** Drag a rendered diagram out of a card or the inspector: a pinned copy follows the pointer. A plain click still enlarges. */
 function pullOut(d: HTMLElement) {
@@ -335,7 +336,7 @@ persist(
     each(list, d => diagramNode(d.src, d.title, d, d.id, d.draft)),
 );
 creatable('diagram', {
-  size: () => ({ w: 440, h: 320 }),
+  size: () => ({ w: W.L, h: 320 }),
   create: async (a, r) => {
     const src = String(a.text);
     try {

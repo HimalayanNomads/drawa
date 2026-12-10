@@ -14,6 +14,7 @@ import { bringToFront, hidden, items, onCanvas } from './items';
 import { centerOn } from './placement';
 import { kindName, refIcon, refStatus } from './refs';
 import { expand, focusInput, removeQuietly, titleOf } from './window';
+import { inside, reveal } from './windows';
 
 const box = document.body.appendChild(make('div', 'finder'));
 box.hidden = true;
@@ -354,7 +355,9 @@ export function stickFileAt(path: string, line: number, x: number, y: number) {
 function go(el: HTMLElement) {
   closeFinder(false);
   expand(el);
-  if (!onCanvas(el))
+  if (inside(el))
+    reveal(el); // a tab inside its card: that tab, selected
+  else if (!onCanvas(el))
     el.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }); // pinned (or in full view): already on screen
   else {
     bringToFront(el);

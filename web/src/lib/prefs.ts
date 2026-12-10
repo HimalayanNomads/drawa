@@ -23,6 +23,8 @@ export interface Prefs {
   terminalClipboard: 'off' | 'on'; // whether a terminal's programs may set the clipboard (OSC 52)
   scratchpadDblclick: 'edit' | 'off'; // items/doc.ts: double-clicking a scratchpad's text opens its editor, or not
   sessionActivity: 'show' | 'hide'; // canvas/graph: a session's Files and commands windows and its edit/command/made arrows
+  canvasBg: 'dots' | 'grid' | 'plain'; // canvas/core/view.ts: the canvas's background pattern
+  canvasTint: 'default' | 'paper' | 'cool' | 'sage' | 'slate'; // canvas/core/view.ts: the canvas's color (tokens.css)
 }
 const DEFAULTS: Prefs = {
   ui: 'full',
@@ -39,6 +41,8 @@ const DEFAULTS: Prefs = {
   terminalClipboard: 'off',
   scratchpadDblclick: 'edit',
   sessionActivity: 'show',
+  canvasBg: 'dots',
+  canvasTint: 'default',
 };
 const KEY = 'drawa:prefs';
 /** A JSON value from localStorage, or null when it's missing or doesn't parse. */

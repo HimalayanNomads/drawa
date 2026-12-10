@@ -7,7 +7,7 @@
 .kh-bar input:focus{border-color:var(--accent)}
 .kh-body{overflow:auto;padding:6px 16px 14px;columns:2 300px;column-gap:28px}
 .kh-g{break-inside:avoid;padding-top:10px}
-.kh-g h3{margin:0 0 4px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.kh-g h3{margin:0 0 4px;font-size:11px;font-weight:400;color:var(--muted)}
 .kh-r{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:3px 0;font-size:13px;border-bottom:1px solid color-mix(in oklab,var(--line) 55%,transparent)}
 .kh-r>span:first-child{color:var(--ink-2)}
 .kh-r .k{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;flex:none}
@@ -17,19 +17,23 @@
 .kh-foot{margin:0;padding:8px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
 .kh-foot kbd{margin:0 1px}
 
-/* the launch tip: bottom right, just above #nav (minimap + zoom row); quiet until hovered or focused */
-.launch-tip{right:12px;bottom:200px;max-width:340px;display:flex;flex-wrap:wrap;align-items:center;gap:0 7px;padding:4px 4px 4px 8px;border:1px solid color-mix(in oklab,var(--line) 60%,transparent);border-radius:var(--r-box);background:color-mix(in oklab,var(--bg) 70%,transparent);font-size:12px;line-height:1.4;color:var(--muted);animation:enter .25s var(--ease)}
-.launch-tip .spark{display:grid;flex:none}
-.launch-tip .spark svg{width:13px;height:13px;fill:none;stroke:color-mix(in oklab,var(--accent) 70%,var(--muted));stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
-.launch-tip p{flex:1;min-width:0;margin:0}
-.launch-tip kbd{padding:0 3px;font-size:10px;color:var(--ink-2)}
-.launch-tip .icon{width:20px;height:20px;flex:none;font-size:14px}
-.launch-tip .icon svg{width:12px;height:12px}
-.launch-tip .more{display:none;width:100%;gap:10px;padding:2px 0 2px 20px}
-.launch-tip .more .btn{height:auto;padding:0;border:0;background:none;color:var(--muted);font-size:11.5px;font-weight:400}
-.launch-tip .more .btn:hover,.launch-tip .more .btn:focus-visible{color:var(--ink);text-decoration:underline}
-.launch-tip:is(:hover,:focus-within){background:var(--bg);border-color:var(--line)}
-.launch-tip:is(:hover,:focus-within) .more{display:flex}
-@media (max-width:760px){.launch-tip{left:12px;max-width:none;bottom:66px}} /* no minimap here: just the zoom row below */
-@media (hover:none){html:not([data-keys]) .launch-tip{display:none}} /* every tip is about keys: none on a touch screen until a hardware key is pressed, like the toolbar's key hints */
+/* the launch tip: an island like the toolbar's and the zoom row, on the zoom row's line at the bottom centre */
+.launch-tip{left:50%;bottom:12px;transform:translateX(-50%);width:max-content;max-width:min(760px,calc(100vw - 24px));min-height:46px;display:flex;align-items:center;gap:4px;padding:4px 4px 4px 12px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--bg);font-size:13px;line-height:1.5;color:var(--ink-2);animation:enter .25s var(--ease)}
+.launch-tip .bulb{display:grid;flex:none;margin-right:4px;color:color-mix(in oklab,var(--accent-text) 45%,var(--muted))}
+.launch-tip .bulb svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+.launch-tip p{flex:1;min-width:0;margin:0 4px 0 0;padding:4px 0}
+.launch-tip kbd{display:inline-block;min-width:20px;margin:0 1px;padding:0 5px;border:0;border-radius:var(--r-tag);background:var(--code);color:var(--ink);font-size:11px;line-height:18px;text-align:center;vertical-align:1px}
+.launch-tip .icon{width:36px;height:36px;flex:none;color:var(--ink-2)}
+.launch-tip .icon svg{width:18px;height:18px}
+/* one thing at a time in the bottom-centre slot: the first launch's hint, the connection notice and toasts come first */
+body:has(#conn:not([hidden]),.notices>.toast:not([hidden])) .launch-tip{display:none} /* notices keep hidden toasts */
+/* while the first launch's hint is up; it's hidden narrower (index.css), in full view and beside a pinned sidebar */
+@media (min-width:1081px){body:not(.has-dock,.has-full) #hint:not(.gone)~.launch-tip{display:none}}
+/* the tools island is at the bottom centre here (chrome.css): above it, left of the raised zoom row */
+@media (max-width:820px){.launch-tip{left:12px;right:200px;bottom:66px;transform:none;max-width:none;width:auto}}
+@media (max-width:560px){.launch-tip{right:12px;bottom:106px;min-height:42px}.launch-tip .icon{width:32px;height:32px}} /* too narrow beside the zoom row: above it */
+/* a window pinned to the sidebar moves #nav left of it (panels.css): the tip centres in what's left (narrower, the
+   sidebar ends above the bottom rows instead: chrome.css) */
+@media (min-width:821px){body.has-dock .launch-tip{left:calc((100vw - var(--dock-w,420px) - 24px) / 2)}}
+@media (hover:none){html:not([data-keys]) .launch-tip{display:none}} /* every tip is about keys: none on a touch screen until a hardware key is pressed (main.ts) */
 .kh-r .combo+.combo::before{content:"or";margin-right:8px;color:var(--muted);font-size:11px} /* alternatives, not one combo */

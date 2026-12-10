@@ -3,9 +3,10 @@
 // be edited in place on the zoomable canvas.)
 
 import { items, type Rect, savedRect } from '../canvas/core/items';
-import { centerOn, freeSpot } from '../canvas/core/placement';
+import { W } from '../canvas/core/placegeom';
+import { centerOn, spotBeside } from '../canvas/core/placement';
 import { referable } from '../canvas/core/refs';
-import { changed, viewCenter } from '../canvas/core/view';
+import { changed } from '../canvas/core/view';
 import { makeWindow, removeButton } from '../canvas/core/window';
 import { forget } from '../canvas/graph/graph';
 import { fitInk, inkBox } from '../canvas/ink/stroke';
@@ -59,14 +60,13 @@ const nextName = () =>
 /** A whiteboard on the canvas: a preview of its drawing; double-click (or Edit) opens Excalidraw on it. */
 export function sketch(opts: { id?: string; title?: string; rect?: Rect; edit?: boolean } = {}) {
   const id = opts.id ?? uuid();
-  const c = viewCenter();
   const { el: node, body } = makeWindow({
     kind: 'sketch',
     cls: 'snode',
     title: opts.title ?? nextName(),
     minW: 220,
     minH: 160,
-    rect: opts.rect ?? freeSpot({ x: c.x - 210, y: c.y - 150, w: 420, h: 300 }),
+    rect: opts.rect ?? spotBeside(null, W.M, 304),
     actions: [
       iconButton(ICON.pencil, 'Edit whiteboard', () => editSketch(node)),
       removeButton('Delete whiteboard', n => forgetScene(n.dataset.id!)), // the drawing stays stored while Undo is offered

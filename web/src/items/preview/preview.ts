@@ -6,9 +6,10 @@
 import { fileOpener } from '../../canvas/core/find';
 import { isFull, toggleFull } from '../../canvas/core/fullview';
 import { items, type Rect, savedRect } from '../../canvas/core/items';
-import { freeSpot } from '../../canvas/core/placement';
+import { W } from '../../canvas/core/placegeom';
+import { spotBeside } from '../../canvas/core/placement';
 import { referable } from '../../canvas/core/refs';
-import { changed, viewCenter } from '../../canvas/core/view';
+import { changed } from '../../canvas/core/view';
 import { makeWindow, removeButton, winTitle } from '../../canvas/core/window';
 import { inkBox } from '../../canvas/ink/stroke';
 import { api, q } from '../../lib/api';
@@ -216,8 +217,7 @@ fileOpener(
     if (el) {
       if (line) toLine.get(el)?.(line);
     } else {
-      const c = viewCenter();
-      el = preview({ path, line, rect: freeSpot({ x: c.x - 260, y: c.y - 200, w: 520, h: 400 }) });
+      el = preview({ path, line, rect: spotBeside(null, W.L, 400) });
       changed();
     }
     if (edit) {

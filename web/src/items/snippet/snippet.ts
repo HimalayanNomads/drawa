@@ -4,11 +4,11 @@
 // Listens at the page level: the canvas layer doesn't import items.
 
 import { dragOut } from '../../canvas/core/drag';
-import { items, onCanvas, type Rect, rect, savedRect } from '../../canvas/core/items';
-import { centerOn, nearestFree } from '../../canvas/core/placement';
+import { items, onCanvas, type Rect, savedRect } from '../../canvas/core/items';
+import { centerOn, spotBeside } from '../../canvas/core/placement';
 import { referable } from '../../canvas/core/refs';
 import { creatable } from '../../canvas/core/tools';
-import { changed, viewCenter } from '../../canvas/core/view';
+import { changed } from '../../canvas/core/view';
 import { makeWindow, removeButton, winTitle } from '../../canvas/core/window';
 import {
   button,
@@ -165,7 +165,7 @@ function marked(diff: Element, range: Range, text: string) {
 
 /** What a selection is, judged by where it sits. `null`: nothing to pin (inputs, window tabs, the toolbar). */
 function selectionSource(node: Element, range: Range, text: string): Source | null {
-  if (node.closest(`${EDITABLE}, .win-h, #bar, .pinsel`)) return null;
+  if (node.closest(`${EDITABLE}, .win-h, .island, .pinsel`)) return null;
   // a file (in the inspector or a preview window): code, titled with its path and the selected line numbers
   const src = node.closest<HTMLElement>('.src[data-path]');
   if (src) {
@@ -224,11 +224,9 @@ document.addEventListener('click', e => {
 /** Pin a selection to the canvas as a snippet, beside where it came from, and mark it there. */
 function pinSnippet(src: Source, mark?: ReturnType<typeof markOf>) {
   const size = sizeFor(src.text);
-  // right beside where it came from, in the nearest gap: nothing else moves or gets covered
-  const h = src.host && onCanvas(src.host) ? rect(src.host) : null,
-    c = viewCenter();
-  const want = h ? { x: h.x + h.w + 40, y: h.y, ...size } : { x: c.x - size.w / 2, y: c.y - size.h / 2, ...size };
-  const el = snippet({ ...src, text: src.text.replace(/\n+$/, ''), rect: nearestFree(want) });
+  // in the lane of the window it came from, in the nearest gap: nothing else moves or gets covered
+  const host = src.host && onCanvas(src.host) ? src.host : null;
+  const el = snippet({ ...src, text: src.text.replace(/\n+$/, ''), rect: spotBeside(host, size.w, size.h) });
   if (mark) addMark(el, mark); // the text it came from stays marked; click it to come back here
   centerOn(el);
   ping(el);

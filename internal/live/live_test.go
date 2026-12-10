@@ -262,6 +262,29 @@ func TestTrackTasks(t *testing.T) {
 	}
 }
 
+// A sub-agent woken by SendMessage runs again, so it counts as work until its next notification.
+func TestTrackTasksResumed(t *testing.T) {
+	l := NewForTest("", "g")
+	for _, s := range []struct {
+		what, line string
+		working    bool
+	}{
+		{"launched", `{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"Async agent launched successfully.\nagentId: a67eecf7b69e0b4c9 (internal ID)"}]}]}}`, true},
+		{"done", `{"type":"system","subtype":"task_notification","task_id":"a67eecf7b69e0b4c9","status":"completed"}`, false},
+		{"resumed (escaped in content)", `{"type":"user","message":{"content":[{"type":"tool_result","content":"{\"success\":true,\"message\":\"Resuming agent a67eecf\",\"resumedAgentId\":\"a67eecf7b69e0b4c9\"}"}]}}`, true},
+		{"done again", `{"type":"user","message":{"content":"<task-notification>\n<task-id>a67eecf7b69e0b4c9</task-id>\n<status>completed</status>"}}`, false},
+		{"resumed (tool_use_result)", `{"type":"user","tool_use_result":{"success":true,"resumedAgentId":"a67eecf7b69e0b4c9"}}`, true},
+		{"done a third time", `{"type":"system","subtype":"task_notification","task_id":"a67eecf7b69e0b4c9","status":"completed"}`, false},
+		{"a file that mentions the key", `{"type":"user","message":{"content":[{"type":"tool_result","content":"launchedRe matches resumedAgentId\\\":\\\"zzz\\\" here"}]}}`, false},
+		{"message to a running agent", `{"type":"user","message":{"content":[{"type":"tool_result","content":"{\"success\":true,\"message\":\"Message sent\"}"}]}}`, false},
+	} {
+		l.trackTasks(s.line)
+		if l.working() != s.working {
+			t.Fatalf("%s: working %v, want %v (tasks %v)", s.what, l.working(), s.working, l.tasks)
+		}
+	}
+}
+
 // The canvas MCP config reaches claude as a 0600 file (not on the command line), removed when it exits.
 func TestMCPConfigFile(t *testing.T) {
 	saved, savedRoot := claudeArgv, config.Root

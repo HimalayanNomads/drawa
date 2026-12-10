@@ -41,6 +41,12 @@ type Unsender interface {
 	Unsend(id string) (bool, error) // false: already read (or never queued)
 }
 
+// Stopper is a Backend that can stop one of its running background tasks (a sub-agent, a shell) by the task id it
+// reported (see Kind.Stop). The task's end then arrives in its output like any other.
+type Stopper interface {
+	StopTask(id string) error
+}
+
 // EffortSetter is a Backend that takes the effort per turn (Codex's turn/start, OpenCode's variant): a new effort
 // applies from the next send, where without it Start replaces the idle process.
 type EffortSetter interface {
@@ -89,6 +95,7 @@ type Kind struct {
 	Resume              string          // the terminal command that opens a session, followed by its id ("claude --resume")
 	Modes               map[string]bool // the Drawa permission modes it accepts
 	Unsend              bool            // its Backend is an Unsender: queued messages can be deleted or edited
+	Stop                bool            // its Backend is a Stopper: running background agents can be stopped
 	Sid                 *regexp.Regexp  // what its session ids look like; the page reads it too (/api/agents)
 	Spawn               func(Spec, Sink) (Backend, error)
 	Meta                func() map[string]any // {models, commands}; Meta() caches it
