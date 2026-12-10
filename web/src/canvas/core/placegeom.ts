@@ -30,20 +30,30 @@ export function laneSlot(src: Rect, others: Rect[], w: number, h: number): Rect 
   const top = snap(src.y),
     bottom = laneBottom(src);
   for (let x = laneX(src); ; ) {
-    const column = others
-      .filter(other => other.x < x + w + GAP && other.x + other.w + GAP > x)
-      .sort((above, below) => above.y - below.y);
-    let y = top;
-    for (const other of column)
-      if (other.y < y + h + GAP && other.y + other.h + GAP > y) y = snapUp(other.y + other.h + GAP);
+    const { column, y } = clear(others, x, top, w, h);
     if (y === top || y + h <= bottom) return { x, y, w, h };
-    // the fallback `x` (nothing in the band, only something just under it) still steps a GAP: the loop always ends
-    const right = column
-      .filter(other => other.y < bottom && other.y + other.h + GAP > top)
-      .map(other => other.x + other.w);
-    x = snapUp(Math.max(x, ...right) + GAP);
+    x = pastColumn(column, x, top, bottom);
   }
 }
+/** What in `others` overlaps the column at `x` for a `w` wide window (with GAP round it), top to bottom, and the
+ *  first y from `y` down where a `w`×`h` window clears it. */
+function clear(others: Rect[], x: number, y: number, w: number, h: number) {
+  const column = others
+    .filter(other => other.x < x + w + GAP && other.x + other.w + GAP > x)
+    .sort((above, below) => above.y - below.y);
+  for (const other of column)
+    if (other.y < y + h + GAP && other.y + other.h + GAP > y) y = snapUp(other.y + other.h + GAP);
+  return { column, y };
+}
+/** The next column: one GAP right of `x` and of whatever in `column` reaches into the lane's band. The fallback `x`
+ *  (nothing in the band, only something just under it) still steps a GAP, so the callers' loops always end. */
+const pastColumn = (column: Rect[], x: number, top: number, bottom: number) =>
+  snapUp(
+    Math.max(
+      x,
+      ...column.filter(other => other.y < bottom && other.y + other.h + GAP > top).map(other => other.x + other.w),
+    ) + GAP,
+  );
 
 /** The order Tidy lays `rects` out in: by column, then top to bottom, the way tidyLane fills them, so tidying an
  *  already tidy lane changes nothing (row by row, a wrapped lane came out shuffled on every Tidy). */
@@ -53,22 +63,31 @@ export const laneOrder = (rects: Rect[]) =>
     .sort((first, second) => rects[first].x - rects[second].x || rects[first].y - rects[second].y);
 
 /** Tidy: the source on the grid, its lane's windows (in the order given) stacked GAP apart in columns to its right,
- *  top-aligned with it, wrapping as `laneSlot` does. Returns the source's spot, then each window's. */
-export function tidyLane(src: Rect, rects: Rect[]): Rect[] {
+ *  top-aligned with it, wrapping and stepping round `others` as `laneSlot` does (but never back into a gap above, so
+ *  the order holds). A `locked` source stays where it is and the lane shifts with it (off the grid by under half a
+ *  cell, so still clear of `others` by most of a GAP). Returns the source's spot, then each window's. */
+export function tidyLane(src: Rect, rects: Rect[], others: Rect[] = [], locked = false): Rect[] {
   const source = { ...src, x: snap(src.x), y: snap(src.y) },
-    bottom = laneBottom(source);
+    bottom = laneBottom(source),
+    dx = locked ? src.x - source.x : 0,
+    dy = locked ? src.y - source.y : 0;
   let x = laneX(source),
     y = source.y,
     columnWidth = 0;
   return [
-    source,
+    locked ? src : source,
     ...rects.map(rect => {
-      if (y > source.y && y + rect.h > bottom) {
-        x = snapUp(x + columnWidth + GAP);
+      for (;;) {
+        const found = clear(others, x, y, rect.w, rect.h);
+        if (found.y === source.y || found.y + rect.h <= bottom) {
+          y = found.y;
+          break;
+        }
+        x = pastColumn(found.column, x + columnWidth, source.y, bottom);
         y = source.y;
         columnWidth = 0;
       }
-      const at = { ...rect, x, y };
+      const at = { ...rect, x: x + dx, y: y + dy };
       columnWidth = Math.max(columnWidth, rect.w);
       y = snapUp(y + rect.h + GAP);
       return at;

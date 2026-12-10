@@ -5,7 +5,7 @@ import { LUCIDE, toast } from '../../lib/dom';
 import { command } from '../../lib/keys';
 import { lane, ownerOf, redraw } from '../graph/graph';
 import { recordItemMoves } from './itemactions';
-import { onCanvas, place, rect } from './items';
+import { onCanvas, place, placed, rect } from './items';
 import { laneOrder, tidyLane } from './placegeom';
 import { selected, selectionAction } from './select';
 import { changed } from './view';
@@ -34,12 +34,19 @@ export function tidyCard(card: HTMLElement) {
   if (!onCanvas(card)) return toast('Tidy lays out a card on the canvas, not one pinned or in full view.');
   const windows = lane(card).filter(el => !el.dataset.locked);
   // every read before the first write: one layout
+  const mine = new Set([card, ...windows]),
+    // a group frame round the card isn't in the way: its members are
+    others = placed()
+      .filter(el => !mine.has(el) && el.dataset.kind !== 'group')
+      .map(rect);
   const from = rect(card),
     rects = windows.map(rect),
     order = laneOrder(rects); // keeps their order
   const to = tidyLane(
     from,
     order.map(index => rects[index]),
+    others,
+    !!card.dataset.locked,
   );
   if (!card.dataset.locked) place(card, to[0].x, to[0].y);
   order.forEach((index, slot) => place(windows[index], to[slot + 1].x, to[slot + 1].y));

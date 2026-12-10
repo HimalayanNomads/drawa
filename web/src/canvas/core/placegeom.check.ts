@@ -95,6 +95,22 @@ eq(
   ],
   'tidy wraps at the lane height; a too-tall window has its column alone',
 );
+eq(
+  tidyLane(card, [{ x: 0, y: 0, w: 416, h: 300 }], [{ x: 600, y: 100, w: 300, h: 100 }]).map(r => [r.x, r.y]),
+  [
+    [0, 0],
+    [496, 224],
+  ],
+  'tidy steps round another window in the lane',
+);
+eq(
+  tidyLane({ x: 5, y: 9, w: 460, h: 608 }, [{ x: 0, y: 0, w: 416, h: 300 }], [], true).map(r => [r.x, r.y]),
+  [
+    [5, 9],
+    [501, 9],
+  ],
+  'a locked card stays put and its lane lines up with where it is',
+);
 {
   // Tidy twice: the second changes nothing, even once the lane has wrapped
   const once = (rects: { x: number; y: number; w: number; h: number }[]) => {

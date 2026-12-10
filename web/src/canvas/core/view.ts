@@ -147,12 +147,14 @@ export function zoomView(k: number, cx: number, cy: number, settle = true) {
 let settling = 0;
 /** The zoom nearest `k` at which the 16px grid falls on whole device pixels. */
 export const crispZoom = (k: number) => {
+  if (k < MIN) return k; // a fit below the wheel's range stays as it is: clamping would lift it to MIN
   const step = 16 * devicePixelRatio;
   return clampZoom(Math.round(k * step) / step) || k;
 };
 /** Zoom to `k` around a screen point (the middle of the screen by default) and apply it. */
 export function zoomAt(k: number, cx = innerWidth / 2, cy = innerHeight / 2, glide = false) {
-  zoomView(k, cx, cy);
+  // a glide goes straight to the crisp level: a settle would snap it mid-animation
+  zoomView(glide ? crispZoom(k) : k, cx, cy, !glide);
   apply(glide);
 }
 
