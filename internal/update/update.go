@@ -79,21 +79,27 @@ func Check() (Info, error) {
 		return Info{Current: config.Version}, nil
 	}
 	cache.Lock()
-	defer cache.Unlock()
 	if time.Since(cache.checked) >= ttl {
 		latest, page, err := resolveTag("https://github.com/" + repo + "/releases/latest")
 		if err != nil {
-			return Info{Current: config.Version, Installed: cache.installed}, err
+			installed := cache.installed
+			cache.Unlock()
+			return Info{Current: config.Version, Installed: installed}, err
 		}
 		cache.latest, cache.url, cache.checked = latest, page, time.Now()
 		// one API call per new release (the unauthenticated limit is 60 an hour, plenty for that); a failure is
-		// tried again at the next check after ttl, and never fails this one
+		// tried again at the next check after ttl, and never fails this one. Fetched without the lock so other
+		// callers don't wait on a second network round trip.
 		if latest != cache.notesTag && newer(latest, config.Version) {
-			if n, err := fetchNotes("https://api.github.com/repos/" + repo + "/releases/tags/" + url.PathEscape(latest)); err == nil {
+			cache.Unlock()
+			n, err := fetchNotes("https://api.github.com/repos/" + repo + "/releases/tags/" + url.PathEscape(latest))
+			cache.Lock()
+			if err == nil {
 				cache.notes, cache.notesTag = n, latest
 			}
 		}
 	}
+	defer cache.Unlock()
 	notes := ""
 	if cache.notesTag == cache.latest {
 		notes = cache.notes
