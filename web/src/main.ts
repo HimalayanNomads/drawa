@@ -54,7 +54,7 @@ import { cards, cur, newSession, meta, cycleCards, nothingToWorkIn } from './ses
 import { attach } from './session/card/live';
 import { refreshModels, seedInfo } from './session/card/gen';
 import { loadSessions } from './session/card/history';
-import { startHostRuns } from './session/card/remote';
+import { startSchedules } from './session/card/schedule';
 import { DrawerPane } from './types/drawer';
 import { drawerPane, drawerOpen, toggleDrawer, closeDrawer } from './panels/drawer';
 import { agentsReady, installed, lastAgent, setLastAgent, title, blurb, chooser } from './lib/agents';
@@ -404,7 +404,7 @@ newSessionMenu();
 await restore();
 apply();
 if (nothingToWorkIn()) newSession({ here: items().length > 0 }); // a canvas with windows on it: stay where you were looking
-startHostRuns($('#bar-end')); // shown only once a host is configured
+startSchedules();
 document.fonts.ready.then(redraw); // card text reflow can shift edge anchors
 onChange(saveSoon);
 // server back after an outage (or a restart): pick the live streams and lists up again
