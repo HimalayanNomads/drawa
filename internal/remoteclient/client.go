@@ -1,0 +1,274 @@
+// Package remoteclient queues handoffs locally and follows their results on the configured host.
+package remoteclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"drawa/internal/config"
+	"drawa/internal/remotehost"
+)
+
+var ErrActive = errors.New("this card already has a host run")
+
+type entry struct {
+	Request   remotehost.Request
+	Run       remotehost.Run
+	Forwarded bool
+}
+
+type Client struct {
+	mu      sync.Mutex
+	dir     string
+	url     string
+	token   string
+	http    *http.Client
+	entries map[string]entry
+	alert   func(remotehost.Run)
+	ready   chan struct{}
+}
+
+func New(dir, address, token string, alert func(remotehost.Run)) (*Client, error) {
+	target, err := url.Parse(address)
+	if err != nil || target.Host == "" || target.User != nil || target.RawQuery != "" || target.Fragment != "" ||
+		(target.Path != "" && target.Path != "/") {
+		return nil, errors.New("remote host must be an HTTPS base URL")
+	}
+	ip := net.ParseIP(target.Hostname())
+	if target.Scheme != "https" && !(target.Scheme == "http" && ip != nil && ip.IsLoopback()) {
+		return nil, errors.New("remote host requires HTTPS (HTTP is available on loopback)")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	client := &Client{
+		dir: dir, url: strings.TrimRight(address, "/"), token: token, alert: alert,
+		ready: make(chan struct{}, 1), entries: make(map[string]entry),
+		http: &http.Client{
+			Timeout: 8 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}
+	for _, path := range files {
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return nil, readErr
+		}
+		var record entry
+		if json.Unmarshal(raw, &record) != nil || filepath.Base(path) != record.Run.ID+".json" ||
+			!config.UUIDRe.MatchString(record.Run.ID) {
+			return nil, fmt.Errorf("invalid remote run record %s", filepath.Base(path))
+		}
+		client.entries[record.Run.ID] = record
+	}
+	return client, nil
+}
+
+func (c *Client) Submit(request remotehost.Request) (remotehost.Run, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !config.UUIDRe.MatchString(request.ID) || !config.UUIDRe.MatchString(request.CardID) {
+		return remotehost.Run{}, errors.New("invalid run or card ID")
+	}
+	if existing, found := c.entries[request.ID]; found {
+		if existing.Run.CardID != request.CardID {
+			return remotehost.Run{}, ErrActive
+		}
+		return existing.Run, nil
+	}
+	if c.blocks(request.CardID) {
+		return remotehost.Run{}, ErrActive
+	}
+	record := entry{Request: request, Run: remotehost.Run{
+		ID: request.ID, CardID: request.CardID, Title: request.Title,
+		State: "queued", CreatedAt: time.Now().Unix(), RunAt: request.RunAt,
+	}}
+	if err := c.save(record); err != nil {
+		return remotehost.Run{}, err
+	}
+	select {
+	case c.ready <- struct{}{}:
+	default:
+	}
+	return record.Run, nil
+}
+
+func terminal(state string) bool {
+	return state == "done" || state == "failed" || state == "attention"
+}
+
+func (c *Client) blocks(cardID string) bool {
+	for _, record := range c.entries {
+		if record.Run.CardID == cardID && !terminal(record.Run.State) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Client) Blocks(cardID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.blocks(cardID)
+}
+
+func (c *Client) Detail(id string) (remotehost.Run, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	record, found := c.entries[id]
+	return record.Run, found
+}
+
+func (c *Client) Runs() []remotehost.Run {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	runs := make([]remotehost.Run, 0, len(c.entries))
+	for _, record := range c.entries {
+		run := record.Run
+		run.Output, run.Screenshot = "", ""
+		runs = append(runs, run)
+	}
+	sort.Slice(runs, func(i, j int) bool {
+		if runs[i].CreatedAt == runs[j].CreatedAt {
+			return runs[i].ID > runs[j].ID
+		}
+		return runs[i].CreatedAt > runs[j].CreatedAt
+	})
+	return runs
+}
+
+func (c *Client) save(record entry) error {
+	raw, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(c.dir, ".run-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(raw)
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(file.Name(), filepath.Join(c.dir, record.Run.ID+".json")); err != nil {
+		return err
+	}
+	c.entries[record.Run.ID] = record
+	return nil
+}
+
+func (c *Client) active() []entry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var pending []entry
+	for _, record := range c.entries {
+		if !terminal(record.Run.State) {
+			pending = append(pending, record)
+		}
+	}
+	sort.Slice(pending, func(i, j int) bool { return pending[i].Run.CreatedAt < pending[j].Run.CreatedAt })
+	return pending
+}
+
+// Poll is independent of any browser tab. The host's run ID is also the submission's idempotency key.
+func (c *Client) Poll(ctx context.Context) {
+	timer := time.NewTicker(5 * time.Second)
+	defer timer.Stop()
+	for {
+		c.Tick(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.ready:
+		case <-timer.C:
+		}
+	}
+}
+
+func (c *Client) Tick(ctx context.Context) {
+	for _, record := range c.active() {
+		run, retry := c.exchange(ctx, record)
+		if retry {
+			return
+		}
+		if run == record.Run && record.Forwarded {
+			continue
+		}
+		record.Run, record.Forwarded = run, true
+		// The durable copy on the host now owns the transcript.
+		record.Request = remotehost.Request{}
+		c.mu.Lock()
+		err := c.save(record)
+		c.mu.Unlock()
+		if err == nil && terminal(run.State) && c.alert != nil {
+			c.alert(run)
+		}
+	}
+}
+
+func (c *Client) exchange(ctx context.Context, record entry) (remotehost.Run, bool) {
+	path, method := "/v1/runs/"+record.Run.ID, http.MethodGet
+	var body io.Reader
+	if !record.Forwarded {
+		path, method = "/v1/runs", http.MethodPost
+		raw, _ := json.Marshal(record.Request) // all fields are strings
+		body = bytes.NewReader(raw)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, c.url+path, body)
+	if err != nil {
+		return record.Run, true
+	}
+	request.Header.Set("Authorization", "Bearer "+c.token)
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		return record.Run, true
+	}
+	defer response.Body.Close()
+	decoder := json.NewDecoder(io.LimitReader(response.Body, 16<<20))
+	switch {
+	case response.StatusCode >= 500 || response.StatusCode == http.StatusTooManyRequests:
+		return record.Run, true
+	case response.StatusCode >= 200 && response.StatusCode < 300:
+		var run remotehost.Run
+		if decoder.Decode(&run) != nil || run.ID != record.Run.ID || run.CardID != record.Run.CardID ||
+			!(run.State == "queued" || run.State == "running" || terminal(run.State)) {
+			return record.Run, true
+		}
+		return run, false
+	}
+	var failure struct{ Error string }
+	_ = decoder.Decode(&failure)
+	run := record.Run
+	run.State, run.FinishedAt = "failed", time.Now().Unix()
+	run.Message = failure.Error
+	if run.Message == "" {
+		run.Message = fmt.Sprintf("Host returned HTTP %d", response.StatusCode)
+	}
+	return run, false
+}

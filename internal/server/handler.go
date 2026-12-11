@@ -91,6 +91,7 @@ func ok(body any, err error) (any, int, error) {
 }
 
 var getRoutes = map[string]routeFunc{
+	"/api/remote": remoteRoute,
 	"/api/info": func(q url.Values) (any, int, error) {
 		return map[string]any{"root": config.Root, "version": config.Version}, 200, nil
 	},
@@ -514,6 +515,9 @@ func doPOST(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch r.URL.Path {
+	case "/api/remote":
+		submitRemote(w, raw)
+		return
 	case "/api/shell":
 		runShell(w, r, str(body["cmd"]))
 		return
@@ -592,6 +596,7 @@ func restartNow(w http.ResponseWriter) {
 	}
 	go func() {
 		time.Sleep(300 * time.Millisecond) // let the answer reach the page first
+		StopRemoteHost()
 		update.Restart()
 	}()
 }

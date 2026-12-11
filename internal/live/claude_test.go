@@ -4,11 +4,69 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"os"
 	"strings"
 	"testing"
 
 	"drawa/internal/config"
 )
+
+func TestClaudeUsageLimitResults(t *testing.T) {
+	input := []string{
+		`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":2000000000}}`,
+		`{"type":"result","subtype":"error_during_execution","is_error":true}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":2000000000}}`,
+		`{"type":"result","subtype":"success","is_error":true}`,
+		`{"type":"result","subtype":"error_during_execution","is_error":true}`,
+		`{"type":"assistant","error":"rate_limit","parent_tool_use_id":"subagent"}`,
+		`{"type":"result","subtype":"error_during_execution","is_error":true}`,
+		`{"type":"assistant","error":"rate_limit","parent_tool_use_id":null}`,
+		`{"type":"result","subtype":"success","is_error":true}`,
+		`{"type":"result","subtype":"success","is_error":true,"api_error_status":429}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}`,
+		`{"type":"result","subtype":"success","is_error":false}`,
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	_, err = io.WriteString(w, strings.Join(input, "\n")+"\n")
+	w.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := NewForTest("token", "gen")
+	sink.done = make(chan struct{})
+	sink.Exited(0)
+	(&claude{p: &Proc{Out: r}}).pump(sink)
+	lines, _ := sink.LinesFrom(0)
+	want := []struct {
+		limited bool
+		resetAt int64
+	}{{}, {true, 2000000000}, {}, {}, {}, {}, {}}
+	i := 0
+	for _, line := range lines {
+		var result struct {
+			Type       string
+			UsageLimit bool  `json:"usage_limit"`
+			ResetAt    int64 `json:"resets_at"`
+		}
+		if err := json.Unmarshal([]byte(line), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Type != "result" {
+			continue
+		}
+		if i >= len(want) || result.UsageLimit != want[i].limited || result.ResetAt != want[i].resetAt {
+			t.Fatalf("unexpected result %d: %s", i, line)
+		}
+		i++
+	}
+	if i != len(want) {
+		t.Fatalf("got %d results, want %d", i, len(want))
+	}
+}
 
 // Unsend writes cancel_async_message for the message's uuid and returns what the CLI's control_response says.
 func TestClaudeUnsend(t *testing.T) {

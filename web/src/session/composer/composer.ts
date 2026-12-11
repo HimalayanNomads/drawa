@@ -1,7 +1,7 @@
 // biome-ignore-all assist/source/organizeImports: import order here is evaluation order, which sets registration order (see CLAUDE.md)
 // A card's message box: the textarea with send / stop, the "/" (skills, commands) and "@" (canvas items) menu,
 // and the chips for canvas items attached to the next message (typed with @ or dropped on the box).
-import { make, ICON, ping, toast } from '../../lib/dom';
+import { make, ICON, ping, project, toast } from '../../lib/dom';
 import { api, post, q as enc } from '../../lib/api';
 import { centerOn } from '../../canvas/core/placement';
 import { onDrop } from '../../canvas/core/drag';
@@ -10,6 +10,7 @@ import { link, unlink, onForget } from '../../canvas/graph/graph';
 import { canvasRefs, refOf, refIcon, isPicture, type Ref } from '../../canvas/core/refs';
 import { cards, focus, meta, clearSession } from '../card/session';
 import { renderCard } from '../card/render';
+import { canSendLocally } from '../card/remote';
 import type { Session } from '../../types/session';
 import { send } from '../card/live';
 import { decodeImages, thumbnail, type Pasted } from './images';
@@ -19,7 +20,9 @@ import { MAX_MESSAGE_SIZE, pdfBytes } from './pdfLimits';
 import { pdf, raster } from './filetypes';
 import { runShell } from './shell';
 import { modePicker } from '../card/mode';
-import { modelPicker, effortPicker, effortNote, infoBadge } from '../card/gen';
+import { modelPicker, effortPicker, effortNote, infoBadge, lastModel } from '../card/gen';
+import { fallbackPicker, providerPicker } from '../card/backendpicker';
+import { selectBackend } from '../card/handover';
 import { recall } from './recall';
 import { who, metaNow, textOnly } from '../../lib/agents';
 import { enhance } from '../../lib/select';
@@ -60,7 +63,21 @@ export function composer(S: Session, body: HTMLElement) {
     effortSel = effortPicker(S),
     pick = modePicker(S);
   const gen = make('div', 'gensel'); // model + effort, then the status line (text and rings together) below them
-  gen.append(modelSel, effortSel);
+  gen.append(
+    providerPicker(S, backend => {
+      if (S.sid || S.pending || S.switching || S.segments?.length || (S.gen && !S.gone) || backend === S.backend)
+        return;
+      S.fallback = undefined;
+      S.standbyUntil = undefined;
+      S.limitedUntil = undefined;
+      selectBackend(S, backend, lastModel(backend));
+      S.log.querySelector('.empty > p')?.replaceChildren(`${who(backend)} works in ${project.root}`);
+      saveSoon();
+    }),
+    modelSel,
+    effortSel,
+    fallbackPicker(S),
+  );
   const note = effortNote(S);
   if (note) gen.append(note);
   gen.append(infoBadge(S));
@@ -95,6 +112,7 @@ export function composer(S: Session, body: HTMLElement) {
   };
   form.onsubmit = e => {
     e.preventDefault();
+    if (!canSendLocally(S)) return;
     const p = ta.value.trim();
     if (p.startsWith('!')) {
       // shell mode: run it here, it goes to Claude with the next message

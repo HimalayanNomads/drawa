@@ -19,9 +19,10 @@ import { save, saveSoon } from '../../lib/store';
 import { composer } from '../composer/composer';
 import { keepImages } from '../composer/drafts';
 import { lastEffort, lastModel, seedInfo } from './gen';
-import { loadSessions } from './history';
+import { loadSessions, rememberHandover } from './history';
 import { attach } from './live';
 import { lastMode } from './mode';
+import { addHostControls, canSendLocally } from './remote';
 import { pinToBottom, renderCard } from './render';
 import { unwatchTurns, watchTurns } from './turns';
 import { windowCount } from './wincount';
@@ -191,6 +192,7 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
   log.dataset.inkRows = ''; // and stays on the message it was drawn over (see canvas/ink/inkrows.ts)
   log.append(emptyState(S));
   cards.push(S);
+  addHostControls(S);
   attach(); // the page's one stream reads this card too, from its process's first line once it starts
 
   card.addEventListener('rename', e => {
@@ -280,6 +282,7 @@ export const nothingToWorkIn = () => !cards.length && !items('terminal').length;
 /** Close a card: stop its process, take its windows and ink with it, and refresh History (a new card if it was the
  *  last). */
 export function closeSession(S: Session) {
+  rememberHandover(S);
   post('close', { cid: S.cid }).catch(() => {});
   moveAllOut(S.card); // the windows inside it stay, on the canvas beside where it was
   S.images = [];
@@ -301,6 +304,8 @@ export function closeSession(S: Session) {
 /** /clear: a fresh conversation in this card. The CLI's own /clear does nothing in the mode the cards run it in,
  *  so the card's process is closed and its next message starts a new one; the old conversation stays in History. */
 export async function clearSession(S: Session) {
+  if (!canSendLocally(S)) return;
+  rememberHandover(S);
   S.stale = S.gen; // lines the old process still sends (a busy turn's tail, its exit) mustn't land in the cleared card
   S.log.replaceChildren(make('p', 'none', 'Clearing…')); // a send that's mid-way sees its bubble gone and stops (live.ts)
   await post('close', { cid: S.cid }).catch(() => {});
@@ -321,6 +326,8 @@ export async function clearSession(S: Session) {
     queued: [],
     picked: false,
     ctx: { used: 0, max: 0 },
+    segments: undefined,
+    switching: undefined,
   });
   S.asks.clear();
   S.sentRefs.clear();

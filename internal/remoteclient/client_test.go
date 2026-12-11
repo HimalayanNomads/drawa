@@ -1,0 +1,77 @@
+package remoteclient
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"drawa/internal/remotehost"
+)
+
+func TestQueuedRunSurvivesOfflineHostAndRestart(t *testing.T) {
+	var requests int
+	finished := false
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Errorf("missing host authentication")
+		}
+		if requests == 1 {
+			http.Error(w, "offline", http.StatusServiceUnavailable)
+			return
+		}
+		if r.Method == "POST" {
+			var request remotehost.Request
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Transcript != "earlier turn" {
+				t.Errorf("bad handoff request: %#v (%v)", request, err)
+			}
+		} else if r.Method != "GET" {
+			t.Errorf("unexpected method: %s", r.Method)
+		}
+		state := "running"
+		if finished {
+			state = "done"
+		}
+		json.NewEncoder(w).Encode(remotehost.Run{ID: testRunID, CardID: testRunID, State: state})
+	}))
+	defer host.Close()
+
+	dir := t.TempDir()
+	var alerts []string
+	newClient := func() *Client {
+		t.Helper()
+		client, err := New(dir, host.URL, "test-key", func(run remotehost.Run) { alerts = append(alerts, run.State) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client
+	}
+	client := newClient()
+	request := remotehost.Request{ID: testRunID, CardID: testRunID, Transcript: "earlier turn"}
+	if queued, err := client.Submit(request); err != nil || queued.State != "queued" {
+		t.Fatalf("submit = %#v, %v", queued, err)
+	}
+	client.Tick(context.Background())
+	if !client.Blocks(testRunID) || client.Runs()[0].State != "queued" {
+		t.Fatal("offline host lost its queued run")
+	}
+	client = newClient()
+	client.Tick(context.Background())
+	if client.Runs()[0].State != "running" {
+		t.Fatal("queued run did not reach reconnected host")
+	}
+	finished = true
+	client = newClient()
+	client.Tick(context.Background())
+	if client.Blocks(testRunID) || client.Runs()[0].State != "done" {
+		t.Fatal("completion did not release the card")
+	}
+	client.Tick(context.Background())
+	if requests != 3 || len(alerts) != 1 || alerts[0] != "done" {
+		t.Fatalf("%d requests, alerts %v", requests, alerts)
+	}
+}
+
+const testRunID = "7361e62c-5281-4c2f-8b23-62c0920397be"

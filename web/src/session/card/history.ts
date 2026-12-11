@@ -11,17 +11,79 @@ import { api, q, type SavedMessage, type SessionInfo } from '../../lib/api';
 import { $, ago, button, copyButton, make, quietPings, toast } from '../../lib/dom';
 import { enhanceMarked } from '../../lib/markdown';
 import { searchBox } from '../../lib/searchbox';
-import { save } from '../../lib/store';
+import { persist, save } from '../../lib/store';
 import { paneShown } from '../../panels/drawer';
 import { DrawerPane } from '../../types/drawer';
-import type { Session } from '../../types/session';
+import type { Session, SessionSegment } from '../../types/session';
 import { replay } from '../stream/stream';
+import { setEffort, setModel } from './gen';
+import { setMode } from './mode';
 import { pinToBottom, renderCard } from './render';
 import { cards, focus, newSession } from './session';
 
 let saved: SessionInfo[] = []; // what the server answered for savedFor (all, newest first, when empty)
 let savedFor = ''; // the query the list shows the answer to: the box can be ahead of it
 let asked = ''; // the query the newest request was for: an answer to an older one is dropped
+
+type RoutedHistory = Pick<
+  Session,
+  | 'sid'
+  | 'backend'
+  | 'model'
+  | 'effort'
+  | 'mode'
+  | 'title'
+  | 'fallback'
+  | 'segments'
+  | 'standbyUntil'
+  | 'limitedUntil'
+  | 'switching'
+>;
+
+const routedHistory = new Map<string, RoutedHistory>();
+persist(
+  'routedHistory',
+  () => [...routedHistory.values()],
+  (conversations: RoutedHistory[]) => {
+    for (const conversation of conversations) {
+      const first = conversation.segments?.[0];
+      if (first) routedHistory.set(first.sid, conversation);
+    }
+  },
+  0,
+);
+
+/** The CLIs retain the transcripts. Remember how to reopen them together from Drawa's History. */
+export function rememberHandover(S: Session) {
+  const first = S.segments?.[0];
+  if (!first) return;
+  const { sid, backend, model, effort, mode, title, fallback, segments, standbyUntil, limitedUntil, switching } = S;
+  routedHistory.set(first.sid, {
+    sid,
+    backend,
+    model,
+    effort,
+    mode,
+    title,
+    fallback,
+    segments: segments?.slice(),
+    standbyUntil,
+    limitedUntil,
+    switching,
+  });
+}
+
+function matchesConversation(conversation: Pick<Session, 'sid' | 'segments'>, id: string) {
+  return conversation.sid === id || conversation.segments?.some(segment => segment.sid === id);
+}
+
+function routedConversation(id: string) {
+  return cards.find(card => card.segments?.length && matchesConversation(card, id)) ?? savedRoutedConversation(id);
+}
+
+function savedRoutedConversation(id: string) {
+  return [...routedHistory.values()].find(conversation => matchesConversation(conversation, id));
+}
 
 /** List this folder's saved conversations in the History panel (the open ones marked): the newest, or every one
  *  that matches the search box, by name or ID (the server searches them all, not only the newest). Skipped while the
@@ -62,7 +124,13 @@ const idShapes = () =>
 /** Draw the list. An ID that matched nothing gets a row to continue it (another agent's, or one not listed). */
 function showSessions() {
   const query = savedFor;
-  const rows: HTMLElement[] = saved.map(sessionRow);
+  const listed = new Set<RoutedHistory>();
+  const rows = saved.flatMap<HTMLElement>(session => {
+    const routed = routedConversation(session.id);
+    if (routed && listed.has(routed)) return [];
+    if (routed) listed.add(routed);
+    return sessionRow(routed ? { ...session, title: routed.title } : session);
+  });
   // after the matches, so Enter (which opens the first row) opens a match rather than asking for an ID that isn't one
   const id = sessionIdIn(query);
   if (id && !saved.some(session => session.id === id)) rows.push(continueRow(id));
@@ -80,7 +148,7 @@ function showSessions() {
 
 /** One saved session: opens it on the canvas, with a button that copies its ID. */
 function sessionRow(session: SessionInfo) {
-  const open = make('button', `sess${cards.some(card => card.sid === session.id) ? ' open' : ''}`),
+  const open = make('button', `sess${cards.some(card => matchesConversation(card, session.id)) ? ' open' : ''}`),
     details = make('span', 'd');
   details.append(make('span', '', ago(session.mtime)));
   if (installed().length > 1) details.prepend(make('span', 'agent', title(session.backend ?? 'claude'))); // which agent's, once there's a choice
@@ -171,20 +239,36 @@ export const sessionPath = (id: string, backend = 'claude') =>
 
 /** Open a saved conversation in a card (or bring its open card into view), replaying its transcript. */
 export async function resume(
-  s: { id: string; title: string; cid?: string; backend?: string },
+  s: { id: string; title: string; cid?: string; backend?: string; segments?: SessionSegment[] },
   at?: Rect,
   o: { got?: Promise<unknown>; quiet?: boolean } = {},
 ) {
-  const open = cards.find(t => t.sid === s.id);
+  const open = cards.find(t => matchesConversation(t, s.id));
   if (open) {
     focus(open);
     centerOn(open.card);
+    return;
+  }
+  const routed = !at && savedRoutedConversation(s.id);
+  if (routed) {
+    const S = newSession({ backend: routed.backend });
+    const { model, effort, mode, ...conversation } = routed;
+    Object.assign(S, { ...conversation, segments: routed.segments?.slice() });
+    setModel(S, model);
+    setEffort(S, effort);
+    setMode(S, mode, false);
+    await fill(S, S.sid ? api(sessionPath(S.sid, S.backend)) : Promise.resolve([]), true);
+    redraw();
+    centerOn(S.card);
+    save();
+    loadSessions();
     return;
   }
   const backend = s.backend ?? 'claude';
   const blank = !at && cards.find(t => !t.sid && !t.pending && t.backend === backend && t.log.querySelector('.empty'));
   const S = blank || newSession(at ? { rect: at, cid: s.cid, backend } : { backend });
   S.sid = s.id;
+  S.segments = s.segments;
   S.title = s.title.slice(0, 48);
   await fill(S, o.got ?? api(sessionPath(s.id, backend)), !!(at && s.cid));
   redraw();
@@ -192,6 +276,10 @@ export async function resume(
   if (o.quiet) return;
   save();
   loadSessions();
+}
+
+export function restoreSegments(S: Session) {
+  return fill(S, Promise.resolve([]), true);
 }
 
 /** Lines of the card's process were dropped before this page read them (the stream said `_gap`): rebuild its log
@@ -220,6 +308,18 @@ async function fill(S: Session, fetched: Promise<unknown>, restored: boolean, ke
   S.log.replaceChildren(make('p', 'none', 'Loading session…'));
   renderCard(S);
   let msgs: SavedMessage[] | undefined;
+  const archived = Promise.all(
+    (S.segments ?? []).map(async segment => ({
+      segment,
+      messages: await api<(SavedMessage & { uuid?: string })[]>(sessionPath(segment.sid, segment.backend))
+        .then(messages =>
+          segment.retriedPromptId
+            ? messages.filter(message => message.role !== 'user' || message.uuid !== segment.retriedPromptId)
+            : messages,
+        )
+        .catch(() => null),
+    })),
+  );
   try {
     const got = await fetched;
     if (Array.isArray(got)) msgs = got; // else an older server's 200 {missing: true}
@@ -229,6 +329,10 @@ async function fill(S: Session, fetched: Promise<unknown>, restored: boolean, ke
       S.log.replaceChildren(make('div', 'err', `Could not load this session: ${x.message}`));
       return;
     }
+  }
+  if (!msgs && S.segments?.length) {
+    msgs = [];
+    if (restored) S.n = 0;
   }
   if (!msgs) {
     // no transcript yet
@@ -241,6 +345,7 @@ async function fill(S: Session, fetched: Promise<unknown>, restored: boolean, ke
       S.log.replaceChildren(make('div', 'err', 'Could not load this session: its transcript isn\u2019t written yet.'));
     return;
   }
+  const previous = await archived;
   // rows the live stream added while the transcript loaded (after the placeholder) are newer: they go after it, and
   // its replay mustn't take over their blocks still streaming
   const streamed = [...S.log.children].slice(1),
@@ -261,13 +366,36 @@ async function fill(S: Session, fetched: Promise<unknown>, restored: boolean, ke
     const own = (m: SavedMessage & { parent?: string }) => !m.parent;
     const main = msgs.filter(own),
       agents = msgs.filter(m => !own(m));
-    let cut = Math.max(0, main.length - SHOWN);
-    while (cut > 0 && main[cut].role !== 'user') cut--;
     agents.filter(m => (m as { aid?: string }).aid).forEach(m => replay(S, m)); // ids first: replayed SendMessage calls need them
-    S.log = older;
-    main.slice(0, cut).forEach(m => replay(S, m));
-    S.log = live;
-    main.slice(cut).forEach(m => replay(S, m));
+    let olderCount =
+      main.length + previous.reduce((total, entry) => total + (entry.messages?.filter(own).length ?? 0), 0) - SHOWN;
+    const replayMain = (messages: SavedMessage[]) => {
+      let cut = Math.min(messages.length, Math.max(0, olderCount));
+      while (cut > 0 && cut < messages.length && messages[cut].role !== 'user') cut--;
+      S.log = older;
+      messages.slice(0, cut).forEach(m => replay(S, m));
+      S.log = live;
+      messages.slice(cut).forEach(m => replay(S, m));
+      olderCount -= cut;
+    };
+    const active = { backend: S.backend, sid: S.sid, ctx: S.ctx };
+    for (const { segment, messages } of previous) {
+      const target = olderCount > 0 ? older : live;
+      target.append(make('p', 'note', `Earlier turns with ${title(segment.backend)}`));
+      if (!messages) {
+        target.append(make('p', 'err', 'Could not load this part of the conversation.'));
+        continue;
+      }
+      Object.assign(S, { backend: segment.backend, sid: segment.sid, ctx: { used: 0, max: 0 } });
+      try {
+        messages.filter(m => (m as { aid?: string }).aid).forEach(m => replay(S, m));
+        replayMain(messages.filter(own));
+        messages.filter(m => !own(m) && !(m as { aid?: string }).aid).forEach(m => replay(S, m));
+      } finally {
+        Object.assign(S, active);
+      }
+    }
+    replayMain(main);
     agents.filter(m => !(m as { aid?: string }).aid).forEach(m => replay(S, m)); // after: their Agent calls made their windows
   } catch (e) {
     live.append(make('div', 'err', `Could not load all of this session: ${(e as Error).message}`));

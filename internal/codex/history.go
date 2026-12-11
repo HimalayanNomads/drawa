@@ -173,7 +173,11 @@ func convert(items []threadItem) []map[string]any {
 			flush()
 			c := plain(it.userContent())
 			sessions.Clip(c) // sent images become /api/images addresses
-			msgs = append(msgs, map[string]any{"role": "user", "content": c})
+			message := map[string]any{"role": "user", "content": c}
+			if it.ClientID != "" {
+				message["uuid"] = it.ClientID
+			}
+			msgs = append(msgs, message)
 		case it.Type == "agentMessage" || it.Type == "plan":
 			if len(results) > 0 {
 				flush()

@@ -310,7 +310,7 @@ func TestMCPConfigFile(t *testing.T) {
 
 // A backend nobody registered can't start a card, and leaves nothing registered.
 func TestStartUnknownBackend(t *testing.T) {
-	if _, err := Start("11111111-1111-1111-1111-111111111111", "nope", "", "", "", ""); err == nil {
+	if _, err := Start("11111111-1111-1111-1111-111111111111", "nope", "", "", "", "", false); err == nil {
 		t.Fatal("started a card with an unknown backend")
 	}
 	Mu.Lock()
@@ -397,20 +397,20 @@ func TestEffortReplacesIdle(t *testing.T) {
 	Register("test-effort", Kind{Spawn: func(Spec, Sink) (Backend, error) { return closeCount{closed: &closed}, nil }})
 	const cid = "22222222-2222-2222-2222-222222222222"
 	t.Cleanup(func() { Mu.Lock(); delete(Registry, cid); Mu.Unlock(); delete(kinds, "test-effort") })
-	a, _ := Start(cid, "test-effort", "", "", "", "high")
-	if b, _ := Start(cid, "test-effort", "", "", "", "high"); b != a || closed != 0 {
+	a, _ := Start(cid, "test-effort", "", "", "", "high", false)
+	if b, _ := Start(cid, "test-effort", "", "", "", "high", false); b != a || closed != 0 {
 		t.Fatal("same effort: replaced")
 	}
 	a.mu.Lock()
 	a.busy = true
 	a.mu.Unlock()
-	if b, _ := Start(cid, "test-effort", "", "", "", "low"); b != a {
+	if b, _ := Start(cid, "test-effort", "", "", "", "low", false); b != a {
 		t.Fatal("replaced mid-turn")
 	}
 	a.mu.Lock()
 	a.busy = false
 	a.mu.Unlock()
-	b, _ := Start(cid, "test-effort", "", "", "", "low")
+	b, _ := Start(cid, "test-effort", "", "", "", "low", false)
 	if b == a || closed != 1 || !a.replaced {
 		t.Fatalf("idle with another effort: same process %v, closed %d", b == a, closed)
 	}
@@ -429,8 +429,8 @@ func TestEffortSetterKeeps(t *testing.T) {
 	Register("test-effort2", Kind{Spawn: func(Spec, Sink) (Backend, error) { return effortCount{closeCount{closed: &closed}, &set}, nil }})
 	const cid = "33333333-3333-3333-3333-333333333333"
 	t.Cleanup(func() { Mu.Lock(); delete(Registry, cid); Mu.Unlock(); delete(kinds, "test-effort2") })
-	a, _ := Start(cid, "test-effort2", "", "", "", "high")
-	if b, _ := Start(cid, "test-effort2", "", "", "", "low"); b != a || closed != 0 || set != "low" {
+	a, _ := Start(cid, "test-effort2", "", "", "", "high", false)
+	if b, _ := Start(cid, "test-effort2", "", "", "", "low", false); b != a || closed != 0 || set != "low" {
 		t.Fatalf("same %v closed %d set %q", b == a, closed, set)
 	}
 }

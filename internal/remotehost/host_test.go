@@ -1,0 +1,256 @@
+package remotehost
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"drawa/internal/config"
+)
+
+func gitRun(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = root
+	data, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, data)
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func checkout(t *testing.T) (root, commit string) {
+	t.Helper()
+	root = t.TempDir()
+	gitRun(t, root, "init")
+	gitRun(t, root, "remote", "add", "origin", "https://user:password@GitHub.COM/Acme/Project.git?token=secret")
+	if err := os.WriteFile(filepath.Join(root, "code"), []byte("clean\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "code")
+	gitRun(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "initial")
+	return root, gitRun(t, root, "rev-parse", "HEAD")
+}
+
+func TestReadCheckoutReturnsOriginWithoutCredentialsAndRejectsTrackedChanges(t *testing.T) {
+	root, commit := checkout(t)
+	repo, head, err := ReadCheckout(root)
+	if err != nil || repo != "github.com/acme/project" || head != commit {
+		t.Fatalf("checkout = %q, %q, %v", repo, head, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "code"), []byte("dirty\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadCheckout(root); err == nil {
+		t.Fatal("dirty checkout accepted")
+	}
+	gitRun(t, root, "add", "code")
+	if _, _, err := ReadCheckout(root); err == nil {
+		t.Fatal("staged change accepted")
+	}
+}
+
+const testToken = "a-long-test-bearer-secret"
+
+func call(t *testing.T, h http.Handler, method, path, token string, request *Request) *httptest.ResponseRecorder {
+	t.Helper()
+	var body []byte
+	if request != nil {
+		var err error
+		body, err = json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, req)
+	return out
+}
+
+func completed(t *testing.T, h *Host, id string) Run {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second) // returns as soon as it finishes; generous for a loaded `go test ./...`
+	for time.Now().Before(deadline) {
+		resp := call(t, h, "GET", "/v1/runs/"+id, testToken, nil)
+		var run Run
+		if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &run) != nil {
+			t.Fatalf("detail = HTTP %d: %s", resp.Code, resp.Body.String())
+		}
+		if run.FinishedAt != 0 {
+			return run
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("run did not finish")
+	return Run{}
+}
+
+func TestHostPersistsOneRunPerIDWithoutExposingInput(t *testing.T) {
+	root, commit := checkout(t)
+	dir := t.TempDir()
+	h, err := New(dir, root, testToken, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := call(t, h, "GET", "/v1/runs", "", nil); out.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated list = %d", out.Code)
+	}
+	request := Request{ID: "run_1", CardID: "card-1", Title: "Continue", Backend: "claude", Repo: "github.com/acme/wrong", Commit: commit, Transcript: "private transcript", Prompt: "private prompt"}
+	out := call(t, h, "POST", "/v1/runs", testToken, &request)
+	if out.Code != http.StatusAccepted {
+		t.Fatalf("submit = HTTP %d: %s", out.Code, out.Body.String())
+	}
+	first := completed(t, h, request.ID)
+	if first.State != "attention" || first.Message == "" {
+		t.Fatalf("wrong-checkout result = %+v", first)
+	}
+	h, err = New(dir, root, testToken, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Title = "Changed on retry"
+	out = call(t, h, "POST", "/v1/runs", testToken, &request)
+	var retry Run
+	if out.Code != http.StatusOK || json.Unmarshal(out.Body.Bytes(), &retry) != nil || retry != first {
+		t.Fatalf("idempotent submit = HTTP %d: %s", out.Code, out.Body.String())
+	}
+	out = call(t, h, "GET", "/v1/runs", testToken, nil)
+	var list []Run
+	if out.Code != http.StatusOK || json.Unmarshal(out.Body.Bytes(), &list) != nil || len(list) != 1 || list[0].ID != request.ID {
+		t.Fatalf("list = HTTP %d: %s", out.Code, out.Body.String())
+	}
+	for _, private := range []string{request.Transcript, request.Prompt, request.Repo} {
+		if strings.Contains(out.Body.String(), private) {
+			t.Fatalf("list exposed %q", private)
+		}
+	}
+}
+
+func TestHostBlocksExternalPreviewsBeforeSubmitting(t *testing.T) {
+	root, commit := checkout(t)
+	h, err := New(t.TempDir(), root, testToken, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := Request{ID: "run_1", CardID: "card-1", Backend: "claude", Repo: "github.com/acme/project", Commit: commit, Prompt: "continue"}
+	for _, preview := range []string{"file:///etc/passwd", "https://example.com", "http://127.0.0.1@example.com", "http://localhost:0"} {
+		request.PreviewURL = preview
+		out := call(t, h, "POST", "/v1/runs", testToken, &request)
+		if out.Code != http.StatusBadRequest {
+			t.Errorf("%s: HTTP %d, want 400", preview, out.Code)
+		}
+	}
+}
+
+func TestHostUsesStructuredAgentResultAndStopsAtApproval(t *testing.T) {
+	root, commit := checkout(t)
+	oldRoot := config.Root
+	config.Root = root
+	t.Cleanup(func() { config.Root = oldRoot })
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	h, err := New(t.TempDir(), root, testToken, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude := filepath.Join(bin, "claude")
+	for _, tc := range []struct {
+		id, events, state, output string
+	}{
+		{"success", `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"streamed text"}}}
+{"type":"result","subtype":"success","is_error":false,"result":"final answer"}`, "done", "final answer"},
+		{"ask", `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"partial answer"}}}
+{"type":"control_request","request_id":"42","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"secret"}}}
+{"type":"result","subtype":"success","is_error":false,"result":"ignore after approval"}`, "attention", "partial answer"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			script := "#!/bin/sh\nIFS= read -r input\ncase \"$input\" in *transcript*prompt*) ;; *) exit 2 ;; esac\ncat <<'EVENTS'\n" + tc.events + "\nEVENTS\n"
+			if err := os.WriteFile(claude, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			request := Request{ID: tc.id, CardID: "card-1", Backend: "claude", Repo: "github.com/acme/project", Commit: commit, Transcript: "transcript", Prompt: "prompt"}
+			if out := call(t, h, "POST", "/v1/runs", testToken, &request); out.Code != http.StatusAccepted {
+				t.Fatalf("submit = HTTP %d: %s", out.Code, out.Body.String())
+			}
+			run := completed(t, h, request.ID)
+			if run.State != tc.state || run.Output != tc.output || strings.Contains(run.Message, "secret") {
+				t.Fatalf("result = %+v", run)
+			}
+		})
+	}
+}
+
+func TestScheduledRunWaitsAndLetsImmediateRunsPass(t *testing.T) {
+	root, commit := checkout(t)
+	dir := t.TempDir()
+	h, err := New(dir, root, testToken, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheduled := Request{
+		ID: "scheduled", CardID: "card-1", Backend: "claude", Repo: "github.com/acme/wrong",
+		Commit: commit, Prompt: "private scheduled prompt", RunAt: time.Now().Add(2 * time.Second).Unix(),
+	}
+	if out := call(t, h, "POST", "/v1/runs", testToken, &scheduled); out.Code != http.StatusAccepted {
+		t.Fatalf("submit = HTTP %d: %s", out.Code, out.Body.String())
+	}
+	out := call(t, h, "GET", "/v1/runs/scheduled", testToken, nil)
+	var run Run
+	if err := json.Unmarshal(out.Body.Bytes(), &run); err != nil || run.State != "queued" || run.RunAt != scheduled.RunAt || strings.Contains(out.Body.String(), scheduled.Prompt) {
+		t.Fatalf("scheduled detail = %s", out.Body.String())
+	}
+	immediate := scheduled
+	immediate.ID, immediate.RunAt = "immediate", 0
+	if out := call(t, h, "POST", "/v1/runs", testToken, &immediate); out.Code != http.StatusAccepted {
+		t.Fatalf("submit = HTTP %d: %s", out.Code, out.Body.String())
+	}
+	if run := completed(t, h, immediate.ID); run.FinishedAt >= scheduled.RunAt {
+		t.Fatalf("immediate run completed after the schedule: %+v", run)
+	}
+	if run := completed(t, h, scheduled.ID); run.FinishedAt < scheduled.RunAt {
+		t.Fatalf("scheduled run completed early: %+v", run)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "scheduled.json"))
+	if err != nil || bytes.Contains(data, []byte(scheduled.Prompt)) {
+		t.Fatalf("finished schedule retained its input: %v, %s", err, data)
+	}
+}
+
+func TestHostRestoresQueuedSchedule(t *testing.T) {
+	root, commit := checkout(t)
+	dir := t.TempDir()
+	created := time.Now().Add(-2 * time.Second).Unix()
+	due := time.Now().Add(-1 * time.Second).Unix()
+	data, err := json.Marshal(map[string]any{
+		"id": "restored", "cardId": "card-1", "title": "Scheduled", "state": "queued",
+		"createdAt": created, "runAt": due,
+		"pending": Request{ID: "restored", CardID: "card-1", Title: "Scheduled", Backend: "codex",
+			Repo: "github.com/acme/wrong", Commit: commit, Prompt: "restore this schedule", RunAt: due},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "restored.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	h, err := New(dir, root, testToken, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := completed(t, h, "restored")
+	if run.State != "attention" || !strings.Contains(run.Message, "different Git origin") || run.RunAt != due {
+		t.Fatalf("restored result = %+v", run)
+	}
+}

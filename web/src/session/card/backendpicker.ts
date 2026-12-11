@@ -1,0 +1,131 @@
+import { agentMeta, installed, type Model, metaNow, title } from '../../lib/agents';
+import { make } from '../../lib/dom';
+import { enhance } from '../../lib/select';
+import { saveSoon } from '../../lib/store';
+import type { Session } from '../../types/session';
+import { meta } from './session';
+
+type FallbackControl = {
+  root: HTMLElement;
+  select: HTMLSelectElement;
+  status: HTMLElement;
+  backend?: string;
+  models?: Model[];
+  requestedCodexModels?: boolean;
+};
+
+const controls = new WeakMap<Session, FallbackControl>();
+const providerControls = new WeakMap<Session, HTMLSelectElement>();
+const modelPrefix = 'model:';
+
+function standbyBackend(S: Session) {
+  if (S.backend !== 'claude' && S.backend !== 'codex') return;
+  const agents = installed();
+  if (agents.some(agent => agent.name === 'claude') && agents.some(agent => agent.name === 'codex'))
+    return S.backend === 'claude' ? 'codex' : 'claude';
+}
+
+function modelOption(model: string, label: string, description = '') {
+  return Object.assign(make('option', '', label), { value: modelPrefix + model, title: description });
+}
+
+/** Choose the starting CLI from the same footer that chooses its model. */
+export function providerPicker(S: Session, choose: (backend: string) => void) {
+  const root = make('span');
+  const select = make('select');
+  select.setAttribute('aria-label', 'Active provider');
+  const agents = installed();
+  root.hidden = agents.length < 2;
+  select.append(...agents.map(agent => Object.assign(make('option', '', agent.title), { value: agent.name })));
+  select.onchange = () => choose(select.value);
+  root.append(select);
+  providerControls.set(S, select);
+  refreshProviderPicker(S);
+  enhance(select);
+  return root;
+}
+
+export function refreshProviderPicker(S: Session) {
+  const select = providerControls.get(S);
+  if (!select) return;
+  if (select.value !== S.backend) select.value = S.backend;
+  const locked = !!(S.sid || S.pending || S.switching || S.segments?.length || (S.gen && !S.gone));
+  if (select.disabled !== locked) select.disabled = locked;
+  const label = locked ? 'Provider running this conversation' : 'Choose which provider starts this conversation';
+  if (select.title !== label) select.title = label;
+}
+
+/** The optional model to use when the active provider reaches its usage limit. */
+export function fallbackPicker(S: Session): HTMLElement {
+  const root = make('span', 'fallbackpicker');
+  const select = make('select');
+  const status = make('span', 'effortnote');
+  status.setAttribute('role', 'status');
+  select.setAttribute('aria-label', 'Fallback model');
+  root.append(select, status);
+  controls.set(S, { root, select, status });
+  select.onchange = () => {
+    const backend = standbyBackend(S);
+    S.fallback = backend && select.value ? { backend, model: select.value.slice(modelPrefix.length) } : undefined;
+    saveSoon();
+    refreshFallbackPicker(S);
+  };
+  refreshFallbackPicker(S);
+  enhance(select);
+  return root;
+}
+
+/** Reflect restored preferences, catalog updates and an active backend change. */
+export function refreshFallbackPicker(S: Session) {
+  const control = controls.get(S);
+  if (!control) return;
+  const { root, select, status } = control;
+  const backend = standbyBackend(S);
+  root.hidden = !backend;
+  if (!backend) return;
+
+  const name = title(backend);
+  const locked = !!(S.pending || S.bg || S.transferring || S.asks.size);
+  if (select.disabled !== locked) select.disabled = locked;
+  const catalog = backend === 'claude' ? meta.models : metaNow(backend).models;
+  const models = catalog.length ? catalog : undefined;
+  const selected = S.fallback?.backend === backend ? S.fallback.model : undefined;
+  const value = selected === undefined ? '' : modelPrefix + selected;
+  if (control.backend !== backend || control.models !== models || select.value !== value) {
+    const options = [
+      make('option', '', 'Fallback off'),
+      modelOption('', `Fallback · ${backend === 'claude' ? 'Claude' : name}`),
+      ...(models ?? [])
+        .filter(model => model.value && model.value !== 'default')
+        .map(model => modelOption(model.value, `Fallback · ${model.displayName}`, model.description)),
+    ];
+    options[0].value = '';
+    if (selected && !options.some(option => option.value === value))
+      options.push(modelOption(selected, `Fallback · ${selected}`));
+    select.replaceChildren(...options);
+    select.value = value;
+    select.title = `Continue this conversation with ${name} if ${title(S.backend)} reaches its usage limit.`;
+    Object.assign(control, { backend, models });
+  }
+
+  const until = S.standbyUntil;
+  const reset =
+    selected === undefined
+      ? ''
+      : until === 0
+        ? ` · ${name} at quota limit. Reset time unavailable.`
+        : until && until * 1000 > Date.now()
+          ? ` · ${name} quota resets ${new Date(until * 1000).toLocaleString([], {
+              month: 'short',
+              day: 'numeric',
+              hour: 'numeric',
+              minute: '2-digit',
+            })}`
+          : '';
+  if (status.textContent !== reset) status.textContent = reset;
+  status.hidden = !reset;
+  if (backend === 'codex' && !models && !control.requestedCodexModels) {
+    control.requestedCodexModels = true;
+    void agentMeta(backend).then(() => refreshFallbackPicker(S));
+  }
+}

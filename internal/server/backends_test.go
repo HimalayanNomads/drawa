@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"drawa/internal/config"
@@ -44,6 +45,111 @@ func TestUnknownBackendRefused(t *testing.T) {
 		if status != 400 {
 			t.Errorf("%s with an unknown backend: status %d, want 400", path, status)
 		}
+	}
+}
+
+func TestSendHandoverRequiresAnIdleCard(t *testing.T) {
+	var firstSink live.Sink
+	first, second := &fakeBackendForPDF{}, &fakeBackendForPDF{}
+	for name, backend := range map[string]*fakeBackendForPDF{"handover-first": first, "handover-second": second} {
+		live.Register(name, live.Kind{Spawn: func(_ live.Spec, sink live.Sink) (live.Backend, error) {
+			if backend == first {
+				firstSink = sink
+			}
+			return backend, nil
+		}})
+	}
+	srv := httptest.NewServer(Handler())
+	defer srv.Close()
+	const cid = "ca5742f3-1592-41f0-bec0-4562fcfe4371"
+	defer func() { call(t, srv, "POST", "/api/close", `{"cid":"`+cid+`"}`) }()
+	send := func(backend, prompt string, handover bool, want int) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"cid": cid, "backend": backend, "p": prompt, "handover": handover})
+		if status, text := call(t, srv, "POST", "/api/send", string(body)); status != want {
+			t.Fatalf("send to %s: %d %s, want %d", backend, status, text, want)
+		}
+	}
+	send("handover-first", "first", false, 200)
+	send("handover-second", "busy handover", true, 409)
+	firstSink.Emit(`{"type":"result","is_error":false}`)
+	send("handover-second", "wrong backend", false, 409)
+	send("handover-second", "switched", true, 200)
+	send("handover-first", "stale request", false, 409)
+	if first.lastSent != "first" || second.lastSent != "switched" {
+		t.Fatalf("unexpected provider delivery: first %v, second %v", first.lastSent, second.lastSent)
+	}
+}
+
+type closingTestBackend struct {
+	fakeBackendForPDF
+	sink live.Sink
+	once sync.Once
+}
+
+func (b *closingTestBackend) Close() {
+	b.once.Do(func() {
+		b.sink.Exited(0)
+		b.sink.Ended()
+	})
+}
+
+func TestCloseCancelsStartingHandover(t *testing.T) {
+	testCancelStartingHandover(t, "close")
+}
+
+func TestInterruptCancelsStartingHandover(t *testing.T) {
+	testCancelStartingHandover(t, "interrupt")
+}
+
+func testCancelStartingHandover(t *testing.T, op string) {
+	t.Helper()
+	first, next := &closingTestBackend{}, &closingTestBackend{}
+	started, allowStart := make(chan struct{}), make(chan struct{})
+	live.Register("close-handover-first", live.Kind{Spawn: func(_ live.Spec, sink live.Sink) (live.Backend, error) {
+		first.sink = sink
+		return first, nil
+	}})
+	live.Register("close-handover-next", live.Kind{Spawn: func(_ live.Spec, sink live.Sink) (live.Backend, error) {
+		close(started)
+		<-allowStart
+		next.sink = sink
+		return next, nil
+	}})
+	srv := httptest.NewServer(Handler())
+	defer srv.Close()
+	const cid = "ce59af29-47c8-4cc6-ae57-c637914b2417"
+	defer func() { call(t, srv, "POST", "/api/close", `{"cid":"`+cid+`"}`) }()
+	if status, body := call(t, srv, "POST", "/api/send", `{"cid":"`+cid+`","backend":"close-handover-first","p":"first"}`); status != http.StatusOK {
+		t.Fatalf("initial send: %d %s", status, body)
+	}
+	first.sink.Emit(`{"type":"result","is_error":false}`)
+	finished := make(chan int, 1)
+	go func() {
+		status, _ := call(t, srv, "POST", "/api/send", `{"cid":"`+cid+`","backend":"close-handover-next","p":"late","handover":true}`)
+		finished <- status
+	}()
+	<-started
+	cancelStatus, cancelBody := call(t, srv, "POST", "/api/"+op, `{"cid":"`+cid+`"}`)
+	close(allowStart)
+	if status := <-finished; cancelStatus != http.StatusOK || status != http.StatusConflict || next.lastSent != nil {
+		t.Fatalf("%s: %d %s, handover: %d, late prompt: %v", op, cancelStatus, cancelBody, status, next.lastSent)
+	}
+	if next.sink.(*live.Live).Alive() {
+		t.Fatal("cancelled startup left the new process running")
+	}
+	previous := first.sink.(*live.Live)
+	live.Mu.Lock()
+	remaining := live.Registry[cid]
+	live.Mu.Unlock()
+	if op == "close" {
+		if lines, _ := previous.LinesFrom(0); !strings.Contains(strings.Join(lines, ""), `"type":"exit"`) || remaining != nil {
+			t.Fatalf("close should keep a buffered exit without republishing the card: lines %q, live %v", lines, remaining != nil)
+		}
+	} else if remaining != previous || !previous.Alive() {
+		t.Fatal("interrupt during handover should leave the previous process running")
+	} else if status, body := call(t, srv, "POST", "/api/send", `{"cid":"`+cid+`","backend":"close-handover-first","p":"resume"}`); status != http.StatusOK {
+		t.Fatalf("send after cancelled handover: %d %s", status, body)
 	}
 }
 

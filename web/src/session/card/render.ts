@@ -4,11 +4,14 @@ import './session'; // entering here still loads the card module first, so sub-a
 import { copySidTip, installed, title, who } from '../../lib/agents';
 import { sendCombo } from '../../lib/sendkey';
 import type { Session } from '../../types/session';
+import { refreshFallbackPicker, refreshProviderPicker } from './backendpicker';
 import { modelName, renderInfo } from './gen';
 
 /** Header, status classes and composer placeholder from the session's current state. */
 export function renderCard(S: Session) {
   if (S.replaying) return; // once at the end instead
+  refreshProviderPicker(S);
+  refreshFallbackPicker(S);
   const busy = S.pending > 0 || S.bg > 0;
   S.card.dataset.state = S.asks.size ? 'asking' : busy ? 'busy' : S.done ? 'done' : 'idle';
   const t = S.card.querySelector<HTMLElement>('.t')!;
@@ -49,9 +52,12 @@ export function renderCard(S: Session) {
     : S.pending
       ? `Stop what ${who(S.backend)} is doing`
       : 'Stop its background agents';
-  S.ta.placeholder = busy
-    ? `${who(S.backend)} is working. Type to queue a message.`
-    : `Message ${who(S.backend)}: / commands, @ files, ! shell · ${sendCombo()} sends`;
+  S.ta.placeholder =
+    busy && S.fallback
+      ? `${who(S.backend)} is working. You can prepare the next prompt.`
+      : busy
+        ? `${who(S.backend)} is working. Type to queue a message.`
+        : `Message ${who(S.backend)}: / commands, @ files, ! shell · ${sendCombo()} sends`;
 }
 
 /* ---------- appending to the log ---------- */

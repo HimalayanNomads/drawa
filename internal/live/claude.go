@@ -136,19 +136,52 @@ func spawnClaude(s Spec, sink Sink) (be Backend, err error) {
 
 func (c *claude) pump(sink Sink) {
 	br := bufio.NewReader(c.p.Out) // no line cap: a huge tool result must not stop the reading (the child would block)
+	var limit claudeUsageLimit
 	for {
 		raw, err := br.ReadBytes('\n')
 		if line := strings.TrimRight(string(raw), "\r\n"); strings.TrimSpace(line) != "" {
 			if strings.Contains(line, `"control_response"`) { // (answered checks it is one)
 				c.answered(line)
 			}
-			sink.Emit(line)
+			sink.Emit(limit.result(line))
 		}
 		if err != nil { // EOF, or the read end closed pipeGrace after the process exited
 			break
 		}
 	}
 	sink.Ended()
+}
+
+type claudeUsageLimit struct {
+	Status, ErrorCode string
+	ResetsAt          int64
+}
+
+// A plan-usage rejection can precede its terminal result. API 429 alone also covers temporary throttling.
+func (limit *claudeUsageLimit) result(line string) string {
+	if !strings.Contains(line, `"rate_limit_event"`) && !strings.Contains(line, `"result"`) {
+		return line
+	}
+	var m struct {
+		Type, Subtype   string
+		IsError         bool             `json:"is_error"`
+		ParentToolUseID string           `json:"parent_tool_use_id"`
+		RateLimitInfo   claudeUsageLimit `json:"rate_limit_info"`
+	}
+	if json.Unmarshal([]byte(line), &m) != nil || m.ParentToolUseID != "" {
+		return line
+	}
+	switch m.Type {
+	case "rate_limit_event":
+		*limit = m.RateLimitInfo
+	case "result":
+		info := *limit
+		*limit = claudeUsageLimit{}
+		if m.IsError && (info.Status == "rejected" || info.ErrorCode == "credits_required") && m.Subtype != "error_during_execution" {
+			return MarkUsageLimit(line, info.ResetsAt)
+		}
+	}
+	return line
 }
 
 func (c *claude) write(obj map[string]any) error {

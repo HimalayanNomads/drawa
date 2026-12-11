@@ -1,6 +1,7 @@
 package live
 
 import (
+	"errors"
 	"time"
 
 	"drawa/internal/config"
@@ -10,55 +11,130 @@ import (
 // ponytail: a fixed hard cap for a turn stuck forever (a hung tool); make it a setting if real turns ever run longer.
 const ReapCap = 24 * time.Hour
 
+var ErrBackendConflict = errors.New("the card's backend changed or is still working")
+
+type startup struct {
+	done      chan struct{}
+	kind      string
+	cancelled bool
+}
+
 // Start returns the card's running process, starting one if there is none. Mu is not held while spawning (a
 // fork/exec can be slow): the card is reserved in `starting`, so concurrent sends for it still start only one.
-// Going over config.MaxLive (when set) closes the least recently used idle card. kind names the backend.
+// Going over config.MaxLive (when set) closes the least recently used idle card. A different backend requires
+// an explicit handover and an idle card.
 // An idle process started with another effort is replaced (resuming its session): the CLI has no way to change
 // effort on a running process, and a typed "/effort" would show in the chat and could start a turn of its own.
 // ponytail: a working one keeps its effort until a send finds it idle.
-func Start(cid, kind, sid, mode, model, effort string) (*Live, error) {
+func Start(cid, kind, sid, mode, model, effort string, handover bool) (*Live, error) {
+	if kind == "" {
+		kind = Default
+	}
 	Mu.Lock()
 	for {
-		if l := Registry[cid]; l != nil && l.Alive() && !l.otherEffort(effort) {
-			Mu.Unlock()
-			return l, nil
-		}
-		ch, busy := starting[cid]
-		if !busy {
+		pending := starting[cid]
+		if pending == nil {
 			break
 		}
 		Mu.Unlock()
-		<-ch // another send is starting it: use that one (or try again if it failed)
+		if handover {
+			return nil, ErrBackendConflict
+		}
+		<-pending.done // another send is starting it: use that one (or try again if it failed)
 		Mu.Lock()
+		if pending.cancelled {
+			Mu.Unlock()
+			return nil, ErrBackendConflict
+		}
 	}
-	ch := make(chan struct{})
-	starting[cid] = ch
 	old := Registry[cid]
-	if old != nil && old.Alive() {
+	switching := old != nil && old.Kind != kind
+	if switching {
+		if !handover || !old.reserveHandover() {
+			Mu.Unlock()
+			return nil, ErrBackendConflict
+		}
+	} else if old != nil && old.Alive() && !old.otherEffort(effort) {
+		Mu.Unlock()
+		return old, nil
+	}
+	pending := &startup{done: make(chan struct{}), kind: kind}
+	starting[cid] = pending
+	if !switching && old != nil {
 		delete(Registry, cid)
-	} else {
-		old = nil
 	}
 	Mu.Unlock()
-	if old != nil {
+	if !switching && old != nil && old.Alive() {
 		old.replace()
 	}
 
 	l, err := New(cid, kind, sid, mode, model, effort)
 
 	Mu.Lock()
-	delete(starting, cid)
-	close(ch)
-	var victim *Live
-	if err == nil {
+	abandoned := pending.cancelled && l != nil
+	if err == nil && !pending.cancelled {
 		Registry[cid] = l
+		if switching {
+			Mu.Unlock()
+			old.replace()
+			Mu.Lock()
+		}
+	} else if switching && Registry[cid] == old {
+		old.cancelHandover()
+	}
+	cancelled := pending.cancelled
+	delete(starting, cid)
+	close(pending.done)
+	var victim *Live
+	if err == nil && !cancelled {
 		victim = evictLocked(cid)
 	}
 	Mu.Unlock()
+	Changed.Notify()
+	if abandoned {
+		l.Close()
+	}
+	if cancelled {
+		return nil, ErrBackendConflict
+	}
 	if victim != nil {
 		go victim.Close() // can take 5s: outside Mu
 	}
 	return l, err
+}
+
+// CancelStart lets Stop cancel a request before its provider is ready to receive the first message.
+func CancelStart(cid, kind string) (cancelled, alive bool) {
+	Mu.Lock()
+	defer Mu.Unlock()
+	pending := starting[cid]
+	if pending == nil || kind != "" && pending.kind != kind {
+		return false, false
+	}
+	pending.cancelled = true
+	l := Registry[cid]
+	return true, l != nil && l.Alive()
+}
+
+// TakeForClose detaches the running process and cancels any replacement still starting. The caller closes the
+// returned process outside Mu so its buffered exit reaches the stream as usual.
+func TakeForClose(cid, kind string) (*Live, error) {
+	Mu.Lock()
+	defer Mu.Unlock()
+	l, pending := Registry[cid], starting[cid]
+	if l != nil && kind != "" && l.Kind != kind && (pending == nil || pending.kind != kind) {
+		return nil, ErrBackendConflict
+	}
+	if pending != nil {
+		pending.cancelled = true
+	}
+	if l != nil {
+		l.mu.Lock()
+		l.closing = true
+		l.mu.Unlock()
+		delete(Registry, cid)
+	}
+	return l, nil
 }
 
 // evictLocked removes and returns the least recently used idle card (not working, not keep) when more are running
@@ -79,7 +155,7 @@ func evictLocked(keep string) *Live {
 			continue
 		}
 		running++
-		if id != keep && idle && (victim == nil || last.Before(at)) {
+		if id != keep && idle && starting[id] == nil && (victim == nil || last.Before(at)) {
 			victim, cid, at = l, id, last
 		}
 	}
@@ -97,6 +173,9 @@ func Reap() {
 		Mu.Lock()
 		var idle []*Live
 		for cid, l := range Registry {
+			if starting[cid] != nil {
+				continue
+			}
 			l.mu.Lock()
 			quiet := time.Since(l.last)
 			working := l.working()
