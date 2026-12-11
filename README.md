@@ -228,6 +228,7 @@ Run history and queued handoffs live under `~/.drawa/remote`. Set `DRAWA_REMOTE_
 | `DRAWA_PORT` | `8765` | Port to serve on. Set it to run two projects at once. |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config directory, if you keep a separate login or set of skills for Drawa. |
 | `DRAWA_NET_HOSTS` | none | With `--net`, more `host:port` names the page may be opened by, comma-separated: the machine's tailnet IP or a DNS name that points at it, e.g. `100.75.14.61:8765,drawa.example.com:8765`. The token is still required. Don't put a proxy on the same machine in front of Drawa: it would arrive from loopback, which skips the token. |
+| `DRAWA_NET_TAILSCALE` | none | With `--net`, let Tailscale decide instead of the token: comma-separated Tailscale logins whose devices may open Drawa over the tailnet (checked with `tailscale whois`), or `*` for any device on the tailnet. Every other address, the LAN included, gets "VPN connection required". |
 | `DRAWA_NET_TERMINALS` | off | `1` lets a device holding the `--net` link open terminals too, not just the machine running Drawa. For a Drawa on your own server that you use from a phone or laptop. |
 | `DRAWA_NET_TOKEN` | a fresh one per run | The `--net` token. Drawa sets it itself so the token survives its self-restarts; set it only to pick your own. |
 | `DRAWA_MAX_LIVE` | unset (no cap) | Most agent processes kept running at once, of any agent (each takes a few hundred MB). Past it, the least recently used idle session is closed; its next message resumes it. Idle sessions close after 30 minutes either way. |
@@ -293,7 +294,7 @@ Shortcuts follow Excalidraw's where the tool exists, and don't fire while you're
 Drawa is built to run locally for one user:
 
 - The server listens on `127.0.0.1` only, unless you pass `--net` (see [Quick start](#quick-start)), and checks the `Host` header on every request either way.
-- With `--net`, the network address additionally needs its one-time `?token=`; wrong guesses lock that address out after 5 tries. Still only pass `--net` on a network you trust, and treat the printed link like a password — don't post it anywhere public.
+- With `--net`, the network address additionally needs its one-time `?token=` (or, with `DRAWA_NET_TAILSCALE`, a listed owner's device on your tailnet, and nothing else); wrong guesses lock that address out after 5 tries. Still only pass `--net` on a network you trust, and treat the printed link like a password — don't post it anywhere public.
 - Changing requests must come from Drawa's own page (a matching `Origin`).
 - File access is confined to the project folder you opened.
 - Claude's canvas tools use a per-process token, so only that session's own `claude` process can call them.

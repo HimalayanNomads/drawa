@@ -34,6 +34,13 @@ func netAuthorized(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	addr := remoteAddr(r)
+	if len(tailnetUsers) > 0 { // Tailscale decides instead of the token (see tailnet.go)
+		if tailnetAllowed(addr) {
+			return true
+		}
+		netRefuse(w, r, vpnRequired)
+		return false
+	}
 	if lockedOut(addr) {
 		netRefuse(w, r, "Too many wrong Drawa links from this device. Wait 5 minutes, then open the Network link drawa printed in its terminal.")
 		return false
