@@ -15,6 +15,7 @@ var (
 	commitID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 	repoHost = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?$`)
 	repoPart = regexp.MustCompile(`^[a-zA-Z0-9._~+-]+$`)
+	sshAlias = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`) // no leading "-": it would read as an ssh flag
 )
 
 // ReadCheckout identifies a committed checkout that can be handed to a remote host.
@@ -71,6 +72,9 @@ func originIdentity(origin string) string {
 			return ""
 		}
 		host, path = u.Hostname(), u.Path
+		if u.Scheme == "ssh" {
+			host = sshHostname(host)
+		}
 		port := u.Port()
 		defaultPorts := map[string]string{"https": "443", "http": "80", "ssh": "22", "git": "9418"}
 		if port != "" && port != defaultPorts[u.Scheme] {
@@ -85,6 +89,7 @@ func originIdentity(origin string) string {
 		if _, hostname, found := strings.Cut(host, "@"); found {
 			host = hostname
 		}
+		host = sshHostname(host)
 	}
 	host = strings.ToLower(host)
 	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
@@ -96,6 +101,25 @@ func originIdentity(origin string) string {
 		return ""
 	}
 	return repo
+}
+
+// sshHostname turns an ~/.ssh/config Host alias (git@gh_work:org/repo) into its real hostname, so a laptop
+// with an alias and a host cloned over HTTPS name the same repo alike. ssh -G only reads config, never
+// connects. A variable so tests can stub it.
+var sshHostname = func(alias string) string {
+	if !sshAlias.MatchString(alias) {
+		return alias
+	}
+	result, err := procx.RunEnvIn("", 5*time.Second, "", nil, "ssh", "-G", alias)
+	if err != nil || result.Code != 0 {
+		return alias
+	}
+	for _, line := range strings.Split(result.Stdout, "\n") {
+		if name, found := strings.CutPrefix(line, "hostname "); found && strings.TrimSpace(name) != "" {
+			return strings.TrimSpace(name)
+		}
+	}
+	return alias
 }
 
 func validRepo(repo string) bool {

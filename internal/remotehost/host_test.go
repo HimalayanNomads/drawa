@@ -254,3 +254,23 @@ func TestHostRestoresQueuedSchedule(t *testing.T) {
 		t.Fatalf("restored result = %+v", run)
 	}
 }
+
+func TestOriginIdentityResolvesSSHHostAliases(t *testing.T) {
+	old := sshHostname
+	sshHostname = func(alias string) string {
+		if alias == "gh_n1" {
+			return "github.com"
+		}
+		return alias
+	}
+	t.Cleanup(func() { sshHostname = old })
+	want := "github.com/acme/project"
+	for _, origin := range []string{
+		"gh_n1:Acme/project", "git@gh_n1:acme/project.git", "ssh://git@gh_n1/acme/project.git",
+		"https://github.com/acme/project.git",
+	} {
+		if got := originIdentity(origin); got != want {
+			t.Errorf("originIdentity(%q) = %q, want %q", origin, got, want)
+		}
+	}
+}
