@@ -283,7 +283,7 @@ export const nothingToWorkIn = () => !cards.length && !items('terminal').length;
  *  last). */
 export function closeSession(S: Session) {
   rememberHandover(S);
-  post('close', { cid: S.cid }).catch(() => {});
+  post('close', { cid: S.cid, forget: true }).catch(() => {}); // forget: its scheduled messages go too
   moveAllOut(S.card); // the windows inside it stay, on the canvas beside where it was
   S.images = [];
   keepImages(S); // its draft's pictures

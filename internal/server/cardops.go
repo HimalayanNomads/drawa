@@ -195,6 +195,9 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 
 	case "/api/close":
 		uploads.RemoveSession(cid)
+		if truthy(body["forget"]) && schedules != nil { // the card itself is gone (not /clear): so are its scheduled messages
+			schedules.CancelCard(cid)
+		}
 		if lv != nil {
 			lv.Close() // can take 5s; never held Mu (freed above) so other cards' streams aren't stalled by it
 			sendJSON(w, map[string]any{"ok": true, "live": lv.Alive()}, 200)

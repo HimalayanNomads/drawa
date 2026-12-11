@@ -43,14 +43,55 @@ var whois = func(ip string) string {
 	return who.UserProfile.LoginName
 }
 
+type whoisCall struct {
+	done  chan struct{}
+	login string
+}
+
 var whoisCache = struct {
 	sync.Mutex
-	logins map[string]string
-	until  map[string]time.Time
-}{logins: map[string]string{}, until: map[string]time.Time{}}
+	logins   map[string]string
+	until    map[string]time.Time
+	inflight map[string]*whoisCall
+}{logins: map[string]string{}, until: map[string]time.Time{}, inflight: map[string]*whoisCall{}}
 
-// tailnetAllowed reports whether a request from addr is a listed owner's device on the tailnet. Lookups are kept
-// for a minute, since every request of a page load would otherwise run `tailscale whois`.
+// whoisLogin is whois with a minute's memory, since every request of a page load would otherwise run it. Only an
+// answer is kept: a failed lookup (tailscaled restarting) is tried again on the next request rather than locking
+// the device out for the minute. Requests that miss at once share one lookup.
+func whoisLogin(ip string) string {
+	c := &whoisCache
+	c.Lock()
+	if time.Now().Before(c.until[ip]) {
+		login := c.logins[ip]
+		c.Unlock()
+		return login
+	}
+	if call := c.inflight[ip]; call != nil {
+		c.Unlock()
+		<-call.done
+		return call.login
+	}
+	call := &whoisCall{done: make(chan struct{})}
+	c.inflight[ip] = call
+	c.Unlock()
+
+	call.login = whois(ip)
+	c.Lock()
+	delete(c.inflight, ip)
+	if call.login != "" {
+		if len(c.logins) > maxNetTracked { // ponytail: a flood of addresses empties the cache; lookups just rerun
+			c.logins, c.until = map[string]string{}, map[string]time.Time{}
+		}
+		c.logins[ip], c.until[ip] = call.login, time.Now().Add(time.Minute)
+	}
+	c.Unlock()
+	close(call.done)
+	return call.login
+}
+
+// tailnetAllowed reports whether a request from addr is a listed owner's device on the tailnet. Even with *,
+// tailscaled has to name the device's owner: 100.64.0.0/10 is also carrier-grade NAT space, so an address in it
+// alone proves nothing.
 func tailnetAllowed(addr string) bool {
 	ip, err := netip.ParseAddr(addr)
 	if err != nil {
@@ -60,21 +101,6 @@ func tailnetAllowed(addr string) bool {
 	if !tailnetRanges[0].Contains(ip) && !tailnetRanges[1].Contains(ip) {
 		return false
 	}
-	if tailnetUsers["*"] {
-		return true
-	}
-	key := ip.String()
-	whoisCache.Lock()
-	login, cached := whoisCache.logins[key], time.Now().Before(whoisCache.until[key])
-	whoisCache.Unlock()
-	if !cached {
-		login = whois(key)
-		whoisCache.Lock()
-		if len(whoisCache.logins) > maxNetTracked { // ponytail: a flood of addresses empties the cache; lookups just rerun
-			whoisCache.logins, whoisCache.until = map[string]string{}, map[string]time.Time{}
-		}
-		whoisCache.logins[key], whoisCache.until[key] = login, time.Now().Add(time.Minute)
-		whoisCache.Unlock()
-	}
-	return login != "" && tailnetUsers[login]
+	login := whoisLogin(ip.String())
+	return login != "" && (tailnetUsers["*"] || tailnetUsers[login])
 }
