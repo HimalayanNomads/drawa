@@ -20,16 +20,15 @@ func (h *Host) runAgent(req Request) (state, message, output string) {
 	if req.Backend != "claude" {
 		return "failed", "Only Claude runs on a host for now.", ""
 	}
-	dir, cloned, err := h.checkoutFor(req)
+	checkout, cloned, err := h.checkoutFor(req)
 	if err != nil {
 		return "attention", "Host checkout: " + err.Error(), ""
 	}
-	_, commit, dirty, err := ReadCheckout(dir)
+	// never blocked by the checkout's state: the run gets its own worktree, and the agent is told how it started
+	dir, note, err := h.workspaceFor(req, checkout, cloned)
 	if err != nil {
 		return "attention", "Host checkout: " + err.Error(), ""
 	}
-	// a different commit or leftover edits don't stop the work: the agent is told, and so are you
-	note := checkoutNote(dir, cloned, req.Commit, commit, dirty)
 	kind, ok := live.Lookup(req.Backend)
 	if !ok || !kind.Modes["acceptEdits"] {
 		return "failed", "The requested agent is unavailable on the host.", ""

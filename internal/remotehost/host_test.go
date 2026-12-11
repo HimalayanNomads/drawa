@@ -314,7 +314,7 @@ func fakeClaude(t *testing.T) {
 	}
 }
 
-func TestHostServesAFolderOfRepos(t *testing.T) {
+func TestHostServesAFolderOfReposInWorktrees(t *testing.T) {
 	fakeClaude(t)
 	folder, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -332,8 +332,14 @@ func TestHostServesAFolderOfRepos(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	bare := filepath.Join(t.TempDir(), "fresh.git")
+	bare := filepath.Join(t.TempDir(), "remote.git")
 	gitRun(t, nested, "clone", "--quiet", "--bare", nested, bare)
+	// fetches of the project's origin go to the local bare repo, never the network
+	gitRun(t, nested, "remote", "set-url", "origin", "https://github.com/acme/project.git")
+	gitRun(t, nested, "config", "url."+bare+".insteadOf", "https://github.com/acme/project.git")
+	if err := os.WriteFile(filepath.Join(nested, "code"), []byte("the host's own edit\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	oldClone := cloneURL
 	cloneURL = func(repo string) string { return bare }
 	t.Cleanup(func() { cloneURL = oldClone })
@@ -342,26 +348,39 @@ func TestHostServesAFolderOfRepos(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(h.Stop)
-
-	// found two levels down by origin, even though it's named differently and on another commit
-	request := Request{ID: "found", CardID: "card-1", Backend: "claude", Repo: "github.com/acme/project",
-		Commit: strings.Repeat("a", 40), Folder: "bhada-alert", Prompt: "go on"}
-	if out := call(t, h, "POST", "/v1/runs", testToken, &request); out.Code != http.StatusAccepted {
-		t.Fatalf("submit = HTTP %d: %s", out.Code, out.Body.String())
+	submit := func(request Request) Run {
+		t.Helper()
+		if out := call(t, h, "POST", "/v1/runs", testToken, &request); out.Code != http.StatusAccepted {
+			t.Fatalf("submit = HTTP %d: %s", out.Code, out.Body.String())
+		}
+		return completed(t, h, request.ID)
 	}
-	run := completed(t, h, "found")
-	if run.State != "done" || run.Output != nested || !strings.Contains(run.Message, "this checkout is on "+commit[:12]) {
+	worktree := filepath.Join(folder, ".drawa-worktrees", "bhada-alert-card-1")
+
+	// found two levels down by origin, named differently, with its own edit: the run gets a worktree instead,
+	// started from the newest commit the host has since the session's commit was never pushed
+	run := submit(Request{ID: "found", CardID: "card-1", Backend: "claude", Repo: "github.com/acme/project",
+		Commit: strings.Repeat("a", 40), Folder: "bhada-alert", Prompt: "go on"})
+	if run.State != "done" || run.Output != worktree || !strings.Contains(run.Message, "starts from "+commit[:12]) {
 		t.Fatalf("found run = %+v", run)
 	}
-
-	// no checkout of this origin: cloned into the folder under the local folder's name
-	request = Request{ID: "cloned", CardID: "card-2", Backend: "claude", Repo: "github.com/acme/fresh",
-		Commit: commit, Folder: "fresh-app", Prompt: "go on"}
-	if out := call(t, h, "POST", "/v1/runs", testToken, &request); out.Code != http.StatusAccepted {
-		t.Fatalf("submit = HTTP %d: %s", out.Code, out.Body.String())
+	if data, _ := os.ReadFile(filepath.Join(nested, "code")); string(data) != "the host's own edit\n" {
+		t.Fatalf("host checkout touched: %q", data)
 	}
-	run = completed(t, h, "cloned")
-	if want := filepath.Join(folder, "fresh-app"); run.State != "done" || run.Output != want || !strings.Contains(run.Message, "cloned") {
-		t.Fatalf("cloned run = %+v", run)
+
+	// the same card's next run carries on in the same worktree
+	run = submit(Request{ID: "again", CardID: "card-1", Backend: "claude", Repo: "github.com/acme/project",
+		Commit: commit, Folder: "bhada-alert", Prompt: "go on"})
+	if run.State != "done" || run.Output != worktree || !strings.Contains(run.Message, "earlier host runs") {
+		t.Fatalf("second run = %+v", run)
+	}
+
+	// no checkout of this origin: cloned into the folder under the local folder's name, then a worktree
+	run = submit(Request{ID: "cloned", CardID: "card-2", Backend: "claude", Repo: "github.com/acme/fresh",
+		Commit: commit, Folder: "fresh-app", Prompt: "go on"})
+	want := filepath.Join(folder, ".drawa-worktrees", "fresh-app-card-2")
+	if _, err := os.Stat(filepath.Join(folder, "fresh-app", ".git")); err != nil || run.State != "done" ||
+		run.Output != want || !strings.Contains(run.Message, "cloned") {
+		t.Fatalf("cloned run = %+v (%v)", run, err)
 	}
 }

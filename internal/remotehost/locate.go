@@ -78,18 +78,39 @@ func repoFolders(root string) []string {
 	return found
 }
 
-// clone uses gh's stored login for HTTPS when gh is installed, and keeps it on that one repo only, so the host
-// can fetch private repos later without a global credential helper. The clone's origin is set to origin, the
+// ghHelper is gh's git credential helper when gh is installed, so the host clones and fetches private repos with
+// gh's stored login without a global credential helper.
+func ghHelper() string {
+	if gh, err := exec.LookPath("gh"); err == nil {
+		return "!" + gh + " auth git-credential"
+	}
+	return ""
+}
+
+// gitNet runs a git command that may reach the network: no prompts, gh's login when there is one.
+func gitNet(dir string, timeout time.Duration, args ...string) bool {
+	argv := []string{"git"}
+	if helper := ghHelper(); helper != "" {
+		argv = append(argv, "-c", "credential.helper=", "-c", "credential.helper="+helper)
+	}
+	result, err := procx.RunEnvIn(dir, timeout, "", []string{"GIT_TERMINAL_PROMPT=0"}, append(argv, args...)...)
+	return err == nil && result.Code == 0
+}
+
+// git runs a local git command in dir and returns its trimmed output.
+func git(dir string, args ...string) (string, bool) {
+	result, err := procx.RunEnvIn(dir, 30*time.Second, "", nil, append([]string{"git"}, args...)...)
+	if err != nil || result.Code != 0 {
+		return "", false
+	}
+	return strings.TrimSpace(result.Stdout), true
+}
+
+// clone keeps gh's login on the new repo only, so later fetches work too. Its origin is set to origin, the
 // canonical URL, so the next run finds it by the same identity.
 func clone(url, origin, dir string) error {
-	argv := []string{"git", "clone", "--quiet", url, dir}
-	helper := ""
-	if gh, err := exec.LookPath("gh"); err == nil {
-		helper = "!" + gh + " auth git-credential"
-		argv = []string{"git", "-c", "credential.helper=", "-c", "credential.helper=" + helper, "clone", "--quiet", url, dir}
-	}
-	result, err := procx.RunEnvIn("", 10*time.Minute, "", []string{"GIT_TERMINAL_PROMPT=0"}, argv...)
-	if err != nil || result.Code != 0 {
+	helper := ghHelper()
+	if !gitNet("", 10*time.Minute, "clone", "--quiet", url, dir) {
 		return errors.New("could not clone the repository on the host") // no URL: run messages keep repos private
 	}
 	procx.RunEnvIn(dir, 5*time.Second, "", nil, "git", "remote", "set-url", "origin", origin)
@@ -99,22 +120,42 @@ func clone(url, origin, dir string) error {
 	return nil
 }
 
-// checkoutNote tells the agent (and you) how the host's checkout differs from where the session left off.
-func checkoutNote(dir string, cloned bool, want, have string, dirty bool) string {
-	var parts []string
+// workspaceFor gives the run its own git worktree of checkout at the session's commit, so the host's checkout
+// (another branch, its own edits) is never touched and never in the way. One worktree per card, under
+// <host folder>/.drawa-worktrees, reused by the card's later runs so the work carries on where it stopped.
+func (h *Host) workspaceFor(req Request, checkout string, cloned bool) (dir, note string, err error) {
+	var notes []string
 	if cloned {
-		parts = append(parts, "The host cloned this repository into "+dir+" for this run.")
+		notes = append(notes, "The host cloned this repository into "+checkout+" for this session.")
 	}
-	if want != have {
-		parts = append(parts, fmt.Sprintf("The session was on commit %s; this checkout is on %s.", short(want), short(have)))
+	name := req.Folder
+	if name == "" {
+		name = filepath.Base(checkout)
 	}
-	if dirty {
-		parts = append(parts, "This checkout has uncommitted changes from earlier work.")
+	dir = filepath.Join(h.root, ".drawa-worktrees", name+"-"+req.CardID)
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		notes = append(notes, "This worktree ("+dir+") holds the earlier host runs of this session.")
+		return dir, strings.Join(notes, " "), nil
 	}
-	if len(parts) == 0 {
-		return ""
+	base := req.Commit
+	if _, ok := git(checkout, "cat-file", "-e", base+"^{commit}"); !ok {
+		gitNet(checkout, 2*time.Minute, "fetch", "--quiet", "origin", base)
 	}
-	return strings.Join(parts, " ") + " Your local uncommitted changes, if any, are not here."
+	if _, ok := git(checkout, "cat-file", "-e", base+"^{commit}"); !ok {
+		// an unpushed commit: start from the newest the host has, and say so
+		if base, ok = git(checkout, "rev-parse", "--verify", "origin/HEAD^{commit}"); !ok {
+			base, _ = git(checkout, "rev-parse", "--verify", "HEAD^{commit}")
+		}
+		notes = append(notes, fmt.Sprintf("The session's commit %s isn't on the host (push it to share it); this worktree starts from %s.", short(req.Commit), short(base)))
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
+		return "", "", err
+	}
+	if _, ok := git(checkout, "worktree", "add", "--quiet", "--detach", dir, base); !ok {
+		return "", "", errors.New("could not create a worktree for this session")
+	}
+	notes = append(notes, "This run works in its own worktree, "+dir+".")
+	return dir, strings.Join(notes, " ") + " Your local uncommitted changes, if any, are not here.", nil
 }
 
 func short(commit string) string {
