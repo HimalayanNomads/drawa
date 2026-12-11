@@ -93,7 +93,9 @@ func gitNet(dir string, timeout time.Duration, args ...string) bool {
 	if helper := ghHelper(); helper != "" {
 		argv = append(argv, "-c", "credential.helper=", "-c", "credential.helper="+helper)
 	}
-	result, err := procx.RunEnvIn(dir, timeout, "", []string{"GIT_TERMINAL_PROMPT=0"}, append(argv, args...)...)
+	// procx replaces the environment when given one: keep ours, or gh can't find its login without HOME
+	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	result, err := procx.RunEnvIn(dir, timeout, "", env, append(argv, args...)...)
 	return err == nil && result.Code == 0
 }
 
