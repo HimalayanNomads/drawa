@@ -156,6 +156,19 @@ export async function emulator(
   });
   normalKeys(term, normal);
   unzoomMouse(box);
+  // copy on select, as tmux and most Linux terminals do: letting go of a drag (or a double or triple click) puts the
+  // selection on the clipboard. Read on the window's mouseup, after xterm's document listener has settled the
+  // selection, so a drag that ends outside the terminal still copies.
+  box.addEventListener('mousedown', event => {
+    if (event.button !== 0) return;
+    addEventListener(
+      'mouseup',
+      () => {
+        if (term.hasSelection()) navigator.clipboard?.writeText(term.getSelection()).catch(() => {});
+      },
+      { once: true },
+    );
+  });
   return { term, fit };
 }
 
