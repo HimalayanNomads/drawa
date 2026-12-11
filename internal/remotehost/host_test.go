@@ -59,6 +59,8 @@ func TestReadCheckoutReturnsOriginWithoutCredentialsAndRejectsTrackedChanges(t *
 
 const testToken = "a-long-test-bearer-secret"
 
+var testHosts = []string{"example.com"} // httptest.NewRequest's Host
+
 func call(t *testing.T, h http.Handler, method, path, token string, request *Request) *httptest.ResponseRecorder {
 	t.Helper()
 	var body []byte
@@ -100,7 +102,7 @@ func completed(t *testing.T, h *Host, id string) Run {
 func TestHostPersistsOneRunPerIDWithoutExposingInput(t *testing.T) {
 	root, commit := checkout(t)
 	dir := t.TempDir()
-	h, err := New(dir, root, testToken, "")
+	h, err := New(dir, root, testToken, "", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +118,7 @@ func TestHostPersistsOneRunPerIDWithoutExposingInput(t *testing.T) {
 	if first.State != "attention" || first.Message == "" {
 		t.Fatalf("wrong-checkout result = %+v", first)
 	}
-	h, err = New(dir, root, testToken, "")
+	h, err = New(dir, root, testToken, "", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,9 +140,29 @@ func TestHostPersistsOneRunPerIDWithoutExposingInput(t *testing.T) {
 	}
 }
 
+// A request under a name the worker wasn't given is refused even with the right token.
+func TestHostRefusesUnknownHostHeader(t *testing.T) {
+	root, _ := checkout(t)
+	h, err := New(t.TempDir(), root, testToken, "", testHosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "/v1/runs", nil)
+	req.Host = "attacker.example"
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, req)
+	if out.Code != http.StatusForbidden {
+		t.Fatalf("wrong Host = HTTP %d, want 403", out.Code)
+	}
+	if out := call(t, h, "GET", "/v1/runs", testToken, nil); out.Code != http.StatusOK {
+		t.Fatalf("listed Host = HTTP %d", out.Code)
+	}
+}
+
 func TestHostBlocksExternalPreviewsBeforeSubmitting(t *testing.T) {
 	root, commit := checkout(t)
-	h, err := New(t.TempDir(), root, testToken, "")
+	h, err := New(t.TempDir(), root, testToken, "", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +183,7 @@ func TestHostUsesStructuredAgentResultAndStopsAtApproval(t *testing.T) {
 	t.Cleanup(func() { config.Root = oldRoot })
 	bin := t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	h, err := New(t.TempDir(), root, testToken, "")
+	h, err := New(t.TempDir(), root, testToken, "", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +217,7 @@ func TestHostUsesStructuredAgentResultAndStopsAtApproval(t *testing.T) {
 func TestScheduledRunWaitsAndLetsImmediateRunsPass(t *testing.T) {
 	root, commit := checkout(t)
 	dir := t.TempDir()
-	h, err := New(dir, root, testToken, "")
+	h, err := New(dir, root, testToken, "", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +267,7 @@ func TestHostRestoresQueuedSchedule(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "restored.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	h, err := New(dir, root, testToken, "")
+	h, err := New(dir, root, testToken, "", testHosts)
 	if err != nil {
 		t.Fatal(err)
 	}

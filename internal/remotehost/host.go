@@ -65,6 +65,7 @@ type savedRun struct {
 type Host struct {
 	dir, root, browser string
 	token              [sha256.Size]byte
+	hosts              map[string]bool
 	ctx                context.Context
 	cancel             context.CancelFunc
 	stopped            chan struct{}
@@ -74,7 +75,8 @@ type Host struct {
 	runs               map[string]Run // metadata only; fetch a result from disk on demand
 }
 
-func New(dir, root, token, browser string) (*Host, error) {
+// hosts are the Host headers the worker answers to: its loopback address and any name a proxy forwards under.
+func New(dir, root, token, browser string, hosts []string) (*Host, error) {
 	if strings.TrimSpace(token) == "" {
 		return nil, errors.New("remote host requires a bearer token")
 	}
@@ -97,9 +99,12 @@ func New(dir, root, token, browser string) (*Host, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Host{
-		dir: dir, root: root, browser: browser, token: sha256.Sum256([]byte(token)),
+		dir: dir, root: root, browser: browser, token: sha256.Sum256([]byte(token)), hosts: make(map[string]bool),
 		ctx: ctx, cancel: cancel, stopped: make(chan struct{}), wake: make(chan struct{}, 1),
 		jobs: make(map[string]Request), runs: make(map[string]Run),
+	}
+	for _, host := range hosts {
+		h.hosts[strings.ToLower(host)] = true
 	}
 	if err := h.restore(); err != nil {
 		cancel()
@@ -120,6 +125,10 @@ func (h *Host) Stop() {
 
 func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !h.hosts[strings.ToLower(r.Host)] { // DNS rebinding, as on the UI port
+		writeError(w, http.StatusForbidden, "remote host name not allowed")
+		return
+	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	hash := sha256.Sum256([]byte(token))
 	if !ok || subtle.ConstantTimeCompare(hash[:], h.token[:]) != 1 {

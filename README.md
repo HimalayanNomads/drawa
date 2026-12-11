@@ -194,11 +194,12 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 Use a second machine to finish a session or queue a one-off run for later. Drawa sends the conversation and your next instruction to a host running Claude Code or Codex. Both machines need a trusted Git checkout of the same repository and commit. Commit and sync any changes the host will need before you hand off. The host works in its checkout.
 
 1. Put the same random key in a private file on both machines. For a new key, run `mkdir -p ~/.drawa && (umask 077 && openssl rand -hex 32 > ~/.drawa/remote.key)` on one machine and copy the file securely to the other.
-2. On the host, open its checkout and start Drawa with a worker port. Use `--headless` to skip opening a browser tab.
+2. On the host, open its checkout and start Drawa with a worker port. Use `--headless` to skip opening a browser tab. List in `DRAWA_REMOTE_HOST_NAMES` (comma-separated) every name the other machine reaches the host by, such as its Tailscale Serve name: the worker refuses requests for any other name, besides its own loopback address.
 
    ```sh
    DRAWA_REMOTE_KEY_FILE="$HOME/.drawa/remote.key" \
      DRAWA_REMOTE_HOST_PORT=8766 \
+     DRAWA_REMOTE_HOST_NAMES="your-host.your-tailnet.ts.net" \
      drawa --headless /path/to/checkout
    ```
 

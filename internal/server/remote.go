@@ -84,7 +84,14 @@ func StartRemote() error {
 			return fmt.Errorf("listen for host runs: %w", err)
 		}
 		hostKey := fmt.Sprintf("%x", sha256.Sum256([]byte(config.Root)))
-		worker, err := remotehost.New(filepath.Join(state, "host", hostKey), config.Root, token, os.Getenv("DRAWA_REMOTE_BROWSER"))
+		// Tailscale Serve and other proxies forward the public name as Host, so those names are listed too.
+		hosts := []string{net.JoinHostPort("127.0.0.1", port), net.JoinHostPort("localhost", port)}
+		for _, name := range strings.Split(os.Getenv("DRAWA_REMOTE_HOST_NAMES"), ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				hosts = append(hosts, name)
+			}
+		}
+		worker, err := remotehost.New(filepath.Join(state, "host", hostKey), config.Root, token, os.Getenv("DRAWA_REMOTE_BROWSER"), hosts)
 		if err != nil {
 			listener.Close()
 			return err
