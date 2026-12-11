@@ -19,6 +19,7 @@ import { agentsStopped } from '../../items/agent';
 import { expireAsks } from '../stream/asks';
 import { reload } from './history';
 import { canUnsend, who } from '../../lib/agents';
+import { rewindButton } from './rewind';
 import { onOwner, ownsServer } from '../../lib/tabs';
 
 /** Send a message (text, or content blocks like images with a short label for the bubble). Resolves to whether
@@ -70,6 +71,7 @@ export async function send(
     delete bubble.dataset.state;
     attach(S);
     if (waits && canUnsend(S.backend)) takeBackButtons(S, bubble);
+    rewindButton(S, bubble);
     return true;
   } catch (e) {
     delete bubble.dataset.state;

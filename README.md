@@ -159,6 +159,7 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 
 <img src="docs/readme/review-dark.png" alt="An edit to dom.ts waiting for approval, its diff shown inside the card above Deny, Always allow and Allow">
 
+- **Undo an agent's turn.** Hover a message you sent and press its undo button to put the project's files back as they were before it, even ones the agent rewrote whole or deleted. Files changed again since (by a later turn, another session or you) are left alone, and Drawa lists them first. It works in a git repository, for messages sent since Drawa started.
 - **Sub-agents in the open.** Each sub-agent gets its own window showing its work as it happens, and you can message it directly.
 - **Agents can use the canvas too.** They can read, create, edit and link canvas items through built-in tools, with changes going through the normal approval flow.
 - **A whiteboard around your code.** Sticky notes, a Markdown scratchpad, Mermaid diagrams, pictures, pinned snippets, shapes, arrows and freehand ink. `@`-reference any of them in a message, or drop them on a card.

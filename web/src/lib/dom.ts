@@ -45,6 +45,7 @@ export const ICON = {
   ),
   collapse: icon('<path d="M6 12h12"/>'),
   reload: icon('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M18.25 3.5v4h-4"/>'),
+  undo: icon('<path d="M9 14.5L4.5 10 9 5.5"/><path d="M4.5 10H15a4.5 4.5 0 0 1 0 9h-3"/>'), // takes back what a turn changed
   open: icon('<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>'),
   file: icon(
     '<path d="M13.5 3.5H8a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V9Z"/><path d="M13.5 3.5V7.5A1.5 1.5 0 0 0 15 9h4"/><path d="M8.5 13h7M8.5 16.5h4"/>',
