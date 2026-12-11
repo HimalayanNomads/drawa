@@ -10,6 +10,14 @@ export enum SessionStopReason {
 }
 
 export type ToolRow = HTMLDetailsElement & { chg?: Change };
+export interface SessionModel {
+  backend: string;
+  model: string;
+}
+export interface SessionSegment extends SessionModel {
+  sid: string;
+  retriedPromptId?: string;
+}
 export interface Block {
   type: string;
   buf: string;
@@ -24,7 +32,13 @@ export interface Block {
 export interface Session {
   cid: string; // this card's live process on the server
   sid: string | null; // the agent's session id (transcript), known after the first reply
-  backend: string; // which agent runs this card (lib/agents.ts); fixed for its life, the transcript can't move
+  backend: string; // which CLI currently runs this card
+  fallback?: SessionModel;
+  segments?: SessionSegment[]; // previous CLI transcripts in this card, in conversation order
+  standbyUntil?: number; // Unix seconds, or 0 when the previous CLI reported no reset time
+  limitedUntil?: number; // the current CLI's confirmed quota block
+  switching?: boolean; // the next send starts a new CLI on this same card
+  transferring?: boolean; // waiting for the old CLI's send request to settle
   title: string;
   reportedModel: string; // the model the process actually reports running (named by the picker's Default; set from its own output)
   model: string; // the model picked in this card's message bar for its next message ('' = Claude's own default)

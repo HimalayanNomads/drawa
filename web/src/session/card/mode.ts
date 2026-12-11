@@ -30,17 +30,23 @@ export const lastMode = () => {
 export function modePicker(S: Session) {
   const sel = make('select', 'modesel');
   sel.setAttribute('aria-label', 'Permission mode for this session');
+  sel.onchange = () => setMode(S, sel.value);
+  S.modeSel = sel;
+  refreshModes(S);
+  return sel;
+}
+
+export function refreshModes(S: Session) {
+  const sel = S.modeSel;
+  if (!sel) return;
   const has = modesOf(S.backend); // an agent lists only the modes it supports (OpenCode has no Auto)
-  sel.append(
+  sel.replaceChildren(
     ...MODES.filter(([value]) => has?.includes(value) ?? true).map(([value, label, desc]) =>
       Object.assign(make('option', '', label), { value, title: desc }),
     ),
   );
   sel.value = S.mode;
   sel.dataset.mode = S.mode;
-  sel.onchange = () => setMode(S, sel.value);
-  S.modeSel = sel;
-  return sel;
 }
 
 /** Change a card's mode. `tell`: also switch its running Claude process (false when Claude itself reported it). */

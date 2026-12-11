@@ -189,6 +189,38 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 
 - **Themes.** Light and dark, with Rosé Pine, Catppuccin, Tokyo Night, Gruvbox, Nord, Kanagawa, Everforest, Solarized and GitHub color schemes.
 
+## Continue on a host
+
+Use a second machine to finish a session or queue a one-off run for later. Drawa sends the conversation and your next instruction to a host running Claude Code or Codex. Both machines need a trusted Git checkout of the same repository and commit. Commit and sync any changes the host will need before you hand off. The host works in its checkout.
+
+1. Put the same random key in a private file on both machines. For a new key, run `mkdir -p ~/.drawa && (umask 077 && openssl rand -hex 32 > ~/.drawa/remote.key)` on one machine and copy the file securely to the other.
+2. On the host, open its checkout and start Drawa with a worker port. Use `--headless` to skip opening a browser tab. List in `DRAWA_REMOTE_HOST_NAMES` (comma-separated) every name the other machine reaches the host by, such as its Tailscale Serve name: the worker refuses requests for any other name, besides its own loopback address.
+
+   ```sh
+   DRAWA_REMOTE_KEY_FILE="$HOME/.drawa/remote.key" \
+     DRAWA_REMOTE_HOST_PORT=8766 \
+     DRAWA_REMOTE_HOST_NAMES="your-host.your-tailnet.ts.net" \
+     drawa --headless /path/to/checkout
+   ```
+
+3. Publish the worker port privately with `tailscale serve --bg http://127.0.0.1:8766`. Copy the HTTPS URL it prints. The worker port serves the authenticated job API and the Drawa UI stays on its own port. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) Plain `http://` works too when the host's address is a Tailscale one (or a name that resolves to it, such as your own DNS record pointing at the host's tailnet IP behind a reverse proxy): WireGuard already encrypts that traffic. Drawa checks the address it actually connects to and refuses plain HTTP to anything else.
+4. Start Drawa on your other machine with that URL and the key file.
+
+   ```sh
+   DRAWA_REMOTE_KEY_FILE="$HOME/.drawa/remote.key" \
+     DRAWA_REMOTE_URL="https://your-host.your-tailnet.ts.net" \
+     DRAWA_REMOTE_DESKTOP_NOTIFY=1 \
+     drawa /path/to/checkout
+   ```
+
+5. With an idle Claude or Codex session selected, use **Continue on host** from `Ctrl+K`. Enter the next instruction and, optionally, a date and time. Find the completed run, including its output, under **Host runs**.
+
+For a screenshot after a run, set `DRAWA_REMOTE_BROWSER` to a Chromium-compatible executable on the host and enter a host-local preview URL such as `http://127.0.0.1:5173` in the handoff. The preview must be reachable on the host when the agent finishes.
+
+Drawa saves handoffs locally until the host accepts them. Accepted runs, including delayed runs, can finish with your laptop off. When your local Drawa runs again, it picks up any results it missed. With `DRAWA_REMOTE_DESKTOP_NOTIFY=1`, the local Drawa process also sends an OS alert using `osascript` on macOS or `notify-send` in a Linux desktop session. A running local Drawa can do this with its browser tab closed. Browser notifications are available when the local tab is open and has notification permission.
+
+Run history and queued handoffs live under `~/.drawa/remote`. Set `DRAWA_REMOTE_STATE_DIR` to move that data to a different private directory.
+
 ## Configuration
 
 | Variable | Default | Purpose |

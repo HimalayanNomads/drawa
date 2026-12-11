@@ -39,6 +39,7 @@ import { cliNotice, handoff, report } from './notices';
 import { groupArg, joinRun, settleGroup } from './toolgroups';
 import { who, modesOf } from '../../lib/agents';
 import { showItem } from '../../canvas/core/tools';
+import { hideHandover } from '../card/handoverPolicy';
 // what a refused tool call means in each mode, and what to do about it (shown under the turn)
 const REFUSED =
   'It was refused. Switch this card to Allow edits, Auto or Allow everything and ask again to let it run.';
@@ -114,8 +115,11 @@ function wire(S: Session, id: string, name: string, inp: Record<string, any>): C
 
 /** A content block starts streaming: text, thinking or a tool call gets its element in the log. */
 function startBlock(S: Session, i: number, b: ContentBlock) {
-  if (b.type === 'text') S.blocks[i] = { type: 'text', buf: '', el: appendToLog(S, make('div', 'md')) };
-  else if (b.type === 'thinking') {
+  if (b.type === 'text') {
+    const el = appendToLog(S, make('div', 'md'));
+    el.dataset.backend = S.backend;
+    S.blocks[i] = { type: 'text', buf: '', el };
+  } else if (b.type === 'thinking') {
     const d = appendToLog(S, toolRow('think run', 'Thinking'));
     d.open = true;
     S.blocks[i] = { type: 'thinking', buf: '', el: d.appendChild(make('div')), d };
@@ -448,11 +452,11 @@ export function handleMessage(S: Session, m: Msg) {
     const c = m.message?.content;
     const text =
       typeof c === 'string'
-        ? c
+        ? hideHandover(c)
         : Array.isArray(c)
           ? c
               .filter((b: ContentBlock) => b.type === 'text')
-              .map((b: ContentBlock) => b.text)
+              .map((b: ContentBlock) => hideHandover(b.text ?? ''))
               .join('\n')
           : '';
     // a background task's report starts a turn of its own: its result mustn't un-queue a message Claude hasn't read
@@ -487,6 +491,7 @@ export function handleMessage(S: Session, m: Msg) {
       .join('\n');
     if (text) {
       const el = appendToLog(S, make('div', 'md'));
+      el.dataset.backend = S.backend;
       el.innerHTML = md(text);
       enhance(el);
     }
@@ -541,7 +546,8 @@ export function handleMessage(S: Session, m: Msg) {
     if (!S.picked) S.queued.shift()?.classList.remove('queued');
     S.picked = false;
     S.pending = S.queued.length;
-    if (!S.pending) notify(S, SessionStopReason.Done);
+    // with a fallback set, quotaReached (live.ts) notifies unless the fallback retries the turn
+    if (!S.pending && !(m.usage_limit === true && S.fallback)) notify(S, SessionStopReason.Done);
     if (!S.pending) {
       S.log.querySelectorAll('details.run:not(.bg)').forEach(d => d.classList.remove('run'));
       if (!S.bg) requestEnded(S);
@@ -566,7 +572,8 @@ export function replay(
     typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : (m.content ?? []);
   if (m.role === 'user') {
     let sent: HTMLElement | undefined;
-    for (const b of blocks) {
+    for (const block of blocks) {
+      const b = block.type === 'text' && block.text ? { ...block, text: hideHandover(block.text) } : block;
       if (b.type === 'tool_result') toolResult(S, b);
       else if (b.type === 'text' && b.text!.startsWith('<task-notification>')) notification(S, b.text!);
       else if (b.type === 'text' && m.isMeta) {

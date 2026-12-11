@@ -9,10 +9,12 @@ import { itemLinks, link } from '../../canvas/graph/graph';
 import { who } from '../../lib/agents';
 import { api } from '../../lib/api';
 import { each, persist } from '../../lib/store';
+import type { Session } from '../../types/session';
 import { hasDraft } from '../composer/drafts';
 import { reportOf } from '../stream/notices';
+import { refreshFallbackPicker } from './backendpicker';
 import { setEffort, setModel } from './gen';
-import { loadSessions, resume, sessionPath } from './history';
+import { loadSessions, restoreSegments, resume, sessionPath } from './history';
 import { attach } from './live';
 import { setMode } from './mode';
 import { renderCard } from './render';
@@ -22,20 +24,22 @@ import { cards, closeSession, cur, focus, newSession } from './session';
 // A card still waiting for its first reply has no transcript id yet: it's saved by its process (cid) alone and, after a
 // reload, rebuilt from the process's output from the start (live.ts reads from line 0 when n is 0). So is a new card
 // with a draft in its box (drafts.ts): it has no process, and reads as such.
-type SavedCard = Rect & {
-  id?: string;
-  title: string;
-  cid?: string;
-  mode?: string;
-  model?: string;
-  effort?: string;
-  backend?: string;
-}; // no backend: claude
+type Routing = Pick<Session, 'fallback' | 'segments' | 'standbyUntil' | 'limitedUntil' | 'switching'>;
+type SavedCard = Rect &
+  Routing & {
+    id?: string;
+    title: string;
+    cid?: string;
+    mode?: string;
+    model?: string;
+    effort?: string;
+    backend?: string;
+  }; // no backend: claude
 persist(
   'cards',
   () =>
     cards
-      .filter(S => S.sid || S.pending || hasDraft(S))
+      .filter(S => S.sid || S.pending || S.fallback || S.switching || S.segments?.length || hasDraft(S))
       .map(
         (S): SavedCard => ({
           id: S.sid ?? undefined,
@@ -45,6 +49,11 @@ persist(
           model: S.model,
           effort: S.effort,
           backend: S.backend === 'claude' ? undefined : S.backend,
+          fallback: S.fallback,
+          segments: S.segments,
+          standbyUntil: S.standbyUntil,
+          limitedUntil: S.limitedUntil,
+          switching: S.switching,
           ...savedRect(S.card),
         }),
       ),
@@ -72,6 +81,8 @@ persist(
           // layouts saved before model/effort were per card carry one global model choice (all.model); effort is new, no legacy key
           setModel(S, c.model ?? all.model ?? '');
           setEffort(S, c.effort ?? '');
+          setRouting(S, c);
+          if (S.segments?.length) await restoreSegments(S);
           renderCard(S);
           continue;
         }
@@ -84,19 +95,31 @@ persist(
           setMode(S, c.mode ?? all.mode ?? 'default', false);
           setModel(S, c.model ?? all.model ?? '');
           setEffort(S, c.effort ?? '');
+          setRouting(S, c);
         }
       } catch (e) {
         bad ??= e;
       }
     attach(); // pick up sessions still running on the server (in-flight replies, background agents)
     loadSessions();
-    const f = cards.find(S => S.sid === all.focus);
+    const f = cards.find(S => S.cid === all.focus || S.sid === all.focus);
     if (f) focus(f);
     if (!all.view) fit(false);
     if (bad) throw bad;
   },
 );
-persist('focus', () => cur?.sid ?? undefined);
+persist('focus', () => cur?.cid ?? undefined);
+
+function setRouting(S: Session, routing: Routing) {
+  Object.assign(S, {
+    fallback: routing.fallback,
+    segments: routing.segments,
+    standbyUntil: routing.standbyUntil,
+    limitedUntil: routing.limitedUntil,
+    switching: routing.switching,
+  });
+  refreshFallbackPicker(S);
+}
 // a deleted selection closes cards without the × button's own confirm (its delete confirm covers them), and says what that means
 removable(
   'session',

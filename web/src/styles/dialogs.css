@@ -9,6 +9,26 @@ dialog .bar{display:flex;align-items:center;gap:8px;padding:8px;border-bottom:1p
 .prompt p{margin:0 0 18px;font-size:13.5px;color:var(--ink-2);text-wrap:pretty}
 #confirm p{white-space:pre-line;max-height:50vh;overflow:auto;overflow-wrap:anywhere} /* what gets published, as written */
 .prompt .row{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+
+.host-run-dialog{width:min(460px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto}
+.host-run-field{display:grid;gap:5px;margin:0 0 12px;font-size:13px;font-weight:500}
+.host-run-field :is(input,textarea){width:100%;min-width:0;padding:7px 9px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink);font:inherit}
+.host-run-field :is(input,textarea):focus-visible{outline:none;border-color:var(--focus)}
+.host-run-field textarea{resize:vertical}
+.host-run-error:not(:empty){margin:0 0 12px;color:var(--bad);font-size:13px;overflow-wrap:anywhere}
+.host-run-actions{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.host-run-actions .btn{height:25px;padding:0 7px;font-size:11.5px}
+.card:is([data-state=busy],[data-state=asking]) .host-run-start{display:none}
+.host-run-actions:not(:has(.btn:not([hidden]))){display:none}
+.card:is([data-state=busy],[data-state=asking]) .host-run-actions:has(.host-run-view[hidden]){display:none}
+.host-runs-list{display:grid;gap:6px;margin:14px 0}
+.host-runs-list .host-run-entry{display:grid;justify-content:start;height:auto;min-height:42px;padding:7px 10px;gap:2px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.host-run-entry span{color:var(--muted);font-size:12px}
+.host-run-result{width:min(700px,calc(100vw - 32px))}
+.host-run-result .host-run-summary{margin:0 0 12px;font-weight:600}
+.host-run-screenshot{display:block;width:100%;height:auto;margin:12px 0;border:1px solid var(--line);border-radius:var(--r-box)}
+.host-run-output{max-height:35vh;margin:12px 0;padding:10px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-box);background:var(--code);white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 var(--mono)}
+
 /* the update dialog (lib/update.ts): smaller and quieter than a confirm, the app barely dimmed behind it */
 #update{width:min(440px,calc(100vw - 32px));padding:16px 16px 12px}
 #update::backdrop{background:color-mix(in oklab,var(--bg) 35%,transparent)}
