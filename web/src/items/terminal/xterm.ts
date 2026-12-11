@@ -5,7 +5,7 @@
 
 import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
-import { toast, truncate } from '../../lib/dom';
+import { copyText, toast, truncate } from '../../lib/dom';
 import { prefs } from '../../lib/prefs';
 import { isDark } from '../../lib/theme';
 
@@ -133,6 +133,19 @@ export async function emulator(
   // Ctrl+\ alone leaves terminal mode (one key, unlike Neovim's Ctrl+\ Ctrl+N: browsers never let a page keep
   // Ctrl+N). ponytail: so the shell never gets Ctrl+\ (SIGQUIT); `kill -QUIT` still does it
   term.attachCustomKeyEventHandler(event => {
+    // Ctrl+Shift+C / Ctrl+Shift+V copy and paste, as Linux terminals do (xterm would send ^C / ^V and cancel the
+    // event). Paste is left to the browser's own paste event, which xterm reads (bracketed, no permission prompt).
+    // macOS's Cmd+C / Cmd+V already reach the browser untouched.
+    if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey) {
+      if (event.code === 'KeyV') return false;
+      if (event.code === 'KeyC') {
+        if (event.type === 'keydown' && term.hasSelection()) {
+          event.preventDefault(); // also keeps Chrome's Inspect shortcut out
+          void copyText(term.getSelection());
+        }
+        return false;
+      }
+    }
     if (!(event.ctrlKey && !event.altKey && !event.metaKey && event.code === 'Backslash')) return true;
     if (event.type === 'keydown') {
       event.preventDefault();
@@ -142,7 +155,45 @@ export async function emulator(
     return false;
   });
   normalKeys(term, normal);
+  unzoomMouse(box);
+  // copy on select, as tmux and most Linux terminals do: letting go of a drag (or a double or triple click) puts the
+  // selection on the clipboard. Read on the window's mouseup, after xterm's document listener has settled the
+  // selection, so a drag that ends outside the terminal still copies.
+  box.addEventListener('mousedown', event => {
+    if (event.button !== 0) return;
+    addEventListener(
+      'mouseup',
+      () => {
+        if (term.hasSelection()) void copyText(term.getSelection());
+      },
+      { once: true },
+    );
+  });
   return { term, fit };
+}
+
+const MOUSE_EVENTS = ['mousedown', 'mousemove', 'mouseup', 'click', 'dblclick', 'contextmenu', 'auxclick'];
+/** xterm turns a pointer into a cell as if it were drawn at 1:1, so on a zoomed canvas a selection (or a click a
+ *  program reads) lands away from the pointer. Each mouse event is given the spot it would have unzoomed, before
+ *  xterm's own listeners see it: those on the terminal, and the document ones a selection drag adds. */
+function unzoomMouse(box: HTMLElement) {
+  let dragging = false;
+  const unzoom = (event: MouseEvent) => {
+    if (event.type === 'mousedown' && box.contains(event.target as Node)) dragging = true;
+    if (!dragging && !box.contains(event.target as Node)) return;
+    if (event.type === 'mouseup') dragging = false;
+    const screen = box.querySelector<HTMLElement>('.xterm-screen');
+    if (!screen?.offsetWidth) return;
+    const bounds = screen.getBoundingClientRect(),
+      scale = bounds.width / screen.offsetWidth;
+    if (Math.abs(scale - 1) < 0.001) return;
+    const clientX = bounds.left + (event.clientX - bounds.left) / scale,
+      clientY = bounds.top + (event.clientY - bounds.top) / scale;
+    Object.defineProperties(event, { clientX: { value: clientX }, clientY: { value: clientY } });
+  };
+  // ponytail: window listeners per terminal, never removed (a closed terminal's box contains nothing and returns
+  // early); remove them on close if many terminals open and close in one session
+  for (const type of MOUSE_EVENTS) addEventListener(type, unzoom as EventListener, true);
 }
 
 /** Normal mode's keys, on the element around the emulator; anything else goes on to the canvas's shortcuts. */
