@@ -174,10 +174,16 @@ func submitRemote(w http.ResponseWriter, raw []byte) {
 		return
 	}
 	var err error
-	request.Repo, request.Commit, err = remotehost.ReadCheckout(config.Root)
+	var dirty bool
+	request.Repo, request.Commit, dirty, err = remotehost.ReadCheckout(config.Root)
 	if err != nil {
 		sendJSON(w, map[string]any{"error": err.Error()}, http.StatusConflict)
 		return
+	}
+	request.Folder = filepath.Base(config.Root)
+	warning := ""
+	if dirty {
+		warning = "Your uncommitted changes stay on this machine. The host carries on without them."
 	}
 	remoteAdmission.Lock()
 	defer remoteAdmission.Unlock()
@@ -195,7 +201,7 @@ func submitRemote(w http.ResponseWriter, raw []byte) {
 		sendJSON(w, map[string]any{"error": "Could not save the host run"}, http.StatusInternalServerError)
 		return
 	}
-	sendJSON(w, map[string]any{"run": run}, http.StatusAccepted)
+	sendJSON(w, map[string]any{"run": run, "warning": warning}, http.StatusAccepted)
 }
 
 func desktopNotifier() func(remotehost.Run) {

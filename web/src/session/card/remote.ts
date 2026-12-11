@@ -242,7 +242,7 @@ function continueOnHost(session: Session) {
     setPref(key('active'), JSON.stringify([...activeCards, ...sending]));
     updateCard(session);
     try {
-      const { run }: { run: HostRun } = await post('remote', {
+      const { run, warning }: { run: HostRun; warning?: string } = await post('remote', {
         id,
         cardId: session.cid,
         title: session.title,
@@ -256,6 +256,7 @@ function continueOnHost(session: Session) {
       });
       runs = [run, ...runs.filter(existing => existing.id !== run.id)];
       if (dialog.open) dialog.close();
+      if (warning) toast(warning);
     } catch (failure) {
       const message = (failure as Error).message;
       if (dialog.open) error.textContent = message;

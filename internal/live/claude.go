@@ -121,7 +121,11 @@ func spawnClaude(s Spec, sink Sink) (be Backend, err error) {
 	if s.Cid == "" { // Meta's private probe: its `/usage` transcript would crowd real sessions out of the list
 		argv = append(argv, "--no-session-persistence")
 	}
-	c.p, c.stdin, err = StartProc(argv, nil, func(code int) {
+	dir := s.Dir
+	if dir == "" {
+		dir = config.Root
+	}
+	c.p, c.stdin, err = StartProcIn(dir, argv, nil, func(code int) {
 		if c.mcpCfg != "" {
 			os.Remove(c.mcpCfg)
 		}

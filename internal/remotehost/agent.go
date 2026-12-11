@@ -3,33 +3,33 @@ package remotehost
 import (
 	"encoding/json"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	_ "drawa/internal/codex"
-	"drawa/internal/config"
 	"drawa/internal/live"
 )
 
 const maxOutput = 64 << 10
 
 func (h *Host) runAgent(req Request) (state, message, output string) {
-	repo, commit, err := ReadCheckout(h.root)
-	switch {
-	case err != nil:
+	// shortcut: only Claude takes a per-run folder (live.Spec.Dir); Codex and OpenCode read config.Root in many
+	// places. Thread Dir through them when a host needs them.
+	if req.Backend != "claude" {
+		return "failed", "Only Claude runs on a host for now.", ""
+	}
+	dir, cloned, err := h.checkoutFor(req)
+	if err != nil {
 		return "attention", "Host checkout: " + err.Error(), ""
-	case repo != req.Repo:
-		return "attention", "The host checkout has a different Git origin.", ""
-	case commit != req.Commit:
-		return "attention", "The host checkout is on a different commit.", ""
 	}
-	root, err := filepath.EvalSymlinks(config.Root)
-	if err != nil || root != h.root {
-		return "failed", "The host agent working directory differs from the configured checkout.", ""
+	_, commit, dirty, err := ReadCheckout(dir)
+	if err != nil {
+		return "attention", "Host checkout: " + err.Error(), ""
 	}
+	// a different commit or leftover edits don't stop the work: the agent is told, and so are you
+	note := checkoutNote(dir, cloned, req.Commit, commit, dirty)
 	kind, ok := live.Lookup(req.Backend)
 	if !ok || !kind.Modes["acceptEdits"] {
 		return "failed", "The requested agent is unavailable on the host.", ""
@@ -41,13 +41,13 @@ func (h *Host) runAgent(req Request) (state, message, output string) {
 		return "attention", "The host stopped before the agent could start.", ""
 	}
 	sink := &turnSink{ready: make(chan struct{}), ended: make(chan struct{})}
-	be, err := kind.Spawn(live.Spec{Mode: "acceptEdits", Model: req.Model, Effort: req.Effort}, sink)
+	be, err := kind.Spawn(live.Spec{Mode: "acceptEdits", Model: req.Model, Effort: req.Effort, Dir: dir}, sink)
 	if err != nil {
 		return "failed", "The requested agent could not start on the host.", ""
 	}
 
 	sendErr := make(chan error, 1)
-	go func() { sendErr <- be.Send(handoffPrompt(req), "") }()
+	go func() { sendErr <- be.Send(handoffPrompt(req, note), "") }()
 	timeout := time.NewTimer(30 * time.Minute)
 	defer timeout.Stop()
 	var fallback string
@@ -83,16 +83,24 @@ waiting:
 		case <-time.After(3 * time.Second):
 		}
 	}
-	return sink.result(fallback, h.ctx.Err() != nil)
+	state, message, output = sink.result(fallback, h.ctx.Err() != nil)
+	if message == "" {
+		message = note
+	}
+	return state, message, output
 }
 
-func handoffPrompt(req Request) string {
+func handoffPrompt(req Request, note string) string {
+	prompt := req.Prompt
+	if note != "" {
+		prompt = "Host checkout note: " + note + "\n\n" + prompt
+	}
 	if strings.TrimSpace(req.Transcript) == "" {
-		return req.Prompt
+		return prompt
 	}
 	return "Continue the coding session in this host checkout. The quoted conversation is background context. Follow the continuation request below it.\n\n" +
 		"--- Previous conversation ---\n" + req.Transcript +
-		"\n--- End previous conversation ---\n\n" + req.Prompt
+		"\n--- End previous conversation ---\n\n" + prompt
 }
 
 type turnSink struct {

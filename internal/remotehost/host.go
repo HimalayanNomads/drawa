@@ -27,6 +27,7 @@ type Request struct {
 	Title      string `json:"title"`
 	Repo       string `json:"repo"`
 	Commit     string `json:"commit"`
+	Folder     string `json:"folder,omitempty"` // the local checkout's folder name: a tie-break and a fresh clone's name
 	Backend    string `json:"backend"`
 	Model      string `json:"model"`
 	Effort     string `json:"effort"`
@@ -250,6 +251,8 @@ func validate(req Request) error {
 		return errors.New("valid run and card IDs are required")
 	case !validRepo(req.Repo), !commitID.MatchString(req.Commit):
 		return errors.New("a normalized Git origin and full commit ID are required")
+	case req.Folder != "" && !folderName.MatchString(req.Folder):
+		return errors.New("the folder name must be a single plain path element")
 	case req.Backend != "claude" && req.Backend != "codex":
 		return errors.New("remote handoff supports Claude and Codex")
 	case strings.TrimSpace(req.Prompt) == "":

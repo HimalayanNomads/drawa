@@ -22,10 +22,16 @@ type Proc struct {
 	Done chan struct{} // closed once the process has exited
 }
 
-// StartProc starts argv (with env added to ours) and calls onExit with its exit code once it has exited.
+// StartProc starts argv (with env added to ours) in the project folder and calls onExit with its exit code once it
+// has exited.
 func StartProc(argv, env []string, onExit func(code int)) (*Proc, io.WriteCloser, error) {
+	return StartProcIn(config.Root, argv, env, onExit)
+}
+
+// StartProcIn is StartProc in another folder (a host run's checkout).
+func StartProcIn(dir string, argv, env []string, onExit func(code int)) (*Proc, io.WriteCloser, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = config.Root
+	cmd.Dir = dir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if len(env) > 0 {
 		cmd.Env = append(os.Environ(), env...)

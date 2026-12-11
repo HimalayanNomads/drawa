@@ -13,6 +13,7 @@ type Spec struct {
 	Cid, Sid, Mode, Model string
 	Effort                string // the reasoning effort: Claude's config.Efforts, else one the model lists in its meta "efforts"
 	MCPURL                string // the card's canvas MCP endpoint (it carries the card's token): never put it in argv
+	Dir                   string // the agent's working folder; empty: the project (config.Root). Only Claude reads it (host runs)
 }
 
 // Answer is the page's reply to an ask (a tool approval or questions), normalized from /api/respond.

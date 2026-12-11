@@ -39,27 +39,33 @@ func checkout(t *testing.T) (root, commit string) {
 	return root, gitRun(t, root, "rev-parse", "HEAD")
 }
 
-func TestReadCheckoutReturnsOriginWithoutCredentialsAndRejectsTrackedChanges(t *testing.T) {
+func TestReadCheckoutReturnsOriginWithoutCredentialsAndReportsTrackedChanges(t *testing.T) {
 	root, commit := checkout(t)
-	repo, head, err := ReadCheckout(root)
-	if err != nil || repo != "github.com/acme/project" || head != commit {
-		t.Fatalf("checkout = %q, %q, %v", repo, head, err)
+	repo, head, dirty, err := ReadCheckout(root)
+	if err != nil || repo != "github.com/acme/project" || head != commit || dirty {
+		t.Fatalf("checkout = %q, %q, %v, %v", repo, head, dirty, err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "code"), []byte("dirty\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ReadCheckout(root); err == nil {
-		t.Fatal("dirty checkout accepted")
+	if _, _, dirty, err := ReadCheckout(root); err != nil || !dirty {
+		t.Fatalf("unstaged change: dirty=%v err=%v", dirty, err)
 	}
 	gitRun(t, root, "add", "code")
-	if _, _, err := ReadCheckout(root); err == nil {
-		t.Fatal("staged change accepted")
+	if _, _, dirty, err := ReadCheckout(root); err != nil || !dirty {
+		t.Fatalf("staged change: dirty=%v err=%v", dirty, err)
 	}
 }
 
 const testToken = "a-long-test-bearer-secret"
 
 var testHosts = []string{"example.com"} // httptest.NewRequest's Host
+
+// TestMain keeps every test off the network: a repo the host lacks "clones" from a path that doesn't exist.
+func TestMain(m *testing.M) {
+	cloneURL = func(string) string { return filepath.Join(os.TempDir(), "drawa-test-no-such-repo.git") }
+	os.Exit(m.Run())
+}
 
 func call(t *testing.T, h http.Handler, method, path, token string, request *Request) *httptest.ResponseRecorder {
 	t.Helper()
@@ -258,7 +264,7 @@ func TestHostRestoresQueuedSchedule(t *testing.T) {
 	data, err := json.Marshal(map[string]any{
 		"id": "restored", "cardId": "card-1", "title": "Scheduled", "state": "queued",
 		"createdAt": created, "runAt": due,
-		"pending": Request{ID: "restored", CardID: "card-1", Title: "Scheduled", Backend: "codex",
+		"pending": Request{ID: "restored", CardID: "card-1", Title: "Scheduled", Backend: "claude",
 			Repo: "github.com/acme/wrong", Commit: commit, Prompt: "restore this schedule", RunAt: due},
 	})
 	if err != nil {
@@ -272,7 +278,7 @@ func TestHostRestoresQueuedSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := completed(t, h, "restored")
-	if run.State != "attention" || !strings.Contains(run.Message, "different Git origin") || run.RunAt != due {
+	if run.State != "attention" || !strings.Contains(run.Message, "could not clone") || run.RunAt != due {
 		t.Fatalf("restored result = %+v", run)
 	}
 }
@@ -294,5 +300,68 @@ func TestOriginIdentityResolvesSSHHostAliases(t *testing.T) {
 		if got := originIdentity(origin); got != want {
 			t.Errorf("originIdentity(%q) = %q, want %q", origin, got, want)
 		}
+	}
+}
+
+// fakeClaude answers every prompt with the folder it ran in, then the prompt's first line.
+func fakeClaude(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := "#!/bin/sh\nIFS= read -r input\nprintf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"%s\"}\\n' \"$(pwd -P)\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHostServesAFolderOfRepos(t *testing.T) {
+	fakeClaude(t)
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, commit := checkout(t)
+	other, _ := checkout(t)
+	gitRun(t, other, "remote", "set-url", "origin", "https://github.com/acme/other.git")
+	nested := filepath.Join(folder, "work", "renamed")
+	if err := os.MkdirAll(filepath.Dir(nested), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for from, to := range map[string]string{project: nested, other: filepath.Join(folder, "other")} {
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bare := filepath.Join(t.TempDir(), "fresh.git")
+	gitRun(t, nested, "clone", "--quiet", "--bare", nested, bare)
+	oldClone := cloneURL
+	cloneURL = func(repo string) string { return bare }
+	t.Cleanup(func() { cloneURL = oldClone })
+	h, err := New(t.TempDir(), folder, testToken, "", testHosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.Stop)
+
+	// found two levels down by origin, even though it's named differently and on another commit
+	request := Request{ID: "found", CardID: "card-1", Backend: "claude", Repo: "github.com/acme/project",
+		Commit: strings.Repeat("a", 40), Folder: "bhada-alert", Prompt: "go on"}
+	if out := call(t, h, "POST", "/v1/runs", testToken, &request); out.Code != http.StatusAccepted {
+		t.Fatalf("submit = HTTP %d: %s", out.Code, out.Body.String())
+	}
+	run := completed(t, h, "found")
+	if run.State != "done" || run.Output != nested || !strings.Contains(run.Message, "this checkout is on "+commit[:12]) {
+		t.Fatalf("found run = %+v", run)
+	}
+
+	// no checkout of this origin: cloned into the folder under the local folder's name
+	request = Request{ID: "cloned", CardID: "card-2", Backend: "claude", Repo: "github.com/acme/fresh",
+		Commit: commit, Folder: "fresh-app", Prompt: "go on"}
+	if out := call(t, h, "POST", "/v1/runs", testToken, &request); out.Code != http.StatusAccepted {
+		t.Fatalf("submit = HTTP %d: %s", out.Code, out.Body.String())
+	}
+	run = completed(t, h, "cloned")
+	if want := filepath.Join(folder, "fresh-app"); run.State != "done" || run.Output != want || !strings.Contains(run.Message, "cloned") {
+		t.Fatalf("cloned run = %+v", run)
 	}
 }

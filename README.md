@@ -191,16 +191,16 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 
 ## Continue on a host
 
-Use a second machine to finish a session or queue a one-off run for later. Drawa sends the conversation and your next instruction to a host running Claude Code or Codex. Both machines need a trusted Git checkout of the same repository and commit. Commit and sync any changes the host will need before you hand off. The host works in its checkout.
+Use a second machine, like a server, to finish a session or queue a one-off run for later. Drawa sends the conversation and your next instruction to a host running Claude Code. The host serves a whole folder of repos: each run goes to the checkout under that folder whose Git origin matches your session's (the one named like your local folder if there are several), and a repo it doesn't have yet is cloned in, using `gh`'s login when `gh` is installed. Nothing has to match exactly: uncommitted changes stay on your machine with a warning, and when the host's checkout is on another commit or has leftover edits, the agent is told and the run's result says so.
 
 1. Put the same random key in a private file on both machines. For a new key, run `mkdir -p ~/.drawa && (umask 077 && openssl rand -hex 32 > ~/.drawa/remote.key)` on one machine and copy the file securely to the other.
-2. On the host, open its checkout and start Drawa with a worker port. Use `--headless` to skip opening a browser tab. List in `DRAWA_REMOTE_HOST_NAMES` (comma-separated) every name the other machine reaches the host by, such as its Tailscale Serve name: the worker refuses requests for any other name, besides its own loopback address.
+2. On the host, start Drawa in the folder that holds your repos, with a worker port. Use `--headless` to skip opening a browser tab. List in `DRAWA_REMOTE_HOST_NAMES` (comma-separated) every name the other machine reaches the host by, such as its Tailscale Serve name: the worker refuses requests for any other name, besides its own loopback address.
 
    ```sh
    DRAWA_REMOTE_KEY_FILE="$HOME/.drawa/remote.key" \
      DRAWA_REMOTE_HOST_PORT=8766 \
      DRAWA_REMOTE_HOST_NAMES="your-host.your-tailnet.ts.net" \
-     drawa --headless /path/to/checkout
+     drawa --headless ~/Programming
    ```
 
 3. Publish the worker port privately with `tailscale serve --bg http://127.0.0.1:8766`. Copy the HTTPS URL it prints. The worker port serves the authenticated job API and the Drawa UI stays on its own port. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) Plain `http://` works too when the host's address is a Tailscale one (or a name that resolves to it, such as your own DNS record pointing at the host's tailnet IP behind a reverse proxy): WireGuard already encrypts that traffic. Drawa checks the address it actually connects to and refuses plain HTTP to anything else.
