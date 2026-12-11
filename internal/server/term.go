@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
@@ -23,11 +24,17 @@ func termRoute(q url.Values) (any, int, error) {
 	return map[string]any{"supported": term.Supported(), "shells": prefs.Shells()}, 200, nil
 }
 
+// termAllowed: terminals work from this machine, and from any device holding the network link only when
+// DRAWA_NET_TERMINALS=1 says that link may give a shell too (a Drawa on a server you reach from your phone).
+func termAllowed(r *http.Request) bool {
+	return !config.Net || loopback(r) || os.Getenv("DRAWA_NET_TERMINALS") == "1"
+}
+
 // termOp is POST /api/term: open, keys, resize and close a terminal window's shell. Only from this machine: with
 // --net, a device holding the network link may drive agents (each asks before it acts), but a raw shell is a step
 // further than that link was meant to give.
 func termOp(w http.ResponseWriter, r *http.Request, body map[string]any) {
-	if config.Net && !loopback(r) {
+	if !termAllowed(r) {
 		sendJSON(w, map[string]any{"error": "terminals open only on the machine running drawa"}, 403)
 		return
 	}

@@ -35,12 +35,6 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 	var content any
 	var id string
 	if r.URL.Path == "/api/send" {
-		release := beginLocalSend(cid)
-		if release == nil {
-			sendJSON(w, map[string]any{"error": "This card has a run on the host"}, http.StatusConflict)
-			return
-		}
-		defer release()
 		sid, model, effort := str(body["sid"]), str(body["model"]), str(body["effort"])
 		if (sid != "" && !kind.SidOK(sid)) || (model != "" && !modelRe.MatchString(model)) || !effortOK(kindName, effort) {
 			http.Error(w, "", 400)
