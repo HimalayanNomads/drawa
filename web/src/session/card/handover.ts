@@ -102,7 +102,7 @@ function switchToFallback(session: Session, probeUnknown = false) {
 }
 
 export function canSendWithFallback(session: Session) {
-  if (session.transferring || (session.fallback && (session.pending || session.bg || session.asks.size))) {
+  if (session.transferring) {
     toast('Wait for the current turn or background work to finish.');
     return false;
   }

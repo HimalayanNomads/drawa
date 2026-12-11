@@ -546,7 +546,8 @@ export function handleMessage(S: Session, m: Msg) {
     if (!S.picked) S.queued.shift()?.classList.remove('queued');
     S.picked = false;
     S.pending = S.queued.length;
-    if (!S.pending && !m.usage_limit) notify(S, SessionStopReason.Done);
+    // with a fallback set, quotaReached (live.ts) notifies unless the fallback retries the turn
+    if (!S.pending && !(m.usage_limit === true && S.fallback)) notify(S, SessionStopReason.Done);
     if (!S.pending) {
       S.log.querySelectorAll('details.run:not(.bg)').forEach(d => d.classList.remove('run'));
       if (!S.bg) requestEnded(S);

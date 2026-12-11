@@ -8,11 +8,11 @@ import { toContent, type Ref } from '../../canvas/core/refs';
 import { cards } from './session';
 import { appendToLog, renderCard } from './render';
 import { promptBubble, bubbleText } from './turns';
-import type { Session } from '../../types/session';
+import { type Session, SessionStopReason } from '../../types/session';
 import { refChip, putBack } from '../composer/composer';
 import { handleMessage, type Msg } from '../stream/stream';
 import { thumbnail, imageBlock, type Pasted } from '../composer/images';
-import { askPermission } from './notify';
+import { askPermission, notify } from './notify';
 import { canvasCall } from '../../canvas/core/tools';
 import { restoreShell, takeShell } from '../composer/shell';
 import { agentsStopped } from '../../items/agent';
@@ -420,7 +420,8 @@ async function quotaReached(S: Session, resetsAt: unknown, attempt?: RoutedPromp
   }
   if (!S.card.isConnected || S.stale || S.gen !== interruptedGeneration) return;
   const switched = handoverAfterLimit(S, resetsAt, !attempt?.retried, !!attempt);
-  if (!attempt) return;
+  const done = () => S.pending || notify(S, SessionStopReason.Done);
+  if (!attempt) return done();
   if (switched && !attempt.ranTools && attempt.bubble.isConnected) {
     const source = S.segments?.at(-1);
     attempt.bubble.remove();
@@ -428,6 +429,7 @@ async function quotaReached(S: Session, resetsAt: unknown, attempt?: RoutedPromp
       if (!ok) {
         restoreShell(S, attempt.shell);
         putBack(S, attempt.prompt, attempt.refs, attempt.images, false);
+        done();
       } else if (source) {
         source.retriedPromptId = attempt.id;
         save();
@@ -448,6 +450,7 @@ async function quotaReached(S: Session, resetsAt: unknown, attempt?: RoutedPromp
     }),
   );
   appendToLog(S, note);
+  done();
 }
 
 /** The card's process is gone: nothing it was doing will finish, and nothing it asked can be answered. Messages it

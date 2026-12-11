@@ -37,8 +37,8 @@ function fillModel(S: Session, sel: HTMLSelectElement) {
       return opt;
     }),
   );
-  if (S.model && !models.some(o => o.value === S.model))
-    sel.append(Object.assign(make('option', '', S.model), { value: S.model }));
+  // refreshGeneration's placeholder keeps the fallback's model while its catalog loads; a loaded list without it retired it
+  if (!models.some(o => o.value === S.model)) S.model = '';
   sel.value = S.model; // the card's choice, restored or picked before the list arrived
   if (S.effortSel) fillEffort(S, S.effortSel);
 }
