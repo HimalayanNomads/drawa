@@ -23,7 +23,7 @@ const away = notice('', use);
 function showNotice() {
   away.hidden = owner && !stale;
   away.firstChild!.textContent = stale
-    ? 'The canvas was changed in another tab. Reload to pick that up: changes here aren’t saved.'
+    ? 'The canvas was changed in another tab or on another device. Reload to pick that up: changes here aren’t saved.'
     : 'Drawa is open in another tab. This one isn’t updating or saving.';
   use.textContent = stale ? 'Reload' : 'Use here';
 }
@@ -54,7 +54,7 @@ function claim(steal = false) {
     });
 }
 
-/** Another tab saved this project's layout: this tab's copy is out of date. */
+/** Another tab or device saved this project's layout: this tab's copy is out of date. */
 export function markStale() {
   if (stale) return;
   stale = true;
