@@ -254,6 +254,13 @@ func snapshot() (string, error) {
 		if err := os.WriteFile(index, own, 0o600); err != nil {
 			return "", err
 		}
+		// keep the index's own time: git rehashes a file changed in the same tick as the index was written ("racily
+		// clean") only by comparing with it, and a copy dated now would hide such an edit behind its unchanged stat
+		if st, err := os.Stat(gitPath(out)); err == nil {
+			if err := os.Chtimes(index, st.ModTime(), st.ModTime()); err != nil {
+				return "", err
+			}
+		}
 	}
 	o := gitx.Opts{Env: []string{"GIT_INDEX_FILE=" + index}}
 	if ok, out := gitx.GitOpts(o, "-c", "advice.addEmbeddedRepo=false", "add", "-A", "--", "."); !ok {
