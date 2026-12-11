@@ -10,12 +10,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"drawa/internal/config"
@@ -23,6 +25,29 @@ import (
 )
 
 var ErrActive = errors.New("this card already has a host run")
+
+// Tailscale's ranges: WireGuard already encrypts traffic to them, so plain HTTP is fine there.
+var tailnet = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")}
+
+// plainHTTPAllowed lets an http:// host connect only to loopback or a Tailscale address. It checks the resolved
+// IP at dial time, so a name that later resolves somewhere public never gets the key in clear text.
+// shortcut: 100.64.0.0/10 is also carrier-grade NAT space; fine while Tailscale routes that range, else check
+// the interface too.
+func plainHTTPAllowed(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return err
+	}
+	ip = ip.Unmap()
+	if ip.IsLoopback() || tailnet[0].Contains(ip) || tailnet[1].Contains(ip) {
+		return nil
+	}
+	return fmt.Errorf("http:// reaches only loopback or Tailscale addresses, not %s; use https", ip)
+}
 
 type entry struct {
 	Request   remotehost.Request
@@ -45,11 +70,15 @@ func New(dir, address, token string, alert func(remotehost.Run)) (*Client, error
 	target, err := url.Parse(address)
 	if err != nil || target.Host == "" || target.User != nil || target.RawQuery != "" || target.Fragment != "" ||
 		(target.Path != "" && target.Path != "/") {
-		return nil, errors.New("remote host must be an HTTPS base URL")
+		return nil, errors.New("remote host must be an http(s) base URL")
 	}
-	ip := net.ParseIP(target.Hostname())
-	if target.Scheme != "https" && !(target.Scheme == "http" && ip != nil && ip.IsLoopback()) {
-		return nil, errors.New("remote host requires HTTPS (HTTP is available on loopback)")
+	if target.Scheme != "https" && target.Scheme != "http" {
+		return nil, errors.New("remote host must use https, or http on loopback or a tailnet")
+	}
+	var transport http.RoundTripper // nil: the default, for https
+	if target.Scheme == "http" {
+		// no proxy: a proxy would carry the key past the address check
+		transport = &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second, Control: plainHTTPAllowed}).DialContext}
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
@@ -62,7 +91,8 @@ func New(dir, address, token string, alert func(remotehost.Run)) (*Client, error
 		dir: dir, url: strings.TrimRight(address, "/"), token: token, alert: alert,
 		ready: make(chan struct{}, 1), entries: make(map[string]entry),
 		http: &http.Client{
-			Timeout: 8 * time.Second,
+			Transport: transport,
+			Timeout:   8 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

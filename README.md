@@ -202,7 +202,7 @@ Use a second machine to finish a session or queue a one-off run for later. Drawa
      drawa --headless /path/to/checkout
    ```
 
-3. Publish the worker port privately with `tailscale serve --bg http://127.0.0.1:8766`. Copy the HTTPS URL it prints. The worker port serves the authenticated job API and the Drawa UI stays on its own port. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+3. Publish the worker port privately with `tailscale serve --bg http://127.0.0.1:8766`. Copy the HTTPS URL it prints. The worker port serves the authenticated job API and the Drawa UI stays on its own port. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) Plain `http://` works too when the host's address is a Tailscale one (or a name that resolves to it, such as your own DNS record pointing at the host's tailnet IP behind a reverse proxy): WireGuard already encrypts that traffic. Drawa checks the address it actually connects to and refuses plain HTTP to anything else.
 4. Start Drawa on your other machine with that URL and the key file.
 
    ```sh

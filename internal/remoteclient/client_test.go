@@ -75,3 +75,26 @@ func TestQueuedRunSurvivesOfflineHostAndRestart(t *testing.T) {
 }
 
 const testRunID = "7361e62c-5281-4c2f-8b23-62c0920397be"
+
+func TestPlainHTTPReachesOnlyLoopbackOrTailnet(t *testing.T) {
+	for address, ok := range map[string]bool{
+		"127.0.0.1:8766": true, "[::1]:80": true, "100.75.14.61:80": true, "[fd7a:115c:a1e0::3501:ef2]:80": true,
+		"93.184.216.34:80": false, "192.168.1.65:80": false, "[2606:4700::1111]:80": false,
+	} {
+		if err := plainHTTPAllowed("tcp", address, nil); (err == nil) != ok {
+			t.Errorf("plainHTTPAllowed(%s) = %v, want allowed=%v", address, err, ok)
+		}
+	}
+}
+
+func TestPlainHTTPRefusesPublicHostAtDial(t *testing.T) {
+	client, err := New(t.TempDir(), "http://93.184.216.34", "test-key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.http.Get("http://93.184.216.34/v1/runs")
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("plain HTTP to a public address connected")
+	}
+}
