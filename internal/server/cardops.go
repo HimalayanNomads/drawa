@@ -35,12 +35,6 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 	var content any
 	var id string
 	if r.URL.Path == "/api/send" {
-		release := beginLocalSend(cid)
-		if release == nil {
-			sendJSON(w, map[string]any{"error": "This card has a run on the host"}, http.StatusConflict)
-			return
-		}
-		defer release()
 		sid, model, effort := str(body["sid"]), str(body["model"]), str(body["effort"])
 		if (sid != "" && !kind.SidOK(sid)) || (model != "" && !modelRe.MatchString(model)) || !effortOK(kindName, effort) {
 			http.Error(w, "", 400)
@@ -201,6 +195,9 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 
 	case "/api/close":
 		uploads.RemoveSession(cid)
+		if truthy(body["forget"]) && schedules != nil { // the card itself is gone (not /clear): so are its scheduled messages
+			schedules.CancelCard(cid)
+		}
 		if lv != nil {
 			lv.Close() // can take 5s; never held Mu (freed above) so other cards' streams aren't stalled by it
 			sendJSON(w, map[string]any{"ok": true, "live": lv.Alive()}, 200)

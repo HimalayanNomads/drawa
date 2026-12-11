@@ -189,37 +189,24 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 
 - **Themes.** Light and dark, with Rosé Pine, Catppuccin, Tokyo Night, Gruvbox, Nord, Kanagawa, Everforest, Solarized and GitHub color schemes.
 
-## Continue on a host
+## Run it on a server, use it from anywhere
 
-Use a second machine to finish a session or queue a one-off run for later. Drawa sends the conversation and your next instruction to a host running Claude Code or Codex. Both machines need a trusted Git checkout of the same repository and commit. Commit and sync any changes the host will need before you hand off. The host works in its checkout.
+Run Drawa on an always-on machine (a home server, a VPS) and open it from your phone or laptop. Sessions, terminals and files are that machine's, and agents keep working after you close the tab or lock the phone.
 
-1. Put the same random key in a private file on both machines. For a new key, run `mkdir -p ~/.drawa && (umask 077 && openssl rand -hex 32 > ~/.drawa/remote.key)` on one machine and copy the file securely to the other.
-2. On the host, open its checkout and start Drawa with a worker port. Use `--headless` to skip opening a browser tab. List in `DRAWA_REMOTE_HOST_NAMES` (comma-separated) every name the other machine reaches the host by, such as its Tailscale Serve name: the worker refuses requests for any other name, besides its own loopback address.
+With [Tailscale](https://tailscale.com) on the server and your devices, start it with `--net` and let Tailscale decide who gets in instead of the link's token:
 
-   ```sh
-   DRAWA_REMOTE_KEY_FILE="$HOME/.drawa/remote.key" \
-     DRAWA_REMOTE_HOST_PORT=8766 \
-     DRAWA_REMOTE_HOST_NAMES="your-host.your-tailnet.ts.net" \
-     drawa --headless /path/to/checkout
-   ```
+```sh
+DRAWA_NET_TAILSCALE="you@example.com" \
+  DRAWA_NET_HOSTS="100.x.y.z:8765,drawa.example.com:8765" \
+  DRAWA_NET_TERMINALS=1 \
+  drawa --net --headless ~/Programming
+```
 
-3. Publish the worker port privately with `tailscale serve --bg http://127.0.0.1:8766`. Copy the HTTPS URL it prints. The worker port serves the authenticated job API and the Drawa UI stays on its own port. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) Plain `http://` works too when the host's address is a Tailscale one (or a name that resolves to it, such as your own DNS record pointing at the host's tailnet IP behind a reverse proxy): WireGuard already encrypts that traffic. Drawa checks the address it actually connects to and refuses plain HTTP to anything else.
-4. Start Drawa on your other machine with that URL and the key file.
+Your devices open `http://<server's tailnet IP or name>:8765` with no link or QR code (every name you open it by must be in `DRAWA_NET_HOSTS`); anything else, the LAN included, is told a VPN connection is required. Run it under systemd (or similar) so it starts with the machine. Don't put a reverse proxy on the same machine in front of it: requests would arrive from loopback, which needs no sign-in. To serve port 80, redirect it in the kernel instead, e.g. `iptables -t nat -A PREROUTING -i tailscale0 -p tcp --dport 80 -j REDIRECT --to-ports 8765`. The browser then sends the bare name with no port (`Host: drawa.example.com`), so add the bare name to `DRAWA_NET_HOSTS` as well (`drawa.example.com,drawa.example.com:8765`), or the page is refused.
 
-   ```sh
-   DRAWA_REMOTE_KEY_FILE="$HOME/.drawa/remote.key" \
-     DRAWA_REMOTE_URL="https://your-host.your-tailnet.ts.net" \
-     DRAWA_REMOTE_DESKTOP_NOTIFY=1 \
-     drawa /path/to/checkout
-   ```
+## Schedule a message
 
-5. With an idle Claude or Codex session selected, use **Continue on host** from `Ctrl+K`. Enter the next instruction and, optionally, a date and time. Find the completed run, including its output, under **Host runs**.
-
-For a screenshot after a run, set `DRAWA_REMOTE_BROWSER` to a Chromium-compatible executable on the host and enter a host-local preview URL such as `http://127.0.0.1:5173` in the handoff. The preview must be reachable on the host when the agent finishes.
-
-Drawa saves handoffs locally until the host accepts them. Accepted runs, including delayed runs, can finish with your laptop off. When your local Drawa runs again, it picks up any results it missed. With `DRAWA_REMOTE_DESKTOP_NOTIFY=1`, the local Drawa process also sends an OS alert using `osascript` on macOS or `notify-send` in a Linux desktop session. A running local Drawa can do this with its browser tab closed. Browser notifications are available when the local tab is open and has notification permission.
-
-Run history and queued handoffs live under `~/.drawa/remote`. Set `DRAWA_REMOTE_STATE_DIR` to move that data to a different private directory.
+Right-click a session card (or `Ctrl+K`) → **Schedule a message**: write it, pick a time, and Drawa sends it to that card then, as if you had pressed Send, with the card's settings at that time (a mode or model you change, or a `/clear`, in between applies to it). If the card's model is at its usage limit then, it waits for the reset. Closing the card cancels its scheduled messages. The machine running Drawa keeps the schedule (under `~/.drawa/schedule`) and sends it with every page closed; one that came due while Drawa was stopped goes out when it starts again. The card lists its scheduled messages above the message box, with Cancel; one that couldn't be sent stays there with the reason. A message you send now already runs in the background on that machine, so there's nothing extra to do for that.
 
 ## Configuration
 
@@ -227,6 +214,9 @@ Run history and queued handoffs live under `~/.drawa/remote`. Set `DRAWA_REMOTE_
 |---|---|---|
 | `DRAWA_PORT` | `8765` | Port to serve on. Set it to run two projects at once. |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config directory, if you keep a separate login or set of skills for Drawa. |
+| `DRAWA_NET_HOSTS` | none | With `--net`, more `host:port` names the page may be opened by, comma-separated: the machine's tailnet IP or a DNS name that points at it, e.g. `100.75.14.61:8765,drawa.example.com:8765`. A bare name (no port) allows port 80, for a port-80 redirect. The token is still required unless `DRAWA_NET_TAILSCALE` lets the device in. Don't put a proxy on the same machine in front of Drawa: it would arrive from loopback, which skips the token. |
+| `DRAWA_NET_TAILSCALE` | none | With `--net`, let Tailscale decide instead of the token: comma-separated Tailscale logins whose devices may open Drawa over the tailnet (checked with `tailscale whois`), or `*` for any device on the tailnet (whois must still name its owner). Every other address, the LAN included, gets "VPN connection required". |
+| `DRAWA_NET_TERMINALS` | off | `1` lets a device holding the `--net` link open terminals too, not just the machine running Drawa. For a Drawa on your own server that you use from a phone or laptop. |
 | `DRAWA_NET_TOKEN` | a fresh one per run | The `--net` token. Drawa sets it itself so the token survives its self-restarts; set it only to pick your own. |
 | `DRAWA_MAX_LIVE` | unset (no cap) | Most agent processes kept running at once, of any agent (each takes a few hundred MB). Past it, the least recently used idle session is closed; its next message resumes it. Idle sessions close after 30 minutes either way. |
 | `DRAWA_DEV` | unset | `1` trusts the Vite dev server's origin (port 5173). `pnpm run dev` sets it; see `CONTRIBUTING.md`. |
@@ -291,11 +281,11 @@ Shortcuts follow Excalidraw's where the tool exists, and don't fire while you're
 Drawa is built to run locally for one user:
 
 - The server listens on `127.0.0.1` only, unless you pass `--net` (see [Quick start](#quick-start)), and checks the `Host` header on every request either way.
-- With `--net`, the network address additionally needs its one-time `?token=`; wrong guesses lock that address out after 5 tries. Still only pass `--net` on a network you trust, and treat the printed link like a password — don't post it anywhere public.
+- With `--net`, the network address additionally needs its one-time `?token=` (or, with `DRAWA_NET_TAILSCALE`, a listed owner's device on your tailnet, and nothing else); wrong guesses lock that address out after 5 tries. Still only pass `--net` on a network you trust, and treat the printed link like a password — don't post it anywhere public.
 - Changing requests must come from Drawa's own page (a matching `Origin`).
 - File access is confined to the project folder you opened.
 - Claude's canvas tools use a per-process token, so only that session's own `claude` process can call them.
-- Terminals run as you, in the project folder, with no extra rights. With `--net` they open only on the machine running Drawa, and a shell never sees the `--net` token.
+- Terminals run as you, in the project folder, with no extra rights. With `--net` they open only on the machine running Drawa (unless you set `DRAWA_NET_TERMINALS=1`), and a shell never sees the `--net` token.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md): please open a [private security advisory](https://github.com/HimalayanNomads/drawa/security/advisories/new) rather than a public issue.
 

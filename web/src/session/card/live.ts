@@ -22,7 +22,6 @@ import { canUnsend, who } from '../../lib/agents';
 import { onOwner, ownsServer } from '../../lib/tabs';
 import { addHandoverContext, canSendWithFallback, handoverAfterLimit } from './handover';
 import { save } from '../../lib/store';
-import { canSendLocally } from './remote';
 
 interface RoutedPrompt {
   id: string;
@@ -50,7 +49,7 @@ export async function send(
   images: Pasted[] = [],
   prepared?: Pick<RoutedPrompt, 'content' | 'shell'>,
 ): Promise<boolean> {
-  if (!canSendLocally(S) || !canSendWithFallback(S)) return false;
+  if (!canSendWithFallback(S)) return false;
   askPermission(); // first message: a good moment to ask (it's a user action) whether you want notifications
   S.log.querySelector('.empty')?.remove();
   const bubble = appendToLog(S, promptBubble(prompt, 'queued')),
