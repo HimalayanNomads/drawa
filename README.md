@@ -227,6 +227,8 @@ Run history and queued handoffs live under `~/.drawa/remote`. Set `DRAWA_REMOTE_
 |---|---|---|
 | `DRAWA_PORT` | `8765` | Port to serve on. Set it to run two projects at once. |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config directory, if you keep a separate login or set of skills for Drawa. |
+| `DRAWA_NET_HOSTS` | none | With `--net`, more `host:port` names the page may be opened by, comma-separated: the machine's tailnet IP or a DNS name that points at it, e.g. `100.75.14.61:8765,drawa.example.com:8765`. The token is still required. Don't put a proxy on the same machine in front of Drawa: it would arrive from loopback, which skips the token. |
+| `DRAWA_NET_TERMINALS` | off | `1` lets a device holding the `--net` link open terminals too, not just the machine running Drawa. For a Drawa on your own server that you use from a phone or laptop. |
 | `DRAWA_NET_TOKEN` | a fresh one per run | The `--net` token. Drawa sets it itself so the token survives its self-restarts; set it only to pick your own. |
 | `DRAWA_MAX_LIVE` | unset (no cap) | Most agent processes kept running at once, of any agent (each takes a few hundred MB). Past it, the least recently used idle session is closed; its next message resumes it. Idle sessions close after 30 minutes either way. |
 | `DRAWA_DEV` | unset | `1` trusts the Vite dev server's origin (port 5173). `pnpm run dev` sets it; see `CONTRIBUTING.md`. |
@@ -295,7 +297,7 @@ Drawa is built to run locally for one user:
 - Changing requests must come from Drawa's own page (a matching `Origin`).
 - File access is confined to the project folder you opened.
 - Claude's canvas tools use a per-process token, so only that session's own `claude` process can call them.
-- Terminals run as you, in the project folder, with no extra rights. With `--net` they open only on the machine running Drawa, and a shell never sees the `--net` token.
+- Terminals run as you, in the project folder, with no extra rights. With `--net` they open only on the machine running Drawa (unless you set `DRAWA_NET_TERMINALS=1`), and a shell never sees the `--net` token.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md): please open a [private security advisory](https://github.com/HimalayanNomads/drawa/security/advisories/new) rather than a public issue.
 
