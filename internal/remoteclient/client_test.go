@@ -98,3 +98,39 @@ func TestPlainHTTPRefusesPublicHostAtDial(t *testing.T) {
 		t.Fatal("plain HTTP to a public address connected")
 	}
 }
+
+// A run the host keeps failing doesn't hold back a newer one.
+func TestFailingRunDoesNotBlockNewer(t *testing.T) {
+	const newer = "8361e62c-5281-4c2f-8b23-62c0920397be"
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request remotehost.Request
+		json.NewDecoder(r.Body).Decode(&request)
+		if request.ID == testRunID {
+			http.Error(w, "broken", http.StatusInternalServerError)
+			return
+		}
+		json.NewEncoder(w).Encode(remotehost.Run{ID: request.ID, CardID: request.CardID, State: "running"})
+	}))
+	defer host.Close()
+	client, err := New(t.TempDir(), host.URL, "test-key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []string{testRunID, newer} {
+		if _, err := client.Submit(remotehost.Request{ID: id, CardID: id}); err != nil {
+			t.Fatal(err)
+		}
+		client.mu.Lock()
+		record := client.entries[id]
+		record.Run.CreatedAt = int64(i) // the failing one is oldest
+		client.entries[id] = record
+		client.mu.Unlock()
+	}
+	client.Tick(context.Background())
+	if old, _ := client.Detail(testRunID); old.State != "queued" {
+		t.Fatalf("failing run: %s", old.State)
+	}
+	if run, _ := client.Detail(newer); run.State != "running" {
+		t.Fatalf("newer run stuck behind the failing one: %s", run.State)
+	}
+}

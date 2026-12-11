@@ -240,9 +240,12 @@ func (c *Client) Poll(ctx context.Context) {
 
 func (c *Client) Tick(ctx context.Context) {
 	for _, record := range c.active() {
-		run, retry := c.exchange(ctx, record)
-		if retry {
+		run, retry, down := c.exchange(ctx, record)
+		if down {
 			return
+		}
+		if retry { // one run the host keeps failing must not hold back newer handoffs
+			continue
 		}
 		if run == record.Run && record.Forwarded {
 			continue
@@ -259,7 +262,8 @@ func (c *Client) Tick(ctx context.Context) {
 	}
 }
 
-func (c *Client) exchange(ctx context.Context, record entry) (remotehost.Run, bool) {
+// exchange's second result asks to retry this run later; the third means the host is unreachable, so the rest wait too.
+func (c *Client) exchange(ctx context.Context, record entry) (remotehost.Run, bool, bool) {
 	path, method := "/v1/runs/"+record.Run.ID, http.MethodGet
 	var body io.Reader
 	if !record.Forwarded {
@@ -269,7 +273,7 @@ func (c *Client) exchange(ctx context.Context, record entry) (remotehost.Run, bo
 	}
 	request, err := http.NewRequestWithContext(ctx, method, c.url+path, body)
 	if err != nil {
-		return record.Run, true
+		return record.Run, true, true
 	}
 	request.Header.Set("Authorization", "Bearer "+c.token)
 	if body != nil {
@@ -277,20 +281,20 @@ func (c *Client) exchange(ctx context.Context, record entry) (remotehost.Run, bo
 	}
 	response, err := c.http.Do(request)
 	if err != nil {
-		return record.Run, true
+		return record.Run, true, true
 	}
 	defer response.Body.Close()
 	decoder := json.NewDecoder(io.LimitReader(response.Body, 16<<20))
 	switch {
 	case response.StatusCode >= 500 || response.StatusCode == http.StatusTooManyRequests:
-		return record.Run, true
+		return record.Run, true, false
 	case response.StatusCode >= 200 && response.StatusCode < 300:
 		var run remotehost.Run
 		if decoder.Decode(&run) != nil || run.ID != record.Run.ID || run.CardID != record.Run.CardID ||
 			!(run.State == "queued" || run.State == "running" || terminal(run.State)) {
-			return record.Run, true
+			return record.Run, true, false
 		}
-		return run, false
+		return run, false, false
 	}
 	var failure struct{ Error string }
 	_ = decoder.Decode(&failure)
@@ -300,5 +304,5 @@ func (c *Client) exchange(ctx context.Context, record entry) (remotehost.Run, bo
 	if run.Message == "" {
 		run.Message = fmt.Sprintf("Host returned HTTP %d", response.StatusCode)
 	}
-	return run, false
+	return run, false, false
 }
