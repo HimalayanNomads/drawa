@@ -48,7 +48,8 @@ func Start(cid, kind, sid, mode, model, effort string, handover bool) (*Live, er
 		}
 	}
 	old := Registry[cid]
-	switching := old != nil && old.Kind != kind
+	// An exited process of another backend is only waiting for Reap: a plain send replaces it, no handover needed.
+	switching := old != nil && old.Alive() && old.Kind != kind
 	if switching {
 		if !handover || !old.reserveHandover() {
 			Mu.Unlock()

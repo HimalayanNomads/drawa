@@ -434,3 +434,23 @@ func TestEffortSetterKeeps(t *testing.T) {
 		t.Fatalf("same %v closed %d set %q", b == a, closed, set)
 	}
 }
+
+// A crashed process of another backend doesn't block a plain send until Reap removes it.
+func TestExitedOtherBackendNoConflict(t *testing.T) {
+	closed := 0
+	Register("test-other", Kind{Spawn: func(Spec, Sink) (Backend, error) { return closeCount{closed: &closed}, nil }})
+	const cid = "44444444-4444-4444-4444-444444444444"
+	t.Cleanup(func() { Mu.Lock(); delete(Registry, cid); Mu.Unlock(); delete(kinds, "test-other") })
+	old := NewForTest("", "g")
+	old.Kind = "claude"
+	old.mu.Lock()
+	old.exited = true
+	old.mu.Unlock()
+	Mu.Lock()
+	Registry[cid] = old
+	Mu.Unlock()
+	l, err := Start(cid, "test-other", "", "", "", "", false)
+	if err != nil || l == old || l.Kind != "test-other" {
+		t.Fatalf("err %v, same process %v", err, l == old)
+	}
+}
