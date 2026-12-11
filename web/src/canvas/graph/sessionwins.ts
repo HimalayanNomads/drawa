@@ -15,6 +15,7 @@ import { changed } from '../core/view';
 import { makeWindow } from '../core/window';
 import { referable } from '../core/refs';
 import { redraw, forget, type Act } from './graph'; // used only inside functions (graph.ts imports this module)
+import { changersOf } from './clash';
 import type { Session } from '../../types/session';
 import type { Change } from '../../panels/diff';
 
@@ -65,6 +66,7 @@ persist(
   v => Object.assign(savedPos, v),
   0,
 );
+const SHARED = ', also changed by another session'; // a row paintClash() marked
 referable('files', {
   icon: '≡',
   label: () => 'files a session touched',
@@ -72,7 +74,7 @@ referable('files', {
     text:
       'Files a session on my canvas worked with (edit/write = changed, read = only read):\n' +
       [...el.querySelectorAll<HTMLElement>('.frow')]
-        .map(r => `- ${tipText(r)} (${r.dataset.state ?? 'read'})`)
+        .map(r => `- ${tipText(r)} (${r.dataset.state ?? 'read'}${r.classList.contains('clash') ? SHARED : ''})`)
         .join('\n'),
   }),
 });
@@ -266,6 +268,23 @@ export function termNode(S: Session): TermNode {
   const t = { el, list, count, n: 0 };
   terms.set(S, t);
   return t;
+}
+
+/** Mark a file's row in the Files window of each open session that changed it, while more than one did (clash.ts):
+ *  a "shared" tag whose tooltip names the others. The row's own title stays the path (references read it). */
+export function paintClash(path: string) {
+  const sessions = changersOf(path);
+  for (const S of sessions) {
+    const row = lists.get(S)?.rows.get(path);
+    if (!row) continue;
+    const others = sessions.filter(other => other !== S);
+    row.classList.toggle('clash', others.length > 0);
+    row.querySelector(':scope > .w')?.remove();
+    if (!others.length) continue;
+    const tag = make('span', 'w', 'shared');
+    tag.title = `Also changed by ${others.map(other => `“${other.title}”`).join(', ')}`;
+    row.querySelector(':scope > .s')!.before(tag);
+  }
 }
 
 /** Card closed: drop its commands and Files windows, and files nothing shows any more. */
