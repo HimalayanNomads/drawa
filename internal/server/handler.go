@@ -32,6 +32,7 @@ import (
 	"drawa/internal/github"
 	"drawa/internal/gitx"
 	"drawa/internal/images"
+	"drawa/internal/layout"
 	"drawa/internal/live"
 	"drawa/internal/prefs"
 	"drawa/internal/sessions"
@@ -152,6 +153,7 @@ var getRoutes = map[string]routeFunc{
 	"/api/sessions":  func(q url.Values) (any, int, error) { return allSessions(q.Get("q")), 200, nil },
 	"/api/agents":    func(q url.Values) (any, int, error) { return agents(), 200, nil },
 	"/api/prefs":     func(q url.Values) (any, int, error) { return prefsAnswer(prefs.Load()), 200, nil },
+	"/api/layout":    layoutRoute,
 	"/api/session":   sessionRoute,
 	"/api/gh":        func(q url.Values) (any, int, error) { return github.State(q.Get("repo")), 200, nil },
 	"/api/gh/prs":    func(q url.Values) (any, int, error) { return ok(github.Prs(q.Get("repo"), ghList(q))) },
@@ -472,6 +474,9 @@ func readAsset(rel string) ([]byte, time.Time, error) {
 // maxBody caps a POST body (a pasted image, base64, is the biggest thing the page sends).
 const maxBody = 25 << 20
 
+// layoutBody fits layout.Max as a JSON string inside the body (escaping can double it)
+const layoutBody = 2*layout.Max + 1<<20
+
 // uploadBody fits uploads.MaxFile as base64 (4/3 of it) plus the JSON around it
 const uploadBody = 70 << 20
 
@@ -502,6 +507,9 @@ func doPOST(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit := int64(maxBody)
+	if r.URL.Path == "/api/layout" {
+		limit = layoutBody
+	}
 	if r.URL.Path == "/api/upload" {
 		limit = uploadBody
 		uploading <- struct{}{}
@@ -549,6 +557,9 @@ func doPOST(w http.ResponseWriter, r *http.Request) {
 		default:
 			sendJSON(w, map[string]any{"prefs": p}, 200)
 		}
+		return
+	case "/api/layout":
+		saveLayout(w, body)
 		return
 	case "/api/file":
 		if err := filesx.Save(str(body["path"]), str(body["base"]), str(body["text"])); err != nil {
@@ -610,6 +621,35 @@ func saveStatus(err error) int {
 		return 413
 	}
 	return 500
+}
+
+// layoutRoute is the project's saved canvas (null when none is saved yet) and the rev to send back when saving it.
+func layoutRoute(q url.Values) (any, int, error) {
+	text, rev, err := layout.Load()
+	if err != nil {
+		return nil, 0, err
+	}
+	var saved any // null: nothing saved yet, so the page falls back to (and moves over) this browser's copy
+	if text != "" {
+		saved = text
+	}
+	return map[string]any{"layout": saved, "rev": rev}, 200, nil
+}
+
+// saveLayout writes the page's canvas to disk over the copy it last read or wrote: 409 when another browser or
+// device saved since (the page then asks for a reload), 400 for something that isn't a layout.
+func saveLayout(w http.ResponseWriter, body map[string]any) {
+	rev, err := layout.Save(str(body["layout"]), str(body["rev"]))
+	switch {
+	case errors.Is(err, layout.ErrChanged):
+		sendJSON(w, map[string]any{"error": err.Error()}, 409)
+	case errors.Is(err, layout.ErrInvalid):
+		sendJSON(w, map[string]any{"error": err.Error()}, 400)
+	case err != nil:
+		sendJSON(w, map[string]any{"error": err.Error()}, 500)
+	default:
+		sendJSON(w, map[string]any{"rev": rev}, 200)
+	}
 }
 
 // refsRoute is where a name is used; more: the list stops before the last of them.

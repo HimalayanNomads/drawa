@@ -237,6 +237,8 @@ Settings that follow you to every project and browser live in `~/.drawa/config.j
 
 Fonts and which key sends a message are kept per browser.
 
+The canvas itself is saved on disk, in `~/.drawa/canvas/` (one file per project folder), so every browser and device that opens the project gets the same canvas, and clearing a browser's data doesn't lose it. A canvas saved by an older Drawa in the browser is moved there the first time you open the project.
+
 ## Keyboard shortcuts
 
 Shortcuts follow Excalidraw's where the tool exists, and don't fire while you're typing. Press `?` in the app for this list, and `Ctrl+K` to run any action by name. A short tip shows in the corner at launch; **Hide tips** turns them off.
