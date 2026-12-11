@@ -240,7 +240,7 @@ function itemAt(x: number, y: number): End | null {
 }
 
 /** Start an arrow from the item under this press; follows the pointer until release. */
-export function startLink(e: PointerEvent, color: string, over: HTMLElement) {
+export function startLink(e: PointerEvent, color: string, over: HTMLElement, made?: () => void) {
   const from = itemAt(e.clientX, e.clientY);
   if (!from) return;
   const g = group(`ulink c-${color} drafting`);
@@ -266,6 +266,7 @@ export function startLink(e: PointerEvent, color: string, over: HTMLElement) {
       if (to && to !== from) {
         select(addLink(from, to, '', color));
         selected?.text.focus();
+        made?.();
       } // type a label now, or just move on
     },
     { keep: true },

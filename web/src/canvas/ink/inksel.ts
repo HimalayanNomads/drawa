@@ -6,13 +6,13 @@ import type { Mover } from '../core/drag';
 import { changed, view } from '../core/view';
 import { recordStrokesMoved } from './inkactions';
 import { SHAPE_NAME } from './shapegeom';
-import { FIT, inkPlaced, isFitHost, paint, type Stroke, strokes, unitsPerHostPx } from './stroke';
+import { FIT, inkPlaced, isFitHost, labelAt, paint, type Stroke, strokes, unitsPerHostPx } from './stroke';
 
 export type Box = { x: number; y: number; w: number; h: number };
 /** A stroke's bounding box (x0, y0, x1, y1), measured once after it changes. */
 function bbox(s: Stroke) {
   if (s.bb) return s.bb;
-  if (s.t != null) {
+  if (s.t != null && !s.sh) {
     // text: about 0.6em per character, 1.25em per line
     const lines = s.t.split('\n'),
       [x, y] = s.p[0];
@@ -42,8 +42,7 @@ export function strokesIn(r: Box) {
         area: s.el?.querySelector('.ink-fill')?.getAttribute('d') ?? '',
         color: s.el ? getComputedStyle(s.el).fill : '#000',
         text: s.t,
-        at: s.p[0],
-        size: s.s,
+        ...(s.sh && s.t ? { at: labelAt(s), size: s.fs!, centered: true } : { at: s.p[0], size: s.s, centered: false }),
       };
     });
 }
@@ -75,9 +74,10 @@ export function textsOn(el: HTMLElement, r: Box) {
 }
 
 /* ---------- for moving drawn objects (canvas/ink/shapes.ts) ---------- */
-/** The shape or Text-tool text this element belongs to (pen strokes aren't objects). */
+/** The drawn object this element belongs to: a shape, Text-tool text, or a pen stroke on the canvas itself (pen
+ *  strokes on a window stay click-through, so they can't take clicks meant for what's under them). */
 export const objectAt = (t: Element) =>
-  strokes.find(s => (s.sh || s.t != null) && s.el && (s.el === t || s.el.contains(t))) ?? null;
+  strokes.find(s => (s.sh || s.t != null || !s.host) && s.el && (s.el === t || s.el.contains(t))) ?? null;
 /** Stored units per screen pixel for this stroke's host (the canvas, a window, or a picture scaled to fit). */
 export function unitsPerPx(s: Stroke) {
   if (!s.host) return 1 / view.k;
