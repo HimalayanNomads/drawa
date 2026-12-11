@@ -41,18 +41,18 @@ func checkout(t *testing.T) (root, commit string) {
 
 func TestReadCheckoutReturnsOriginWithoutCredentialsAndReportsTrackedChanges(t *testing.T) {
 	root, commit := checkout(t)
-	repo, head, dirty, err := ReadCheckout(root)
-	if err != nil || repo != "github.com/acme/project" || head != commit || dirty {
+	repo, head, top, dirty, err := ReadCheckout(root)
+	if err != nil || repo != "github.com/acme/project" || head != commit || dirty || top == "" {
 		t.Fatalf("checkout = %q, %q, %v, %v", repo, head, dirty, err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "code"), []byte("dirty\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, dirty, err := ReadCheckout(root); err != nil || !dirty {
+	if _, _, _, dirty, err := ReadCheckout(root); err != nil || !dirty {
 		t.Fatalf("unstaged change: dirty=%v err=%v", dirty, err)
 	}
 	gitRun(t, root, "add", "code")
-	if _, _, dirty, err := ReadCheckout(root); err != nil || !dirty {
+	if _, _, _, dirty, err := ReadCheckout(root); err != nil || !dirty {
 		t.Fatalf("staged change: dirty=%v err=%v", dirty, err)
 	}
 }
@@ -382,5 +382,45 @@ func TestHostServesAFolderOfReposInWorktrees(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(folder, "fresh-app", ".git")); err != nil || run.State != "done" ||
 		run.Output != want || !strings.Contains(run.Message, "cloned") {
 		t.Fatalf("cloned run = %+v (%v)", run, err)
+	}
+}
+
+func TestReadCheckoutFindsTheRepoAboveASubfolder(t *testing.T) {
+	root, commit := checkout(t)
+	sub := filepath.Join(root, "web", "src")
+	if err := os.MkdirAll(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	repo, head, top, _, err := ReadCheckout(sub)
+	want, _ := filepath.EvalSymlinks(root)
+	if err != nil || repo != "github.com/acme/project" || head != commit || top != want {
+		t.Fatalf("from a subfolder = %q, %q, %q, %v", repo, head, top, err)
+	}
+	if _, _, _, _, err := ReadCheckout(t.TempDir()); err == nil {
+		t.Fatal("a folder outside any repo reported a checkout")
+	}
+}
+
+func TestHostRunsARepolessHandoffInItsFolder(t *testing.T) {
+	fakeClaude(t)
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := New(t.TempDir(), folder, testToken, "", testHosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.Stop)
+	request := Request{ID: "plain", CardID: "card-1", Backend: "claude", Folder: "has spaces/..", Prompt: "go on"}
+	if out := call(t, h, "POST", "/v1/runs", testToken, &request); out.Code != http.StatusAccepted {
+		t.Fatalf("submit = HTTP %d: %s", out.Code, out.Body.String())
+	}
+	if run := completed(t, h, "plain"); run.State != "done" || run.Output != folder || !strings.Contains(run.Message, "no Git repository") {
+		t.Fatalf("repo-less run = %+v", run)
+	}
+	half := Request{ID: "half", CardID: "card-2", Backend: "claude", Repo: "github.com/acme/project", Prompt: "go on"}
+	if out := call(t, h, "POST", "/v1/runs", testToken, &half); out.Code != http.StatusBadRequest {
+		t.Fatalf("repo without commit = HTTP %d", out.Code)
 	}
 }

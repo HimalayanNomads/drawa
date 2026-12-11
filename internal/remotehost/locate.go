@@ -27,7 +27,7 @@ var cloneURL = func(repo string) string { return "https://" + repo + ".git" }
 func (h *Host) checkoutFor(req Request) (dir string, cloned bool, err error) {
 	var matches []string
 	for _, candidate := range repoFolders(h.root) {
-		if repo, _, _, err := ReadCheckout(candidate); err == nil && repo == req.Repo {
+		if repo, _, _, _, err := ReadCheckout(candidate); err == nil && repo == req.Repo {
 			matches = append(matches, candidate)
 		}
 	}

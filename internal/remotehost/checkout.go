@@ -18,16 +18,17 @@ var (
 	sshAlias = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`) // no leading "-": it would read as an ssh flag
 )
 
-// ReadCheckout identifies the checkout a handoff starts from. Uncommitted tracked changes don't block a handoff
-// (the host carries on without them); dirty reports them so the caller can warn.
-func ReadCheckout(root string) (repo, commit string, dirty bool, err error) {
+// ReadCheckout identifies the repo a folder belongs to (itself or the checkout it sits in, top) for a handoff.
+// Uncommitted tracked changes don't block a handoff (the host carries on without them); dirty reports them so
+// the caller can warn. An error means there's no repo to hand over, and the host works in its own folder.
+func ReadCheckout(root string) (repo, commit, top string, dirty bool, err error) {
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", "", false, errors.New("could not resolve the checkout path")
+		return "", "", "", false, errors.New("could not resolve the checkout path")
 	}
 	root, err = filepath.Abs(root)
 	if err != nil {
-		return "", "", false, errors.New("could not read the checkout path")
+		return "", "", "", false, errors.New("could not read the checkout path")
 	}
 	git := func(args ...string) (string, bool) {
 		argv := append([]string{"git", "--no-optional-locks"}, args...)
@@ -38,23 +39,23 @@ func ReadCheckout(root string) (repo, commit string, dirty bool, err error) {
 		return strings.TrimSpace(result.Stdout), true
 	}
 	top, ok := git("rev-parse", "--show-toplevel")
-	if !ok || top != root {
-		return "", "", false, errors.New("open the Git checkout root to continue on a host")
+	if !ok {
+		return "", "", "", false, errors.New("this folder isn't in a Git checkout")
 	}
 	origin, _ := git("config", "--get", "remote.origin.url")
 	repo = originIdentity(origin)
 	if repo == "" {
-		return "", "", false, errors.New("the checkout needs a supported Git origin")
+		return "", "", "", false, errors.New("this checkout has no supported Git origin")
 	}
 	commit, ok = git("rev-parse", "--verify", "HEAD^{commit}")
 	if !ok || !commitID.MatchString(commit) {
-		return "", "", false, errors.New("the checkout has no current commit")
+		return "", "", "", false, errors.New("this checkout has no commit yet")
 	}
 	status, ok := git("status", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=untracked")
 	if !ok {
-		return "", "", false, errors.New("could not check the tracked working tree")
+		return "", "", "", false, errors.New("could not check the tracked working tree")
 	}
-	return repo, commit, status != "", nil
+	return repo, commit, top, status != "", nil
 }
 
 func originIdentity(origin string) string {

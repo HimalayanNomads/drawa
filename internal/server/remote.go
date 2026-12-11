@@ -175,14 +175,15 @@ func submitRemote(w http.ResponseWriter, raw []byte) {
 	}
 	var err error
 	var dirty bool
-	request.Repo, request.Commit, dirty, err = remotehost.ReadCheckout(config.Root)
-	if err != nil {
-		sendJSON(w, map[string]any{"error": err.Error()}, http.StatusConflict)
-		return
-	}
-	request.Folder = filepath.Base(config.Root)
+	var top string
+	request.Repo, request.Commit, top, dirty, err = remotehost.ReadCheckout(config.Root)
+	request.Folder = filepath.Base(top)
 	warning := ""
-	if dirty {
+	switch {
+	case err != nil: // no repo to hand over is no reason to refuse: the host works in its own folder
+		request.Repo, request.Commit, request.Folder = "", "", filepath.Base(config.Root)
+		warning = strings.ToUpper(err.Error()[:1]) + err.Error()[1:] + ", so the host works in its own folder."
+	case dirty:
 		warning = "Your uncommitted changes stay on this machine. The host carries on without them."
 	}
 	remoteAdmission.Lock()

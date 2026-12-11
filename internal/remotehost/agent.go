@@ -20,14 +20,19 @@ func (h *Host) runAgent(req Request) (state, message, output string) {
 	if req.Backend != "claude" {
 		return "failed", "Only Claude runs on a host for now.", ""
 	}
-	checkout, cloned, err := h.checkoutFor(req)
-	if err != nil {
-		return "attention", "Host checkout: " + err.Error(), ""
+	if !folderName.MatchString(req.Folder) { // only a hint, and it becomes part of a path: drop an odd one
+		req.Folder = ""
 	}
-	// never blocked by the checkout's state: the run gets its own worktree, and the agent is told how it started
-	dir, note, err := h.workspaceFor(req, checkout, cloned)
-	if err != nil {
-		return "attention", "Host checkout: " + err.Error(), ""
+	dir, note := h.root, "The session had no Git repository to hand over, so this run works in the host folder "+h.root+"."
+	if req.Repo != "" {
+		checkout, cloned, err := h.checkoutFor(req)
+		if err != nil {
+			return "attention", "Host checkout: " + err.Error(), ""
+		}
+		// never blocked by the checkout's state: the run gets its own worktree, and the agent is told how it started
+		if dir, note, err = h.workspaceFor(req, checkout, cloned); err != nil {
+			return "attention", "Host checkout: " + err.Error(), ""
+		}
 	}
 	kind, ok := live.Lookup(req.Backend)
 	if !ok || !kind.Modes["acceptEdits"] {

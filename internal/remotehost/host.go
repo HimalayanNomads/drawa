@@ -249,10 +249,9 @@ func validate(req Request) error {
 	switch {
 	case !runID.MatchString(req.ID), !runID.MatchString(req.CardID):
 		return errors.New("valid run and card IDs are required")
-	case !validRepo(req.Repo), !commitID.MatchString(req.Commit):
+	// both empty: no repo to hand over, and the run works in the host folder
+	case (req.Repo != "" || req.Commit != "") && (!validRepo(req.Repo) || !commitID.MatchString(req.Commit)):
 		return errors.New("a normalized Git origin and full commit ID are required")
-	case req.Folder != "" && !folderName.MatchString(req.Folder):
-		return errors.New("the folder name must be a single plain path element")
 	case req.Backend != "claude" && req.Backend != "codex":
 		return errors.New("remote handoff supports Claude and Codex")
 	case strings.TrimSpace(req.Prompt) == "":
