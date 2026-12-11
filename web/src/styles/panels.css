@@ -152,6 +152,12 @@ body.has-dock #hint{display:none}
 .fullview>.win{position:relative;left:auto!important;top:auto!important;width:100%!important;height:100%!important;z-index:auto!important}
 .fullview>.win>.grip{display:none}
 .fullview>.win>.win-h{cursor:default}
+/* the minimal interface hides the toolbar until hovered, so the room kept for it reads as a gap; the window takes it,
+   and the toolbar stays out of the way instead of turning up over the window's tab (Esc or ⤢ leaves full view) */
+@media (hover:hover){
+  [data-ui=minimal] .fullview{padding-top:12px}
+  [data-ui=minimal] body:has(.fullview>.win) .island{display:none}
+}
 
 /* stuck to the screen: floats where you put it while the canvas moves underneath; drag its tab to move it */
 .floats{position:fixed;inset:0;pointer-events:none}
