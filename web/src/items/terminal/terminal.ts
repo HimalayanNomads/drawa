@@ -337,6 +337,8 @@ command({
 });
 command({ label: 'Terminal: back to terminal mode', group: 'Windows', keys: ['i'] });
 command({ label: 'Terminal: copy the selection', group: 'Windows', keys: ['Control+Shift+c'] });
+// a gesture, not a key: without `run` it's only drawn on the sheet, never bound
+command({ label: 'Terminal: select to copy (drag, double-click), as tmux does', group: 'Windows', keys: ['Drag'] });
 command({ label: 'Terminal: paste', group: 'Windows', keys: ['Control+Shift+v'] });
 
 persist(
