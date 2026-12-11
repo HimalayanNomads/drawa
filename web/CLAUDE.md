@@ -18,7 +18,7 @@ web/src/
     stream/    stream (rendering the agent's output), asks, notices, tasks
   items/       one folder per kind of canvas item that spans several files, one file for the rest (agent: a sub-agent's window; agentstate: how its run ended, done, stopped or failed, checked by agentstate.check.ts; diagram; doc: a Markdown window, its source edited in lib/codeedit's editor; doctasks: its to-do boxes ticked from the view, checked by doctasks.check.ts; notes; sketch)
     git/       git (the window), gitrepo (one repository's lists and commit box, a group each for repos in subfolders), gitwt (a repo's worktree dropdown and removal), gitgh (a repo's pull request strip)
-    github/    github (the window and its lists), gh (its data, Send to Claude and `publish()`), ghpr, ghissue, ghruns (a pull request, an issue, Actions and checks)
+    github/    github (the window and its lists), gh (its data, Send to Claude and `publish()`), ghpr, ghissue, ghruns (a pull request, an issue, Actions and checks), ghbar (a pull request's or issue's pinned footer and ⋯ menu: send, merge, close, check out)
     group/     group (a frame holding windows and drawings), groupgeom (its geometry; groupgeom.check runs without a browser), groupink (the drawings it holds), groupselect (grouping from the selection)
     plan/      plan (plan review), plandiff (what changed between versions)
     image/     image, crop
