@@ -208,7 +208,6 @@ export function copyButton(text: () => string, label = 'Copy') {
       b.dataset.tip = label;
     }, 1600);
   };
-  // no clipboard outside secure pages (plain http on a LAN address): say so instead of doing nothing
   const b = iconButton(
     ICON.copy,
     label,
@@ -216,15 +215,36 @@ export function copyButton(text: () => string, label = 'Copy') {
       const t = text();
       // nothing yet (no result, an image or binary file): keep the user's clipboard rather than empty it
       if (!t) return flash(false, 'Nothing to copy yet');
-      if (!navigator.clipboard?.writeText) return flash(false);
-      navigator.clipboard.writeText(t).then(
-        () => flash(true),
-        () => flash(false),
-      );
+      copyText(t).then(flash);
     },
     'copybtn',
   );
   return b;
+}
+
+/** Put text on the system clipboard; resolves whether it landed. Pages outside a secure context (`--net`'s plain
+ *  http on a LAN address) have no `navigator.clipboard`, so there it goes through a hidden textarea and the older
+ *  copy command, which browsers still allow right after a click or key. */
+export async function copyText(text: string) {
+  if (window.isSecureContext && navigator.clipboard?.writeText)
+    return navigator.clipboard.writeText(text).then(
+      () => true,
+      () => false,
+    );
+  const focused = document.activeElement as HTMLElement | null,
+    area = document.body.appendChild(make('textarea'));
+  area.value = text;
+  area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
+  area.select();
+  let copied = false;
+  try {
+    copied = document.execCommand('copy');
+  } catch {
+    /* refused: copied stays false */
+  }
+  area.remove();
+  focused?.focus({ preventScroll: true }); // a terminal keeps its keyboard
+  return copied;
 }
 
 /** A text button (.btn), optionally with a modifier class like primary. */

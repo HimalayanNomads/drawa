@@ -5,7 +5,7 @@
 
 import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
-import { toast, truncate } from '../../lib/dom';
+import { copyText, toast, truncate } from '../../lib/dom';
 import { prefs } from '../../lib/prefs';
 import { isDark } from '../../lib/theme';
 
@@ -141,7 +141,7 @@ export async function emulator(
       if (event.code === 'KeyC') {
         if (event.type === 'keydown' && term.hasSelection()) {
           event.preventDefault(); // also keeps Chrome's Inspect shortcut out
-          navigator.clipboard?.writeText(term.getSelection()).catch(() => {});
+          void copyText(term.getSelection());
         }
         return false;
       }
@@ -164,7 +164,7 @@ export async function emulator(
     addEventListener(
       'mouseup',
       () => {
-        if (term.hasSelection()) navigator.clipboard?.writeText(term.getSelection()).catch(() => {});
+        if (term.hasSelection()) void copyText(term.getSelection());
       },
       { once: true },
     );
