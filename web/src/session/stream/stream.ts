@@ -26,6 +26,7 @@ import { endState, resultState, resumedId } from '../../items/agentstate';
 import { AgentState } from '../../types/windows';
 import { appendToLog, follow, renderCard } from '../card/render';
 import { promptBubble } from '../card/turns';
+import { rewindButton } from '../card/rewind';
 import { clearSession } from '../card/session';
 import { SessionStopReason, type Session, type ToolRow, type Block } from '../../types/session';
 import { approval, withdrawAsk } from './asks';
@@ -474,7 +475,9 @@ export function handleMessage(S: Session, m: Msg) {
       // transcript writes it when queued but the stream echoes it only once Claude starts)
       else if (!shown(S, relayed(text) ?? text, m.uuid)) {
         S.log.querySelector('.empty')?.remove();
-        appendToLog(S, promptBubble(relayed(text) ?? text)).dataset.uuid = m.uuid ?? '';
+        const mine = appendToLog(S, promptBubble(relayed(text) ?? text));
+        mine.dataset.uuid = m.uuid ?? '';
+        rewindButton(S, mine);
       }
       S.picked = true;
     }
@@ -575,9 +578,10 @@ export function replay(
       else if (b.type === 'text' && b.text!.startsWith('<bash-input>')) {
         const rest = replayShell(S, b.text!);
         if (rest) sent = appendToLog(S, promptBubble(rest));
-      } else if (b.type === 'text' && !b.text!.startsWith('<'))
+      } else if (b.type === 'text' && !b.text!.startsWith('<')) {
         sent = appendToLog(S, sentBubble(relayed(b.text!) ?? b.text!, m.uuid));
-      else if (b.type === 'image' && ((b as any).source?.data || (b as any).source?.url)) {
+        rewindButton(S, sent);
+      } else if (b.type === 'image' && ((b as any).source?.data || (b as any).source?.url)) {
         // images you sent: thumbnails
         sent ??= appendToLog(S, promptBubble(''));
         const row = sent.querySelector('.refs.sent') ?? sent.appendChild(make('div', 'refs sent'));

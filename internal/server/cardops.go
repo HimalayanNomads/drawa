@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"regexp"
 
+	"drawa/internal/checkpoint"
 	"drawa/internal/config"
 	"drawa/internal/live"
 	"drawa/internal/uploads"
@@ -97,6 +98,9 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 			sendJSON(w, map[string]any{"error": err.Error()}, 400)
 			return
 		}
+		if id != "" {
+			checkpoint.Start(cid, id) // what the files were before this message: Rewind takes them back to it
+		}
 		err = lv.Send(content, id)
 
 	case "/api/unsend":
@@ -176,6 +180,7 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 
 	case "/api/close":
 		uploads.RemoveSession(cid)
+		checkpoint.Forget(cid)
 		if lv != nil {
 			lv.Close() // can take 5s; never held Mu (freed above) so other cards' streams aren't stalled by it
 			sendJSON(w, map[string]any{"ok": true, "live": lv.Alive()}, 200)

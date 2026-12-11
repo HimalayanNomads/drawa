@@ -161,6 +161,9 @@
 .me.failed{opacity:.55;text-decoration:line-through}
 .me.queued{position:relative;padding-right:58px}.me>.unsend{position:absolute;right:4px;bottom:3px;display:flex;gap:2px}.me>.unsend .icon{width:24px;height:24px}
 .me:not(.queued)>.unsend{display:none}
+.me:has(>.rewind){position:relative}.me:not(.queued):has(>.rewind){padding-right:32px}.me>.rewind{position:absolute;right:4px;top:2px;width:24px;height:24px;opacity:0}
+.me:hover>.rewind,.me>.rewind:focus-visible,.me[data-state=rewinding]>.rewind{opacity:1}.me:is(.queued,.failed)>.rewind{display:none}
+@media (hover:none){.me>.rewind{opacity:1}} /* touch: no hover to reveal it, and a see-through button still takes taps */
 .me>.refdump{grid-column:2;margin-top:6px;font-weight:400;white-space:normal}
 .me>.refdump>summary{height:26px;padding:0 6px;font-size:12px}
 .me>.refdump pre{margin:4px 0 0;padding:8px 10px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-box);background:var(--code);white-space:pre-wrap;font-size:12px;color:var(--ink-2)}

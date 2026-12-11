@@ -557,6 +557,9 @@ func doPOST(w http.ResponseWriter, r *http.Request) {
 			sendJSON(w, map[string]any{"ok": true}, 200)
 		}
 		return
+	case "/api/rewind":
+		rewind(w, body)
+		return
 	case "/api/git":
 		out, err := gitx.GitOp(body)
 		if err != nil {
