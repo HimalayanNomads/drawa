@@ -29,7 +29,6 @@ import { selected } from './canvas/core/select'; // also Ctrl/Cmd+A, Delete, arr
 import { addImage } from './items/image/image';
 import { noteHere } from './items/notes';
 import { docWindow } from './items/doc';
-import './items/sketch'; // whiteboards you already have still load (new ones: the Scratchpad replaced it)
 import './items/diagram';
 import './items/plan/plan';
 import './items/snippet/snippet';

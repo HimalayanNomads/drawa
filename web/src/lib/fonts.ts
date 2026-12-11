@@ -2,16 +2,16 @@
 import { $ } from './dom';
 import { enhance } from './select';
 
-// Fonts Excalidraw ships (self-hosted under /excalidraw/fonts by the postinstall step): single-file faces only.
+// Self-hosted single-file faces (public/fonts, SIL Open Font License).
 const faces = document.head.appendChild(document.createElement('style'));
 faces.textContent = [
-  ['Virgil', 'Virgil/Virgil-Regular'],
-  ['Cascadia Code', 'Cascadia/CascadiaCode-Regular'],
-  ['Assistant', 'Assistant/Assistant-Regular'],
+  ['Virgil', 'Virgil-Regular'],
+  ['Cascadia Code', 'CascadiaCode-Regular'],
+  ['Assistant', 'Assistant-Regular'],
 ]
   .map(
     ([name, file]) =>
-      `@font-face{font-family:"${name}";src:url(/excalidraw/fonts/${file}.woff2) format("woff2");font-display:swap}`,
+      `@font-face{font-family:"${name}";src:url(/fonts/${file}.woff2) format("woff2");font-display:swap}`,
   )
   .join('\n');
 
