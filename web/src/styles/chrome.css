@@ -16,6 +16,8 @@
 .island .btn:active{transform:none}
 /* the tool in use (Select, Hand, Draw) and an open menu or pane: an accent tint and an accent icon */
 .island .btn:is(.on,[aria-expanded=true]){background:var(--sel);color:var(--accent-text)}
+/* a picked tool also gets a thin accent ring: --sel alone barely shows on dark schemes */
+:is(.island .btn.on,#inkbar .icon.on){box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--accent) 45%,transparent)}
 /* the button's key, tucked into its bottom-right corner (Excalidraw's way): quiet until you reach for the button, and
    in the selected one's accent; only where there's a keyboard (touch screens without one skip it) */
 :is(.island .btn,#inkbar .icon)[data-key]{position:relative}

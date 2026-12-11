@@ -17,7 +17,8 @@ import { fillPath, outlinePoints, type Shape } from './shapegeom';
 // then: rows off screen are laid out at an estimated height (content-visibility) until they render, so the stroke
 // follows its row, not the top of the log.
 // `rid` is the row's own id when it has one (tool rows): the surest way back to it after a reload.
-// A stroke with `sh` is a shape (canvas/ink/shapes.ts): p holds its two corners (a line's two ends), `f` fills it.
+// A stroke with `sh` is a shape (canvas/ink/shapes.ts): p holds its two corners (a line's two ends), `f` fills it; its
+// `t` is then a label centered in it, `fs` the label's font size.
 // `row`, `bb` (bounding box) and `dx`/`dy` (how far a drag has shifted it so far, canvas units) are only kept in memory.
 // `id`: given the first time a canvas-level stroke joins a group (items/group/groupink.ts), so the group can name it.
 // `g`: the id of the frameless group it's in (Excalidraw's kind: selecting one selects all; canvas/ink/inksel.ts).
@@ -29,6 +30,7 @@ export interface Stroke {
   t?: string;
   sh?: Shape;
   f?: boolean;
+  fs?: number;
   a?: number;
   o?: number;
   k?: string;
@@ -101,8 +103,8 @@ function layer(host?: HTMLElement): SVGSVGElement {
 export function paint(s: Stroke) {
   s.bb = undefined; // measured again when asked
   if (s.host && s.a != null) requestAnimationFrame(() => follow(s.host!));
-  if (s.t != null) paintText(s);
-  else if (s.sh) paintShape(s);
+  if (s.sh) paintShape(s);
+  else if (s.t != null) paintText(s);
   else {
     s.el ??= layer(s.host).appendChild(document.createElementNS(NS, 'path'));
     s.el.setAttribute('d', outline(s));
@@ -122,7 +124,26 @@ function paintShape(s: Stroke) {
     return e;
   };
   const area = s.f ? fillPath(s.sh!, s.p[0], s.p[1]) : '';
-  g.replaceChildren(...(area ? [part('ink-fill', area)] : []), part('ink-line', shapeOutline(s)));
+  g.replaceChildren(
+    ...(area ? [part('ink-fill', area)] : []),
+    part('ink-line', shapeOutline(s)),
+    ...(s.t ? [shapeLabel(s)] : []),
+  );
+}
+/** Where a shape's label starts: the middle of its width, and the top of its lines with them centered on its height. */
+export function labelAt(shape: Stroke): [number, number] {
+  const [[x0, y0], [x1, y1]] = shape.p,
+    lineCount = shape.t!.split('\n').length;
+  return [(x0 + x1) / 2, (y0 + y1) / 2 - (lineCount * 1.25 * shape.fs!) / 2];
+}
+/** A shape's label, centered in it. */
+function shapeLabel(shape: Stroke) {
+  const label = document.createElementNS(NS, 'text');
+  const [x, top] = labelAt(shape);
+  label.setAttribute('class', 'ink-label');
+  label.setAttribute('font-size', String(shape.fs));
+  label.replaceChildren(...textLines(shape.t!, x, top, shape.fs!));
+  return label;
 }
 /** Draw text: one tspan per line, the first baseline one line below its corner. */
 function paintText(s: Stroke) {
@@ -130,16 +151,17 @@ function paintText(s: Stroke) {
   const [x, y] = s.p[0];
   el.setAttribute('class', `ink-${s.c} ink-text`);
   el.setAttribute('font-size', String(s.s));
-  el.replaceChildren(
-    ...s.t!.split('\n').map((line, i) => {
-      const span = document.createElementNS(NS, 'tspan');
-      span.setAttribute('x', String(x));
-      span.setAttribute('y', String(y + s.s * (0.95 + i * 1.25))); // first baseline one line below the corner
-      span.textContent = line || ' ';
-      return span;
-    }),
-  );
+  el.replaceChildren(...textLines(s.t!, x, y, s.s));
 }
+/** Text as one tspan per line from `top`, the first baseline one line below it. */
+const textLines = (text: string, x: number, top: number, fontSize: number) =>
+  text.split('\n').map((line, index) => {
+    const span = document.createElementNS(NS, 'tspan');
+    span.setAttribute('x', String(x));
+    span.setAttribute('y', String(top + fontSize * (0.95 + index * 1.25)));
+    span.textContent = line || ' ';
+    return span;
+  });
 /** Take strokes off the drawing (any number at once: one pass over the list). */
 export function remove(...gone: Stroke[]) {
   if (!gone.length) return;
@@ -165,7 +187,7 @@ export function clearInk(host: HTMLElement) {
 /** A stroke as data: what's saved with the layout, and what actions carry (canvas/ink/inkactions.ts). */
 export type Saved = Omit<Stroke, 'el' | 'host' | 'row' | 'bb' | 'sel' | 'dx' | 'dy'>;
 /** A stroke as data, rounded. */
-export const strokeData = ({ c, s, sim, p, h, t, sh, f, a, o, k, rid, id, g }: Stroke): Saved => ({
+export const strokeData = ({ c, s, sim, p, h, t, sh, f, fs, a, o, k, rid, id, g }: Stroke): Saved => ({
   c,
   s: +s.toFixed(2),
   sim,
@@ -174,7 +196,7 @@ export const strokeData = ({ c, s, sim, p, h, t, sh, f, a, o, k, rid, id, g }: S
   ...(g ? { g } : {}),
   p: p.map(q => q.map(n => +n.toFixed(1))),
   ...(t != null ? { t } : {}),
-  ...(sh ? { sh, ...(f ? { f } : {}) } : {}),
+  ...(sh ? { sh, ...(f ? { f } : {}), ...(t && fs ? { fs: +fs.toFixed(2) } : {}) } : {}),
   ...(a != null ? { a, o: Math.round(o!), k, ...(rid ? { rid } : {}) } : {}),
 });
 /** The window a stroke's data belongs to, if it names one: undefined when it's on the canvas, null when its window

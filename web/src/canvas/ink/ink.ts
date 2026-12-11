@@ -15,14 +15,15 @@ import { recordStrokesAdded, eraseStrokes } from './inkactions';
 import { undo, redo } from '../../lib/actions';
 import { strokes, paint, remove, inkPlaced, type Stroke } from './stroke';
 import { placeAt, toCanvas, type Place } from './inkplace';
-import { writeAt, finishText } from './inktext';
+import { writeAt, finishText, writing } from './inktext';
 
 const capture = $('#ink-capture'),
   bar = $('#inkbar'),
   btn = $('#btn-draw');
 let color = 'ink',
   size = 4,
-  fill = false;
+  fill = false,
+  locked = false;
 export let drawing = false;
 
 /* ---------- mode ---------- */
@@ -53,6 +54,16 @@ function setTool(t: Tool) {
   for (const b of bar.querySelectorAll(['arrow', 'erase', 'text', ...SHAPES].map(k => `[data-ink=${k}]`).join()))
     pressed(b, b.getAttribute('data-ink') === buttonOf(t));
 }
+/** One shape, text or arrow is done: back to selecting it, as in Excalidraw, unless the tool is locked on (the pen and
+ *  the eraser never call this: they're for many strokes in a row). */
+const placedOne = () => {
+  if (!locked) setDrawing(false);
+};
+/** Keep the picked tool on after each shape, text or arrow (Q, Excalidraw's key). */
+function setLocked(on: boolean) {
+  locked = on;
+  pressed(bar.querySelector('[data-ink=lock]')!, on);
+}
 /** Pick a tool; picking the one that's on goes back to the pen. */
 const pickTool = (t: Tool) => setTool(tool === t ? 'pen' : t); // picking the tool that's on goes back to the pen
 // Excalidraw's keys for the tools (D toggles Draw here, so the diamond is 3 alone): letters by what they type, digits
@@ -82,16 +93,24 @@ for (const [label, t, keys] of TOOLS)
   });
 // (Undo and Redo, Ctrl+Z and Ctrl+Shift+Z, are the canvas's own: lib/actions.ts)
 command({ label: 'Stop drawing', group: 'Draw', keys: ['Escape'], when: () => drawing, key: () => setDrawing(false) });
+command({
+  label: 'Keep the tool on after each shape',
+  group: 'Draw',
+  keys: ['q'],
+  when: () => drawing,
+  key: () => setLocked(!locked),
+});
 
 /* ---------- input: left button draws (or erases); middle button and wheel still pan the canvas ---------- */
 capture.addEventListener('pointerdown', e => {
   if (e.button !== 0) return; // falls through to the canvas pan handler
   e.stopPropagation();
   if (tool !== 'text') finishText(); // finish text being written before anything else
-  if (tool === 'arrow') return startLink(e, color, capture);
+  if (tool === 'arrow') return startLink(e, color, capture, placedOne);
   if (tool === 'text') {
     e.preventDefault();
-    return writeAt(e, color, size);
+    if (writing() && !locked) return finishText(); // a click away from the text finishes it, nothing more
+    return writeAt(e, color, size, placedOne);
   }
   if (tool === 'eraser') {
     const gone: Stroke[] = [];
@@ -186,6 +205,7 @@ function drawShape(e: PointerEvent, sh: Shape, at: Place) {
       recordStrokesAdded(s);
       inkPlaced([s]);
       changed();
+      placedOne();
     },
   );
 }
@@ -233,6 +253,7 @@ for (const b of bar.querySelectorAll<HTMLButtonElement>('[data-ink]')) {
     else if (kind === 'arrow') return pickTool('arrow');
     else if (kind === 'text') return pickTool('text');
     else if (isShape(kind as Tool)) return pickTool(kind as Shape);
+    else if (kind === 'lock') return setLocked(!locked);
     else if (kind === 'fill') {
       fill = !fill;
       b.classList.toggle('on', fill);
