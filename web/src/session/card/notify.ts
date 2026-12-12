@@ -8,12 +8,7 @@ import { button, iconButton, LUCIDE, make, notice, project } from '../../lib/dom
 import { prefs } from '../../lib/prefs';
 import { CompletionMode } from '../../types/prefs';
 import { type Session, SessionStopReason } from '../../types/session';
-import {
-  browserEnabledFromStorage,
-  type NotifyKind,
-  type PermissionState,
-  shouldBrowserNotify,
-} from './notifypolicy';
+import { browserEnabledFromStorage, type NotifyKind, type PermissionState, shouldBrowserNotify } from './notifypolicy';
 import { cur, focus } from './session';
 
 export { type NotifyKind, type PermissionState, shouldBrowserNotify };
@@ -62,7 +57,11 @@ export async function requestBrowserPermission(): Promise<void> {
   try {
     await new Promise<void>(resolve => {
       const result = Notification.requestPermission(() => resolve());
-      if (result && typeof result.then === 'function') result.then(() => resolve(), () => resolve());
+      if (result && typeof result.then === 'function')
+        result.then(
+          () => resolve(),
+          () => resolve(),
+        );
     });
   } catch {}
 }
