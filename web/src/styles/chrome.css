@@ -77,6 +77,12 @@
 #settings input{width:100%;height:30px;padding:0 9px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink);font:13px var(--sans);outline:none}
 #settings div>input{margin-top:6px} /* a custom font's name, under its select */
 #settings input:focus{border-color:var(--focus)}
+#settings input[role=switch]{appearance:none;justify-self:end;position:relative;width:36px;height:20px;min-height:0;padding:0;border:1px solid var(--field-edge);border-radius:999px;background:var(--bg);cursor:pointer;transition:background .15s var(--ease),border-color .15s var(--ease)}
+#settings input[role=switch]::before{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--muted);transition:transform .15s var(--ease),background .15s var(--ease)}
+#settings input[role=switch]:checked{background:var(--accent);border-color:var(--accent)}
+#settings input[role=switch]:checked::before{transform:translateX(16px);background:var(--on-accent)}
+#settings input[role=switch]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#settings input[role=switch]:disabled{opacity:.45;cursor:not-allowed}
 /* segmented choices: one hairline frame, the picked one filled */
 #settings .seg{height:30px;padding:2px;gap:2px;border:1px solid var(--field-edge);background:var(--bg)}
 #settings .seg button{min-width:0;height:100%;padding:0 6px;border:0;background:none;box-shadow:none;font-size:13px;font-weight:400;color:var(--ink-2)}

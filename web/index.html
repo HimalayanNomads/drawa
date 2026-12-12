@@ -99,8 +99,13 @@
     <select id="term-clipboard"></select>
   </section>
   <section id="set-notifications" role="tabpanel" aria-labelledby="set-tab-notifications" hidden>
-    <label for="completion">When a turn ends<small>A toast here, a browser notification when away. Questions always alert</small></label>
+    <label for="completion">When a turn ends<small>A toast here, or a browser notification when away (if enabled)</small></label>
     <select id="completion"></select>
+    <label for="attention">Needs you<small>Questions, approvals and plans</small></label>
+    <select id="attention"></select>
+    <label for="browser-notify">Browser notifications<small>In this browser, when away</small></label>
+    <input id="browser-notify" type="checkbox" role="switch" aria-describedby="browser-notify-status">
+    <p id="browser-notify-status" class="preview" aria-live="polite"></p>
     <label for="session-activity">Edits and commands<small>Hide leaves just the card: no Files or commands windows, and no arrows</small></label>
     <select id="session-activity"></select>
   </section>
