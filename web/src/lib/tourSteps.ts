@@ -14,6 +14,17 @@ export const TOUR_STEPS: TourStep[] = [
     title: 'A session',
     text: 'Write to the agent in the box at the bottom of the card and send it. Its replies stream in here, and its questions and approvals wait for you in the card.',
   },
+  // the pickers are selects that enhance() (lib/select.ts) hides behind a button right after each
+  {
+    targets: ['.card.focus .modelsel + .xsel', '.card .modelsel + .xsel'],
+    title: 'Choose a model',
+    text: 'Pick the model this session runs on. Your choice becomes the default for new sessions with the same agent.',
+  },
+  {
+    targets: ['.card.focus .effortsel + .xsel', '.card .effortsel + .xsel'],
+    title: 'Set the effort',
+    text: 'How hard the agent thinks: lower answers faster, higher takes longer on hard problems. A change applies from your next message, and new sessions start with it too.',
+  },
   {
     targets: ['#btn-new'],
     title: 'New session',
