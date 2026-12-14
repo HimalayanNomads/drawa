@@ -1,6 +1,7 @@
 package share
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -66,7 +67,7 @@ func TestHandoffGetPostAndHandBack(t *testing.T) {
 	if strings.Contains(note, ".env") {
 		t.Errorf("the note shows a denied path to a guest:\n%s", note)
 	}
-	events, _ := h.Events(t.Context(), samToken, 0, 0)
+	events, _ := h.Events(context.Background(), samToken, 0, 0)
 	if last := events[len(events)-1]; last.Type != "takeover" || last.Goal != "Make A return 2." {
 		t.Fatalf("Sam's events: %+v", events)
 	}
@@ -94,7 +95,7 @@ func TestHandoffGetPostAndHandBack(t *testing.T) {
 	if !strings.HasPrefix(hostView, "Progress and Open questions below were last written by Sam") || !strings.Contains(hostView, "- [ ] run tests") {
 		t.Fatalf("host's view:\n%s", hostView)
 	}
-	events, _ = h.Events(t.Context(), samToken, events[len(events)-1].Seq, 0)
+	events, _ = h.Events(context.Background(), samToken, events[len(events)-1].Seq, 0)
 	if len(events) == 0 || events[len(events)-1].Type != "release" {
 		t.Fatalf("Sam wasn't told to hand back: %+v", events)
 	}
