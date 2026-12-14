@@ -189,6 +189,10 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 
 - **Themes.** Light and dark, with Rosé Pine, Catppuccin, Tokyo Night, Gruvbox, Nord, Kanagawa, Everforest, Solarized and GitHub color schemes.
 
+## Multiplayer
+
+Teammates' coding agents (Claude Code or Codex, on their own machines and accounts) can work on your project through your Drawa: every read, search, edit and command runs on your machine through one guard, edits wait for your approval, and nothing is synced or stored in the cloud. When your agent hits its usage limit, Drawa can hand the work to a connected teammate's agent and take it back when your limit resets. Ctrl+K → *Multiplayer* to start; connections go over a direct WebRTC channel (copy-paste invite codes) or Tailscale. See [docs/multiplayer.md](docs/multiplayer.md) for setup, `.drawa/share.json` and the threat model.
+
 ## Continue on a host
 
 Use a second machine to finish a session or queue a one-off run for later. Drawa sends the conversation and your next instruction to a host running Claude Code or Codex. Both machines need a trusted Git checkout of the same repository and commit. Commit and sync any changes the host will need before you hand off. The host works in its checkout.

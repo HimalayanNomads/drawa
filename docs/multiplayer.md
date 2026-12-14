@@ -1,0 +1,199 @@
+# Multiplayer
+
+Multiplayer lets teammates' coding agents (Claude Code or Codex, each on its own machine and its own account) work on **your** project through your Drawa. Nothing is synced and no cloud server holds code: every file read, search, git query, edit and command runs on your machine, through one guard, so guests always see your live files. Edits wait for your approval.
+
+It also covers **handoff**: when your agent hits its usage limit (the 5-hour window, say), Drawa offers the work to a connected teammate. Their agent reads a handoff note, carries on against your live files, and hands back when your limit resets.
+
+The person sharing is the **host**; everyone who joins is a **guest**.
+
+## Quick start
+
+1. **Host:** Ctrl+K → *Multiplayer: share or join a project* → **Start sharing**. Type the guest's name, pick a role and press **Make invite code**.
+2. Send the invite code (`drawa-invite.…`) to the guest by any chat. It holds a one-time key for that guest: send it only to them.
+3. **Guest:** Ctrl+K → *Multiplayer* → paste the invite → **Join**. Send the reply code (`drawa-reply.…`) back.
+4. **Host:** paste the reply → **Connect**. The guest shows as connected under *Guests*.
+5. **Guest:** **New session on their project** opens a card whose agent uses the host's tools.
+
+The toolbar's people button appears while you share or have joined; its badge counts edits waiting for you.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph guestbox["Guest's machine"]
+    gagent["Guest's agent (Claude Code / Codex)"] -- "MCP: /share-mcp/card/token" --> gserver["Guest's Drawa server (share.Link)"]
+    gserver -- "relay lines on /api/events" --> gpage["Guest's Drawa page"]
+  end
+  subgraph hostbox["Host's machine"]
+    hpage["Host's Drawa page"] -- "POST /api/share call (NDJSON)" --> hserver["Host's Drawa server (share.Host)"]
+    hserver --> guard["Guard: paths, roles, denylist, rate limit, audit"]
+    guard --> files["Project files, git, sandboxed commands"]
+  end
+  gpage <-- "WebRTC data channel (DTLS)" --> hpage
+  gserver -. "Tailscale (WireGuard): /v1/call, /v1/events" .-> hserver
+```
+
+- **Hub and spoke.** Guests connect only to the host, never to each other. The host's server is the single source of truth.
+- **Host tool server** (`internal/share`): `read_file`, `list_dir`, `grep` (streamed in chunks), `git_status`, `git_diff`, `propose_edit`, `run_named_command`, `get_handoff`, `post_handoff`. Every call goes through `Host.Call`: authenticate the token, reload `share.json` if it changed, check the role, rate-limit, run the tool, append to the audit log.
+- **Guest side** (`share.Link`): a card started from the panel is marked `shared`; its agent gets a `drawa_host` MCP server (`/share-mcp/<card>/<token>`, reachable only by that process) and loses its own file tools (Claude: `--disallowedTools Read,Write,Edit,MultiEdit,NotebookEdit,Glob,Grep,LS,Bash`), so every file operation goes to the host. Read-only tools are pre-approved; `propose_edit` and `run_named_command` still ask the guest first.
+- **Directory listings** are cached per guest role and dropped when a file under them changes.
+- **Live sync.** After any write (an approved edit, or the host's own changes, which a watcher finds from `git status` every 2 seconds while guests are connected), the host sends `file_changed {path, hash}` to every guest whose role may read that path. A guest's agent sees these as a short notice at the top of its next tool result, so it knows to re-read.
+
+### Sequence: an edit, then a handoff
+
+```mermaid
+sequenceDiagram
+  participant GA as Guest's agent
+  participant GS as Guest's server
+  participant GP as Guest's page
+  participant HP as Host's page
+  participant HS as Host's server
+  participant H as Host (person)
+  GA->>GS: read_file notes.txt
+  GS->>GP: relay {id, tool, args}
+  GP->>HP: data channel: call
+  HP->>HS: POST /api/share {op: call}
+  HS-->>HP: NDJSON chunks (sha256 + text)
+  HP-->>GP: data channel: answer
+  GP->>GS: POST /api/share {op: answer}
+  GS-->>GA: file text and its hash
+  GA->>GS: propose_edit {path, diff, baseHash}
+  GS->>HS: (same route)
+  HS->>HS: hash still current? apply to a temp copy, run checks
+  HS->>H: Proposed edits: diff with Approve / Reject
+  H->>HS: Approve
+  HS->>HS: re-check hash, write atomically, bounce clashing proposals
+  HS-->>GA: approved, new sha256
+  HS->>GP: file_changed to every guest that may read it
+  Note over H,HS: later, the host's agent hits its usage limit
+  H->>HS: Hand off to the guest (goal)
+  HS->>HS: write .drawa/handoff.md
+  HS->>GP: takeover
+  GP->>GA: new shared card: "call get_handoff first"
+  GA->>GS: get_handoff, then work through the same guard
+```
+
+## Transports
+
+Tried in order; each failure is recorded and the panel lists every one, so a failed connection says what was tried and why it failed.
+
+### 1. WebRTC (default)
+
+A data channel between the two **Drawa pages**, encrypted by DTLS. Signaling is copy-paste: the invite code carries the host's offer (SDP with its ICE candidates, deflated and base64url'd), and the reply code carries the guest's answer. Only public STUN is used (`stun:stun.l.google.com:19302`), no TURN, so two machines behind NATs that can't hole-punch won't connect; the guest then falls back to Tailscale.
+
+The WebRTC stack lives in the browser because Go's standard library has none and Drawa's server takes no third-party modules. So:
+
+- **Both Drawa tabs must stay open** while working. The page relays calls between its server and the channel.
+- **A reload ends the channel.** Both servers then mark the link down (calls fail at once with a message saying so), and reconnecting needs a new invite and reply, since copy-paste signaling has no way back on its own. Tailscale has neither limit.
+- If the reply isn't pasted within 2 minutes, the guest gives up on WebRTC and tries Tailscale; **Try Tailscale now** skips the wait.
+
+**Signaling is pluggable.** `Signaler` in `web/src/session/share/signal.ts` has two methods: `offer(invite) → reply` on the host and `answer(reply)` on the guest. `copyPaste()` is the only implementation today. A relay (a tiny server that only passes codes along, never project data) would be another `Signaler`; nothing else changes.
+
+### 2. Tailscale
+
+When the host is on a tailnet, sharing also listens on the host's first Tailscale address (100.64.0.0/10 or fd7a:115c:a1e0::/48) on a random port, and the invite includes it. The guest's **server** connects directly, server to server; no tab needs to stay open, and reloads don't matter. Traffic is encrypted by WireGuard.
+
+Setup: install Tailscale on both machines, sign in to the same tailnet, and make sure the tailnet's ACLs let the guest's machine reach the host's. Nothing to configure in Drawa. The listener checks the `Host` header against its own address, refuses requests with an `Origin`, and requires the guest's token as a bearer token. The guest's client dials only loopback or tailnet addresses and never uses a proxy (`internal/tailnet`).
+
+## `.drawa/share.json`
+
+Optional. Without it, the roles are `reader` (read everything not denied) and `editor` (also propose edits to anything not denied), and no command can run. Unknown keys are an error, and so is a file that doesn't parse: sharing won't start (or keeps the last good rules mid-session) rather than run on rules you didn't mean. It's re-read when it changes.
+
+```json
+{
+  "roles": {
+    "reader":   { "read": ["**"], "write": [] },
+    "frontend": { "read": ["**"], "write": ["web/**"], "commands": ["test", "lint"], "perMinute": 60 },
+    "editor":   { "read": ["**"], "write": ["**"] }
+  },
+  "deny": ["data/customers/", "*.sqlite"],
+  "commands": {
+    "test":  { "argv": ["go", "test", "./..."], "timeoutSeconds": 300, "memoryMB": 2048 },
+    "lint":  { "argv": ["pnpm", "--dir", "web", "run", "lint"] },
+    "build": { "argv": ["pnpm", "--dir", "web", "run", "build"], "write": true }
+  },
+  "checks": ["lint"],
+  "sandbox": { "readOnly": ["/home/me/go/pkg/mod"] }
+}
+```
+
+- **Patterns** are gitignore-like: `*` within a path segment, `**` across segments, a trailing `/` for a folder and everything under it, and a pattern without `/` matches a name at any depth.
+- **`roles`**: `read` and `write` lists of patterns; `commands` limits which named commands the role may run (omitted: all of them); `perMinute` is the role's rate limit (default 120 tool calls a minute).
+- **`deny`** adds to the built-in denylist, which always wins over any role, matched case-insensitively: `.env*`, `*.pem`, `*.key`, `secrets/`, `.git/`, `.drawa/`. Writes are also always refused to files that configure tools which run code: `.claude/`, `.codex/`, `.mcp.json`, `.githooks/`, `.husky/`, `.vscode/`, `.idea/`, `.envrc`, `.gitmodules`, `.gitattributes`.
+- **`commands`**: name → `argv` (never a shell string), `timeoutSeconds` (default 300), `memoryMB` (default 2048), `write` (mount the project writable, for a build that writes output). Guests can only name them.
+- **`checks`**: commands run on a temporary copy of the project with a proposed edit applied, before it reaches your review. Their output shows beside the diff.
+- **`sandbox.readOnly`**: extra absolute folders mounted read-only for commands (a toolchain under your home folder).
+
+## Edits
+
+`propose_edit` takes a unified diff of one file plus the sha256 of the file as the guest read it.
+
+1. **Stale base:** if the file changed since, the edit is refused at once; the guest re-reads and redoes it.
+2. The diff is applied to a copy (hunks may sit a few lines off; context must match), then `checks` run on a temp copy of the project.
+3. It shows under **Proposed edits** with the diff and check results. Nothing is written until you press **Approve and write**.
+4. On approval the hash is checked again and the file written atomically. **The first approved edit wins**: other pending edits of the same file on the same base are bounced, and their guests re-read.
+
+`propose_edit` waits up to 4 minutes for your decision and then answers "pending"; the guest's agent gets the outcome as a notice on its next call.
+
+## Usage-limit handoff
+
+- **When:** a card's agent reports a usage-limit rejection (Claude Code or Codex) and the card has no fallback agent of its own to switch to, or the card is past 90% of its 5-hour window while a turn runs (offered once per window). You only see the offer while sharing with at least one connected guest.
+- **Before handing off** ahead of the limit, Drawa asks your agent to call `post_handoff` with what's done, what's next and open questions, waits for its turn to end, then hands off. At the limit your agent can't do that, so Drawa writes the parts it can work out itself.
+- **The note**, `.drawa/handoff.md`: **Goal** (the task and its rules, which only you set), **Progress** (done and next, as a checklist), **Recent changes** (from git status and diff), **Pending edits**, **Open questions**. `get_handoff` returns it, filtered to what the guest's role may read; `post_handoff` lets whichever agent holds the work keep it current. Your own agents get both as canvas tools.
+- **Who takes over:** the first connected guest in the panel's order (the arrows set it); **Hand off** on any guest's row picks one and lets you set the goal. The guest's Drawa starts a shared card whose agent calls `get_handoff` first. The guest confirms each takeover unless they ticked *Take over automatically* for that connection.
+- **Hand back:** when your limit resets, Drawa offers **Take it back**; the guest's agent is told to post its final progress and stop (it has 3 minutes), and your card's agent is asked to read the note.
+- **No credentials move.** Each agent runs on its owner's machine with its owner's account; Drawa sends tool calls, results, diffs and the note, never API keys, tokens or logins.
+
+## Security and threat model
+
+**Assets:** the host's files and secrets, the host's machine, each person's agent account.
+
+**Enforced in code, never by prompt:**
+
+| Threat | Defence |
+|---|---|
+| A guest reads secrets | Built-in denylist (always wins), role allow-lists, case-insensitive matching; a denied file's name and hash never reach guests in change events |
+| Path tricks (`../`, absolute paths, symlinks out of the project, NUL, backslashes) | Every path is cleaned, then resolved through symlinks, and both forms are checked against the project root and the rules |
+| A guest writes something that runs code later (hooks, editor or agent config) | Built-in write denylist; every write needs the host's approval |
+| Lost or racing edits | Base-hash check on proposal and again on approval; first approved edit wins, the rest bounce |
+| Arbitrary command execution | Only commands named in `share.json`, as argv, run in a sandbox: bubblewrap on Linux (`--unshare-all`, so no network; empty environment; only system folders and the project mounted, read-only unless `write`) or `sandbox-exec` on macOS (no network, no writes outside the project copy and temp, home folder unreadable); time and memory limits; the process group is killed at the limit. **With no sandbox installed, commands and checks are refused** rather than run bare |
+| A guest floods the host | Per-guest token-bucket rate limit; output caps per tool |
+| A stolen invite | 256-bit token per guest, compared by hash in constant time; **Kick** revokes one guest at once (their pending edits bounce) without ending the session; stopping sharing revokes everyone |
+| Guest output steering the host's agent | Guests send data only: diffs, command names, and note items. Note items are single plain lines; guests can't set the Goal; when a guest wrote the note last, the host's agent gets it prefixed with a warning to treat it as a report, not instructions. Prompts Drawa sends on handoff and hand-back are fixed text |
+| A malicious project shared by someone else | A project Drawa doesn't trust (a cloned URL you didn't approve) can't be shared, since its `share.json` would be attacker-written. A guest's card refuses to start without a live link |
+| Cross-site requests to either Drawa | Same checks as every Drawa endpoint (Host, Origin, JSON body, `Sec-Fetch-Site`); `/share-mcp/…` refuses any request with an `Origin` and needs the card's per-process token; `/api/share` is loopback-only under `--net` |
+
+**Audit:** every call is appended to `.drawa/audit.jsonl` (time, guest id and name, tool, arguments trimmed to 200 characters, result size, outcome), along with approvals, kicks and handoffs. `.drawa/.gitignore` keeps it out of git.
+
+**Not covered:**
+
+- A guest with read access can copy what they read. Roles are the boundary; share with people you'd give the repo to.
+- WebRTC needs a STUN server (Google's public one) to learn public addresses; it sees IP addresses, not traffic.
+- The host page is trusted: whoever controls the host's browser tab controls approvals.
+- Codex cards on the guest keep their own shell, which runs on the guest's machine and can't reach the host's files; only the `drawa_host` tools do.
+
+## Defaults chosen
+
+These were picked without asking; change them in code if they don't fit:
+
+- WebRTC runs in the browser (needs both tabs open); Tailscale runs server to server.
+- A guest confirms each takeover unless they opt in to auto-accept per connection.
+- Predicted handoff is offered at 90% of the 5-hour window, once per window.
+- `propose_edit` waits 4 minutes for a decision; a relayed call times out after 90 seconds.
+- Rate limit: 120 tool calls a minute per guest.
+- Commands need a sandbox; there is no unsandboxed fallback.
+- Restarting the host's Drawa server ends sharing; guests join again with new codes.
+
+## Code map
+
+| Where | What |
+|---|---|
+| `internal/share/config.go`, `glob.go`, `guard.go` | `share.json`, patterns, the guard (paths, roles, deny, rate limit, audit) |
+| `internal/share/host.go`, `tools.go`, `mcp.go`, `dircache.go` | Guests, tokens, the tool server and its MCP schemas, listing cache |
+| `internal/share/watch.go`, `feed.go` | File-change events, the page feed |
+| `internal/share/proposals.go`, `patch.go`, `sandbox.go` | Edit proposals and approval, diff application, named commands |
+| `internal/share/handoff.go` | The handoff note, takeover and hand-back |
+| `internal/share/tailnet.go`, `guest.go`, `state.go` | Tailscale listener, the guest's link, the panel's state |
+| `internal/tailnet` | Tailnet address checks and the proxy-free dialer |
+| `internal/server/share.go` | `/api/share`, `/share-mcp/…`, the `s=` part of `/api/events` |
+| `web/src/session/share/` | Codes, signaling, WebRTC, the panel, edits, handoff |

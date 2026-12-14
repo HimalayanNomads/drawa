@@ -136,6 +136,7 @@ flowchart TB
     api["HTTP API and event stream"] --> procs["Session manager · agent backends"]
     api --> repo["Git, GitHub and files"]
     api --> mcp["Canvas tools MCP endpoint"]
+    api --> share["Multiplayer · guard, host tools, handoff (internal/share)"]
     cli["Project argument · a GitHub URL is cloned into the cache (internal/remote)"]
   end
 
@@ -144,6 +145,8 @@ flowchart TB
     claude["Claude Code CLI"] ~~~ oc["OpenCode CLI"] ~~~ cx["Codex CLI"] ~~~ gitgh["git and gh"]
   end
 
+  teammate["A teammate's Drawa"]
+  share <-- "WebRTC via the pages · or Tailscale" --> teammate
   user --> web
   web -- "JSON API · one event stream" --> go
   go <-- "stream-json · HTTP and events · JSON-RPC · MCP · subprocesses" --> tools
