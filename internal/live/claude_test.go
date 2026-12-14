@@ -128,7 +128,7 @@ func TestUntrustedArgv(t *testing.T) {
 	defer func() { config.Cloned, config.Trusted = cloned, trusted }()
 	for _, c := range []struct{ cloned, trusted, want bool }{{false, false, false}, {true, true, false}, {true, false, true}} {
 		config.Cloned, config.Trusted = c.cloned, c.trusted
-		if got := strings.Contains(strings.Join(buildArgv("", "", "", "", ""), " "), "--setting-sources user"); got != c.want {
+		if got := strings.Contains(strings.Join(buildArgv("", "", "", "", "", false), " "), "--setting-sources user"); got != c.want {
 			t.Errorf("cloned=%v trusted=%v: --setting-sources user in argv = %v", c.cloned, c.trusted, got)
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"drawa/internal/config"
 	"drawa/internal/procx"
 	"drawa/internal/sessions"
+	"drawa/internal/share"
 )
 
 // The claude backend: one long-running `claude -p` per card, speaking stream-json on stdin and stdout. Its output
@@ -50,12 +51,14 @@ type claude struct {
 	waits   map[string]chan map[string]any // control requests of ours awaiting their control_response, by request_id
 }
 
-// writeMCPConfig writes the canvas MCP config to a 0600 temp file (CreateTemp's mode): the URL carries the card's
-// token, which `ps` would show if it were on the command line.
-func writeMCPConfig(url string) (string, error) {
-	cfg, _ := json.Marshal(map[string]any{
-		"mcpServers": map[string]any{"canvas": map[string]any{"type": "http", "url": url}},
-	})
+// writeMCPConfig writes the canvas MCP config (and a guest card's drawa_host server) to a 0600 temp file
+// (CreateTemp's mode): the URLs carry the card's token, which `ps` would show if they were on the command line.
+func writeMCPConfig(url, shareURL string) (string, error) {
+	servers := map[string]any{"canvas": map[string]any{"type": "http", "url": url}}
+	if shareURL != "" {
+		servers["drawa_host"] = map[string]any{"type": "http", "url": shareURL}
+	}
+	cfg, _ := json.Marshal(map[string]any{"mcpServers": servers})
 	f, err := os.CreateTemp("", "drawa-mcp-*.json")
 	if err != nil {
 		return "", err
@@ -85,10 +88,21 @@ func untrustedArgs() []string {
 	return []string{"--setting-sources", "user"}
 }
 
-func buildArgv(sid, mode, model, effort, mcpPath string) []string {
+// shareArgs keep a guest card's Claude on the host's tools: its own file and shell tools would only see this
+// machine's folder, which isn't the project. Reading the host never asks; proposing an edit or running a command
+// goes through the approval flow here as well as the host's.
+var shareArgs = []string{
+	"--allowedTools", "mcp__drawa_host__" + strings.Join(share.ReadOnly, ",mcp__drawa_host__"),
+	"--disallowedTools", "Read,Write,Edit,MultiEdit,NotebookEdit,Glob,Grep,LS,Bash",
+}
+
+func buildArgv(sid, mode, model, effort, mcpPath string, shared bool) []string {
 	argv := append(append([]string{}, claudeArgv...), untrustedArgs()...)
 	if mcpPath != "" {
 		argv = append(argv, "--mcp-config", mcpPath)
+	}
+	if shared {
+		argv = append(argv, shareArgs...)
 	}
 	if sid != "" {
 		argv = append(argv, "--resume", sid)
@@ -108,7 +122,7 @@ func buildArgv(sid, mode, model, effort, mcpPath string) []string {
 func spawnClaude(s Spec, sink Sink) (be Backend, err error) {
 	c := &claude{}
 	if s.MCPURL != "" {
-		if c.mcpCfg, err = writeMCPConfig(s.MCPURL); err != nil {
+		if c.mcpCfg, err = writeMCPConfig(s.MCPURL, s.ShareURL); err != nil {
 			return nil, err
 		}
 		defer func() {
@@ -117,7 +131,7 @@ func spawnClaude(s Spec, sink Sink) (be Backend, err error) {
 			}
 		}()
 	}
-	argv := buildArgv(s.Sid, s.Mode, s.Model, s.Effort, c.mcpCfg)
+	argv := buildArgv(s.Sid, s.Mode, s.Model, s.Effort, c.mcpCfg, s.ShareURL != "")
 	if s.Cid == "" { // Meta's private probe: its `/usage` transcript would crowd real sessions out of the list
 		argv = append(argv, "--no-session-persistence")
 	}

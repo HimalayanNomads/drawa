@@ -72,8 +72,10 @@ func streamEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	terms, ended := map[string]int64{}, map[string]bool{}
-	if !config.Net || loopback(r) { // a terminal's output, like its keys, stays on this machine (see termOp)
+	shareAt := -1
+	if !config.Net || loopback(r) { // a terminal's output, like its keys, stays on this machine (see termOp); so does multiplayer
 		terms = termSubs(q.Get("t"))
+		shareAt = shareOffset(q)
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.WriteHeader(200)
@@ -163,6 +165,7 @@ func streamEvents(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		out = append(out, termLines(terms, ended)...)
+		out = append(out, shareLines(&shareAt)...)
 		if len(out) == 0 {
 			select {
 			case <-seenCh: // something changed since we captured this snapshot: loop again to pick it up

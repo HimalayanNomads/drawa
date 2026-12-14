@@ -1,0 +1,146 @@
+package share
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func joinOverTailnet(t *testing.T, h *Host, role string) (*Link, Guest) {
+	t.Helper()
+	addr := h.TailnetAddr()
+	if addr == "" {
+		var err error
+		if addr, err = h.listenOn("127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guest, token, err := h.Invite("Sam", role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := Join(JoinInfo{Project: h.Name, Role: role, Token: token, Tailnet: addr}, NewFeed(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(link.Leave)
+	if err := link.DialTailnet(); err != nil {
+		t.Fatal(err)
+	}
+	return link, guest
+}
+
+func TestGuestOverTailnet(t *testing.T) {
+	root := gitProject(t, map[string]string{"src/a.go": original})
+	h := newHost(t, root)
+	link, guest := joinOverTailnet(t, h, "editor")
+	if state := h.State()["guests"].([]Guest); len(state) != 1 || state[0].Transport != "tailnet" {
+		t.Fatalf("host sees %+v", state)
+	}
+	text, failed := link.Call(context.Background(), "read_file", map[string]any{"path": "src/a.go"})
+	if failed || !strings.Contains(text, sha(original)) {
+		t.Fatalf("read over the tailnet: %v %q", failed, text)
+	}
+	// the host's agent edits the file: the guest's next tool result says so
+	h.scan()
+	os.WriteFile(filepath.Join(root, "src", "a.go"), []byte(original+"// more\n"), 0o644)
+	h.scan()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		text, _ = link.Call(context.Background(), "git_status", nil)
+		if strings.Contains(text, "src/a.go changed on the host") || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(text, "src/a.go changed on the host") {
+		t.Fatalf("no change notice: %q", text)
+	}
+	// kicked: the next call fails and says why
+	h.Kick(guest.ID)
+	if text, failed := link.Call(context.Background(), "read_file", map[string]any{"path": "src/a.go"}); !failed {
+		t.Fatalf("kicked guest still reads: %q", text)
+	}
+}
+
+func TestTailnetListenerChecks(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "x\n"}))
+	_, guest := joinOverTailnet(t, h, "reader")
+	_ = guest
+	other, err := Join(JoinInfo{Token: strings.Repeat("ab", 32), Tailnet: h.TailnetAddr()}, NewFeed(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.DialTailnet(); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("a made-up token connected: %v", err)
+	}
+	if !strings.Contains(strings.Join(other.State()["failures"].([]string), ";"), "tailnet") {
+		t.Fatal("the failure isn't recorded for the page to show")
+	}
+	for _, bad := range []JoinInfo{{Token: "short"}, {Token: strings.Repeat("ab", 32), Tailnet: "93.184.216.34:443"}} {
+		if _, err := Join(bad, nil); err == nil {
+			t.Errorf("joined %+v", bad)
+		}
+	}
+}
+
+func TestGuestOverWebRTCRelay(t *testing.T) {
+	root := gitProject(t, map[string]string{"src/a.go": original})
+	h := newHost(t, root)
+	_, token, _ := h.Invite("Sam", "editor")
+	feed := NewFeed(nil)
+	link, err := Join(JoinInfo{Project: h.Name, Role: "editor", Token: token}, feed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Leave()
+	// the pages: the guest's sends hello down the data channel, the host's checks it with its server
+	if _, err := h.Connected(link.Token(), "webrtc"); err != nil {
+		t.Fatal(err)
+	}
+	link.UseWebRTC()
+	// the guest's page reads relay lines from its feed and answers them with what the host's server streamed
+	go func() {
+		offset := 0
+		for range 200 {
+			lines, next := feed.Since(offset)
+			offset = next
+			for _, line := range lines {
+				var relay struct {
+					Type, ID, Tool string
+					Args           map[string]any
+				}
+				json.Unmarshal([]byte(line), &relay)
+				if relay.Type != "relay" {
+					continue
+				}
+				var chunks []Chunk
+				h.Call(context.Background(), token, relay.Tool, relay.Args, func(c Chunk) error {
+					chunks = append(chunks, c)
+					return nil
+				})
+				link.Answer(relay.ID, chunks)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	text, failed := link.Call(context.Background(), "read_file", map[string]any{"path": "src/a.go"})
+	if failed || !strings.Contains(text, "func A()") {
+		t.Fatalf("relayed read: %v %q", failed, text)
+	}
+	// a takeover from the host reaches the guest's page, with the auto-accept choice
+	link.SetAutoAccept(true)
+	link.Event(Event{Seq: 9, Type: "takeover", Goal: "Fix it"})
+	lines, _ := feed.Since(0)
+	var sawTakeover bool
+	for _, line := range lines {
+		sawTakeover = sawTakeover || (strings.Contains(line, `"type":"takeover"`) && strings.Contains(line, `"auto":true`))
+	}
+	if !sawTakeover || !link.State()["holding"].(bool) {
+		t.Fatalf("takeover not offered: %v", lines)
+	}
+}

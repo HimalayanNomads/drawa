@@ -1,0 +1,400 @@
+package server
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"sync"
+
+	"drawa/internal/config"
+	"drawa/internal/live"
+	"drawa/internal/share"
+)
+
+// Multiplayer (internal/share): this Drawa can host a sharing session, be a guest of another's, or both. The page
+// drives both through POST /api/share and reads their changes on its one /api/events stream (the `s=` part).
+var (
+	shareFeed = share.NewFeed(live.Changed.Notify)
+	shareMu   sync.Mutex
+	sharing   *share.Host // this project, shared with guests (nil: not sharing)
+	guestLink *share.Link // another person's project this Drawa works on as a guest
+)
+
+func currentHost() *share.Host {
+	shareMu.Lock()
+	defer shareMu.Unlock()
+	return sharing
+}
+
+func currentLink() *share.Link {
+	shareMu.Lock()
+	defer shareMu.Unlock()
+	return guestLink
+}
+
+func init() {
+	live.ShareCard = func(cid string) bool {
+		link := currentLink()
+		return link != nil && link.IsCard(cid)
+	}
+}
+
+// StopSharing ends a sharing session and a guest link, before the server exits or restarts: guests are told,
+// and their tokens die with the process anyway.
+func StopSharing() {
+	shareMu.Lock()
+	host, link := sharing, guestLink
+	sharing, guestLink = nil, nil
+	shareMu.Unlock()
+	if host != nil {
+		host.Stop()
+	}
+	if link != nil {
+		link.Leave()
+	}
+}
+
+// shareRoute is GET /api/share: this Drawa's sharing session and guest link, and where the feed is now.
+func shareRoute(url.Values) (any, int, error) {
+	out := map[string]any{"feed": shareFeed.End(), "host": map[string]any{"sharing": false}, "guest": nil,
+		"trusted": !config.Untrusted()}
+	if host := currentHost(); host != nil {
+		out["host"] = host.State()
+	}
+	if link := currentLink(); link != nil {
+		out["guest"] = link.State()
+	}
+	return out, 200, nil
+}
+
+// shareOp is POST /api/share. Only from this machine under --net: it hands out project access.
+func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
+	if config.Net && !loopback(r) {
+		sendJSON(w, map[string]any{"error": "multiplayer is driven only from the machine running drawa"}, 403)
+		return
+	}
+	var body struct {
+		Op       string         `json:"op"`
+		Name     string         `json:"name"`
+		Role     string         `json:"role"`
+		Guest    string         `json:"guest"`
+		Guests   []string       `json:"guests"`
+		Proposal string         `json:"proposal"`
+		Approve  bool           `json:"approve"`
+		Goal     string         `json:"goal"`
+		Token    string         `json:"token"`
+		Tool     string         `json:"tool"`
+		Args     map[string]any `json:"args"`
+		Join     share.JoinInfo `json:"join"`
+		ID       string         `json:"id"`
+		Chunks   []share.Chunk  `json:"chunks"`
+		Event    share.Event    `json:"event"`
+		On       bool           `json:"on"`
+		Cid      string         `json:"cid"`
+		Kind     string         `json:"kind"`
+		Why      string         `json:"why"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		sendJSON(w, map[string]any{"error": "bad request"}, 400)
+		return
+	}
+	fail := func(status int, err error) { sendJSON(w, map[string]any{"error": err.Error()}, status) }
+	okay := func(v map[string]any) {
+		if v == nil {
+			v = map[string]any{}
+		}
+		v["ok"] = true
+		sendJSON(w, v, 200)
+	}
+	host, link := currentHost(), currentLink()
+	needHost := func() bool {
+		if host == nil {
+			fail(409, errors.New("this project isn't being shared"))
+			return false
+		}
+		return true
+	}
+	needLink := func() bool {
+		if link == nil {
+			fail(409, errors.New("not joined to a host"))
+			return false
+		}
+		return true
+	}
+	switch body.Op {
+	/* ---- hosting ---- */
+	case "start":
+		if config.Untrusted() {
+			fail(403, errors.New("share only a project you trust: its share.json decides what guests may do and run"))
+			return
+		}
+		shareMu.Lock()
+		if sharing == nil {
+			started, err := share.NewHost(config.Root, shareFeed)
+			if err != nil {
+				shareMu.Unlock()
+				fail(400, err)
+				return
+			}
+			if _, err := started.ListenTailnet(); err != nil {
+				log.Printf("Drawa share: tailnet listener: %v", err) // WebRTC still works
+			}
+			sharing = started
+		}
+		shareMu.Unlock()
+		okay(nil)
+	case "stop":
+		shareMu.Lock()
+		stopping := sharing
+		sharing = nil
+		shareMu.Unlock()
+		if stopping != nil {
+			stopping.Stop()
+		}
+		okay(nil)
+	case "invite":
+		if !needHost() {
+			return
+		}
+		guest, token, err := host.Invite(body.Name, body.Role)
+		if err != nil {
+			fail(400, err)
+			return
+		}
+		okay(map[string]any{"guest": guest, "token": token, "tailnet": host.TailnetAddr(), "project": host.Name})
+	case "kick":
+		if needHost() {
+			if err := host.Kick(body.Guest); err != nil {
+				fail(404, err)
+				return
+			}
+			okay(nil)
+		}
+	case "order":
+		if needHost() {
+			host.SetOrder(body.Guests)
+			okay(nil)
+		}
+	case "decide":
+		if !needHost() {
+			return
+		}
+		p, err := host.Decide(body.Proposal, body.Approve)
+		if err != nil {
+			fail(409, err)
+			return
+		}
+		okay(map[string]any{"proposal": p})
+	case "handoff":
+		if !needHost() {
+			return
+		}
+		note, err := host.Handoff(body.Guest, body.Goal)
+		if err != nil {
+			fail(409, err)
+			return
+		}
+		okay(map[string]any{"note": note.Render()})
+	case "handback":
+		if needHost() {
+			if err := host.Handback(); err != nil {
+				fail(409, err)
+				return
+			}
+			okay(nil)
+		}
+	case "hello": // a WebRTC guest's first message, relayed by this page: is its token one of ours?
+		if !needHost() {
+			return
+		}
+		guest, err := host.Connected(body.Token, "webrtc")
+		if err != nil {
+			fail(401, err)
+			return
+		}
+		okay(map[string]any{"guest": guest.ID, "project": host.Name, "role": guest.Role})
+	case "call": // a WebRTC guest's tool call, relayed by this page: the answer streams back as NDJSON chunks
+		if !needHost() {
+			return
+		}
+		relayCall(w, r, host, body.Token, body.Tool, body.Args)
+	/* ---- joining ---- */
+	case "join":
+		joined, err := share.Join(body.Join, shareFeed)
+		if err != nil {
+			fail(400, err)
+			return
+		}
+		shareMu.Lock()
+		old := guestLink
+		guestLink = joined
+		shareMu.Unlock()
+		if old != nil {
+			old.Leave()
+		}
+		okay(map[string]any{"token": joined.Token()})
+	case "leave":
+		shareMu.Lock()
+		old := guestLink
+		guestLink = nil
+		shareMu.Unlock()
+		if old != nil {
+			old.Leave()
+		}
+		okay(nil)
+	case "tailnet":
+		if needLink() {
+			if err := link.DialTailnet(); err != nil {
+				fail(502, err)
+				return
+			}
+			okay(nil)
+		}
+	case "webrtc": // the page's data channel is open and the host said hello back
+		if needLink() {
+			link.UseWebRTC()
+			okay(nil)
+		}
+	case "failed":
+		if needLink() {
+			link.Failed(body.Kind, body.Why)
+			okay(nil)
+		}
+	case "answer":
+		if needLink() {
+			okay(map[string]any{"taken": link.Answer(body.ID, body.Chunks)})
+		}
+	case "event":
+		if needLink() {
+			link.Event(body.Event)
+			okay(nil)
+		}
+	case "auto":
+		if needLink() {
+			link.SetAutoAccept(body.On)
+			okay(nil)
+		}
+	case "card":
+		if !needLink() {
+			return
+		}
+		if !config.UUIDRe.MatchString(body.Cid) {
+			fail(400, errors.New("bad card id"))
+			return
+		}
+		link.MarkCard(body.Cid)
+		okay(nil)
+	default:
+		fail(400, errors.New("unknown op"))
+	}
+}
+
+// relayCall streams a relayed guest call's chunks as NDJSON, flushing each so the page can forward it at once.
+func relayCall(w http.ResponseWriter, r *http.Request, host *share.Host, token, tool string, args map[string]any) {
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(200)
+	rc := http.NewResponseController(w)
+	encoder := json.NewEncoder(w)
+	host.Call(r.Context(), token, tool, args, func(chunk share.Chunk) error {
+		if err := encoder.Encode(chunk); err != nil {
+			return err
+		}
+		return rc.Flush()
+	})
+}
+
+// handleShareMCP is the host's tools for one of this Drawa's guest cards (/share-mcp/<card>/<token>), as an MCP
+// server like the canvas one: only that card's agent knows the token, and a browser (it sends an Origin) can't call.
+func handleShareMCP(w http.ResponseWriter, r *http.Request, cid, token string) {
+	live.Mu.Lock()
+	lv := live.Registry[cid]
+	live.Mu.Unlock()
+	link := currentLink()
+	if r.Header.Get("Origin") != "" || lv == nil || subtle.ConstantTimeCompare([]byte(token), []byte(lv.Token)) != 1 {
+		http.Error(w, "", 403)
+		return
+	}
+	raw, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	var req map[string]any
+	if json.Unmarshal(raw, &req) != nil {
+		rpcError(w, nil, -32700, "parse error")
+		return
+	}
+	id, hasID := req["id"]
+	if !hasID {
+		w.WriteHeader(202)
+		return
+	}
+	method, _ := req["method"].(string)
+	params, _ := req["params"].(map[string]any)
+	var result any
+	switch method {
+	case "initialize":
+		version, _ := params["protocolVersion"].(string)
+		if version == "" {
+			version = "2025-06-18"
+		}
+		result = map[string]any{"protocolVersion": version, "capabilities": map[string]any{"tools": map[string]any{}},
+			"serverInfo": map[string]any{"name": "drawa-host", "version": "1"}, "instructions": share.Instructions}
+	case "ping":
+		result = map[string]any{}
+	case "tools/list":
+		result = map[string]any{"tools": share.HostTools}
+	case "tools/call":
+		name, _ := params["name"].(string)
+		args, _ := params["arguments"].(map[string]any)
+		text, isError := "This card isn't joined to a host any more.", true
+		if link != nil && link.IsCard(cid) {
+			text, isError = link.Call(r.Context(), name, args)
+		}
+		result = map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": isError}
+	default:
+		rpcError(w, id, -32601, "unknown method "+method)
+		return
+	}
+	sendJSON(w, map[string]any{"jsonrpc": "2.0", "id": id, "result": result}, 200)
+}
+
+// shareLines is what's new on the multiplayer feed since *offset, for the page's event stream.
+func shareLines(offset *int) []string {
+	if *offset < 0 {
+		return nil
+	}
+	lines, next := shareFeed.Since(*offset)
+	*offset = next
+	return lines
+}
+
+func shareOffset(q url.Values) int {
+	if !q.Has("s") {
+		return -1
+	}
+	n, err := strconv.Atoi(q.Get("s"))
+	if err != nil || n < 0 {
+		return shareFeed.End()
+	}
+	return n
+}
+
+// hostAgentHandoff answers the host's own agents' get_handoff and post_handoff (beside their canvas tools).
+func hostAgentHandoff(name string, args map[string]any) map[string]any {
+	text, isError := "", false
+	switch name {
+	case "get_handoff":
+		text = share.HostNote(config.Root, currentHost())
+	case "post_handoff":
+		note, err := share.HostPost(config.Root, currentHost(), args)
+		if err != nil {
+			text, isError = err.Error(), true
+		} else {
+			text = "Handoff note updated: " + strconv.Itoa(len(note.Done)) + " done, " + strconv.Itoa(len(note.Next)) + " next."
+		}
+	}
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": isError}
+}

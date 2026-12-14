@@ -40,6 +40,11 @@ func TestRequestChecks(t *testing.T) {
 		{"terminal, evil origin", "POST", "/api/term", good, "http://evil.com"},
 		{"MCP with origin", "POST", "/mcp/sec/" + lv.Token, good, selfOrigin},
 		{"MCP bad token", "POST", "/mcp/sec/" + strings.Repeat("0", 32), good, ""},
+		{"multiplayer, evil origin", "POST", "/api/share", good, "http://evil.com"},
+		{"multiplayer, no origin", "POST", "/api/share", good, ""},
+		{"host tools MCP with origin", "POST", "/share-mcp/sec/" + lv.Token, good, selfOrigin},
+		{"host tools MCP bad token", "POST", "/share-mcp/sec/" + strings.Repeat("0", 32), good, ""},
+		{"host tools MCP bad host", "POST", "/share-mcp/sec/" + lv.Token, "evil.com", ""},
 	}
 	for _, c := range cases {
 		req, _ := http.NewRequest(c.method, srv.URL+c.path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))

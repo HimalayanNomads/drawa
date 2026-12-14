@@ -9,6 +9,7 @@ import (
 	"drawa/internal/canvastools"
 	"drawa/internal/images"
 	"drawa/internal/live"
+	"drawa/internal/share"
 )
 
 func errText(err error, fallback string) string {
@@ -72,12 +73,20 @@ func handleMCP(w http.ResponseWriter, r *http.Request, cid, token string) {
 	case "ping":
 		result = map[string]any{}
 	case "tools/list":
-		result = map[string]any{"tools": canvastools.Tools}
+		tools := canvastools.Tools
+		if !live.ShareCard(cid) { // a guest card's handoff tools are the host's (drawa_host), not this machine's
+			tools = append(append([]map[string]any{}, tools...), share.HostAgentTools...)
+		}
+		result = map[string]any{"tools": tools}
 	case "tools/call":
 		name, _ := params["name"].(string)
 		args, _ := params["arguments"].(map[string]any)
 		if args == nil {
 			args = map[string]any{}
+		}
+		if (name == "get_handoff" || name == "post_handoff") && !live.ShareCard(cid) { // answered here: the note is on this machine
+			sendJSON(w, map[string]any{"jsonrpc": "2.0", "id": id, "result": hostAgentHandoff(name, args)}, 200)
+			return
 		}
 		if name == "canvas_create" && args["kind"] == "image" {
 			path, _ := args["path"].(string)
