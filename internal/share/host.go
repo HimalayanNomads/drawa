@@ -75,6 +75,8 @@ type Host struct {
 
 	// each part's own state, kept in its file
 	watchState    // watch.go
+	proposalState // proposals.go
+	commandState  // sandbox.go
 }
 
 // Each part of a sharing session hooks in from its own file: what it sets up on a new Host, and what it does when a
