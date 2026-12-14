@@ -44,6 +44,7 @@ body:has(#conn:not([hidden]),.notices>.toast:not([hidden])) .launch-tip{display:
   box-shadow:0 0 0 100vmax color-mix(in oklab,var(--backdrop) 70%,transparent);transition:left .25s var(--ease),top .25s var(--ease),width .25s var(--ease),height .25s var(--ease)}
 .tour-ring.none{border-color:transparent}
 .tour{z-index:var(--z-menu);width:min(340px,calc(100vw - 24px));padding:12px 12px 10px 16px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--bg);box-shadow:var(--shadow-lift);animation:enter .2s var(--ease)}
+.tour:focus{outline:none} /* focused so its keys work, not to be pressed: Next and Back show their own focus */
 .tour-head{display:flex;align-items:flex-start;gap:8px}
 .tour-title{flex:1;margin:4px 0 0;font-size:14px;font-weight:600;color:var(--ink)}
 .tour-head .icon{flex:none;margin:-4px -4px 0 0}

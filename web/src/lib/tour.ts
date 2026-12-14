@@ -30,6 +30,8 @@ interface Open extends TourCard {
   back: Element | null; // what had focus before, given it back at the end
 }
 let open: Open | null = null;
+// Draw mode, read from the page (lib/ can't import the canvas): its Esc stops drawing before the tour's ends the tour
+const drawingOn = () => document.body.classList.contains('drawing');
 
 // the same conditions hide its row in Settings (help.css): keep them in step
 const POINTER = '(hover: hover) and (pointer: fine)',
@@ -119,7 +121,8 @@ function show(tour: Open, index: number) {
   tour.nextButton.textContent = index === TOUR_STEPS.length - 1 ? 'Done' : 'Next';
   tour.placed = '';
   place(tour);
-  tour.nextButton.focus({ preventScroll: true });
+  // the card has focus, not Next: Space on a button presses it, and the tour teaches holding Space to pan
+  tour.card.focus({ preventScroll: true });
 }
 
 /** Step forward or back; past the last step the tour ends. */
@@ -151,15 +154,17 @@ function makeCard(): TourCard {
     backButton = button('Back', '', () => step(-1)),
     nextButton = button('Next', 'primary', () => step(1));
   card.setAttribute('role', 'dialog');
+  card.tabIndex = -1;
   const head = make('div', 'tour-head'),
     foot = make('div', 'tour-foot');
   head.append(title, iconButton(LUCIDE.x, 'End the tour (Esc)', endTour));
   foot.append(count, backButton, nextButton);
   card.append(head, text, foot);
-  // its own keys while it has focus: the arrows step (before the selection's nudges see them), Esc ends it
+  // its own keys while it has focus: the arrows and Enter step (before the selection's nudges see them), Esc ends it
+  // unless Draw mode is on (its Esc stops drawing first, as the Draw step says)
   card.onkeydown = e => {
-    const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-    if (e.key === 'Escape') endTour();
+    const by = { ArrowRight: 1, ArrowLeft: -1, ...(e.target === card && { Enter: 1 }) }[e.key];
+    if (e.key === 'Escape' && !drawingOn()) endTour();
     else if (by && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) step(by);
     else return;
     e.preventDefault();
@@ -192,8 +197,9 @@ export function startTour() {
 // a pointer doesn't change while the page is open, so a phone or tablet never lists it; a desktop window narrowed
 // below the layout still does, and starting it there does nothing
 if (matchMedia(POINTER).matches) command({ label: 'Take the tour', group: 'Canvas', run: startTour });
-// Esc ends it from anywhere, not only while its card has focus (after a click on the part it shows, say)
-command({ label: 'End the tour', group: 'Canvas', keys: ['Escape'], when: () => !!open, key: endTour });
+// Esc ends it from anywhere, not only while its card has focus (after a click on the part it shows, say). This
+// registers before Draw mode's Esc (main.ts imports lib/tour first), so it steps aside while drawing
+command({ label: 'End the tour', group: 'Canvas', keys: ['Escape'], when: () => !!open && !drawingOn(), key: endTour });
 
 // Settings › Help: take the tour again, and the shortcut sheet
 $('#tour-start').onclick = startTour;
