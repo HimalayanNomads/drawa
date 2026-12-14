@@ -90,6 +90,7 @@ export async function send(
       effort: S.effort,
       backend: S.backend,
       handover: S.switching,
+      shared: S.shared || undefined,
       uuid: id,
     });
     if (S.fallback)
@@ -223,6 +224,14 @@ const parts: StreamPart[] = [];
 /** Carry another part on the page's one stream (see StreamPart); `restream()` when its `key()` changes. */
 export const streamWith = (part: StreamPart) => parts.push(part);
 export const restream = () => attach();
+
+/** What runs when a card's agent hits its usage limit (`switched`: the card already moved to its fallback agent). */
+type LimitHandler = (session: Session, resetsAt: unknown, switched: boolean) => void;
+const limitHandlers: LimitHandler[] = [];
+/** React to a card's agent reaching its usage limit (multiplayer offers a connected teammate's agent). */
+export const onUsageLimit = (handler: LimitHandler) => limitHandlers.push(handler);
+const atLimit = (session: Session, resetsAt: unknown, switched: boolean) =>
+  limitHandlers.forEach(handler => handler(session, resetsAt, switched));
 
 /** Make sure this card's output is being read (it's a no-op when the stream already covers it). */
 export function attach(_S?: Session) {
@@ -389,6 +398,7 @@ function line(S: Session, m: Msg | undefined, raw: string) {
     if (m.type === 'result' && !m.parent_tool_use_id) {
       if (attempt) routedPrompts.delete(S);
       if (m.usage_limit === true && S.fallback) void quotaReached(S, m.resets_at, attempt);
+      else if (m.usage_limit === true) atLimit(S, m.resets_at, false);
     }
   } catch (x) {
     console.error(x, raw);
@@ -420,6 +430,7 @@ async function quotaReached(S: Session, resetsAt: unknown, attempt?: RoutedPromp
   }
   if (!S.card.isConnected || S.stale || S.gen !== interruptedGeneration) return;
   const switched = handoverAfterLimit(S, resetsAt, !attempt?.retried, !!attempt);
+  atLimit(S, resetsAt, switched);
   const done = () => S.pending || notify(S, SessionStopReason.Done);
   if (!attempt) return done();
   if (switched && !attempt.ranTools && attempt.bubble.isConnected) {
