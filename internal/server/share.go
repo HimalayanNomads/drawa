@@ -166,7 +166,7 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			fail(400, err)
 			return
 		}
-		okay(map[string]any{"guest": guest, "token": token, "tailnet": host.TailnetAddr(), "project": host.Name})
+		okay(map[string]any{"guest": guest.ID, "token": token, "tailnet": host.TailnetAddr(), "project": host.Name})
 	case "kick":
 		if needHost() {
 			if err := host.Kick(body.Guest); err != nil {
@@ -206,6 +206,11 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 				fail(409, err)
 				return
 			}
+			okay(nil)
+		}
+	case "dropped": // this page reloaded: the WebRTC guests it carried are gone until they're invited again
+		if needHost() {
+			host.Dropped(body.Guest)
 			okay(nil)
 		}
 	case "hello": // a WebRTC guest's first message, relayed by this page: is its token one of ours?

@@ -52,9 +52,9 @@ func TestShareOverRelay(t *testing.T) {
 		t.Fatalf("start: %d %s", status, body)
 	}
 	status, body := sharePost(t, srv, map[string]any{"op": "invite", "name": "Sam", "role": "reader"})
-	var invite struct{ Token string }
+	var invite struct{ Token, Guest string } // the page puts guest in the invite code as a plain id
 	json.Unmarshal([]byte(body), &invite)
-	if status != 200 || len(invite.Token) != 64 {
+	if status != 200 || len(invite.Token) != 64 || !strings.HasPrefix(invite.Guest, "g-") {
 		t.Fatalf("invite: %d %s", status, body)
 	}
 	if status, body := sharePost(t, srv, map[string]any{"op": "hello", "token": strings.Repeat("0", 64)}); status != 401 {

@@ -44,6 +44,10 @@ func TestScanAnnouncesHostChanges(t *testing.T) {
 	if len(events) != 1 || events[0].Hash != sha("package a\n") {
 		t.Fatalf("events after the revert: %+v", events)
 	}
+	h.fileChanged("src/a.go") // the same content again (an approved edit, then the scan that sees it)
+	if again, _ := h.Events(context.Background(), token, events[0].Seq, 0); len(again) != 0 {
+		t.Fatalf("one write announced twice: %+v", again)
+	}
 	for _, line := range h.feed.lines {
 		if strings.Contains(line, ".env") {
 			t.Fatalf("a denied file's change reached the page feed for guests: %s", line)

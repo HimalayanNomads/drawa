@@ -61,8 +61,13 @@ func (n Note) Render() string {
 	b.WriteString("## Goal\n\n")
 	if n.Goal != "" {
 		b.WriteString(n.Goal + "\n")
+	} else {
+		b.WriteString(goalUnset + "\n")
 	}
 	b.WriteString("\n## Progress\n\n")
+	if len(n.Done)+len(n.Next) == 0 {
+		b.WriteString(noneYet + "\n") // not a list item: ParseNote reads it as nothing
+	}
 	for _, item := range n.Done {
 		b.WriteString("- [x] " + item + "\n")
 	}
@@ -74,15 +79,27 @@ func (n Note) Render() string {
 		b.WriteString(n.Changes + "\n")
 	}
 	b.WriteString("```\n\n## Pending edits\n\n")
+	if len(n.Pending) == 0 {
+		b.WriteString(noneYet + "\n")
+	}
 	for _, item := range n.Pending {
 		b.WriteString("- " + item + "\n")
 	}
 	b.WriteString("\n## Open questions\n\n")
+	if len(n.Questions) == 0 {
+		b.WriteString(noneYet + "\n")
+	}
 	for _, item := range n.Questions {
 		b.WriteString("- " + item + "\n")
 	}
 	return b.String()
 }
+
+// Placeholders for empty sections, so a reader sees "nothing" rather than a missing part.
+const (
+	goalUnset = "(not set: ask the host)"
+	noneYet   = "(none)"
+)
 
 var updatedRe = regexp.MustCompile(`^Updated: (.*) by (.*)$`)
 
@@ -127,6 +144,9 @@ func ParseNote(text string) Note {
 		}
 	}
 	n.Goal = strings.Trim(strings.Join(goal, "\n"), "\n")
+	if n.Goal == goalUnset {
+		n.Goal = ""
+	}
 	n.Changes = strings.Join(changes, "\n")
 	return n
 }
@@ -223,8 +243,8 @@ func changesSummary(h *Host, readable func(string) bool) string {
 	}
 	var lines []string
 	for _, entry := range entries {
-		if readable != nil && !readable(entry.path) {
-			continue
+		if strings.HasPrefix(entry.path, ".drawa/") || (readable != nil && !readable(entry.path)) {
+			continue // .drawa/ is Drawa's bookkeeping (this note, the audit log), not the work
 		}
 		if len(lines) == maxChangeList {
 			lines = append(lines, "…")

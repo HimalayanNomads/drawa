@@ -144,3 +144,34 @@ func TestGuestOverWebRTCRelay(t *testing.T) {
 		t.Fatalf("takeover not offered: %v", lines)
 	}
 }
+
+// A reloaded page ends its data channel: both servers stop treating the link as up, so calls fail at once with a
+// message that says what to do, instead of waiting for a page that will never relay them.
+func TestReloadedPageDropsWebRTC(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	guest, token, _ := h.Invite("Sam", "editor")
+	link, err := Join(JoinInfo{Project: h.Name, Role: "editor", Token: token}, NewFeed(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Leave()
+	h.Connected(token, "webrtc")
+	link.UseWebRTC()
+	link.Failed("webrtc", "this page reloaded")
+	started := time.Now()
+	text, failed := link.Call(context.Background(), "read_file", map[string]any{"path": "a.txt"})
+	if !failed || !strings.Contains(text, "reconnect") || time.Since(started) > time.Second {
+		t.Fatalf("call on a dropped link: %v %q after %v", failed, text, time.Since(started))
+	}
+	if state := link.State(); state["transport"] != "" || len(state["failures"].([]string)) != 1 {
+		t.Fatalf("guest state after the drop: %v", state)
+	}
+	link.Failed("tailnet", "no address") // a failure of another transport leaves the state alone
+	h.Dropped(guest.ID)
+	h.mu.Lock()
+	transport := h.guests[guest.ID].Transport
+	h.mu.Unlock()
+	if transport != "" {
+		t.Fatalf("host still lists the guest as connected over %q", transport)
+	}
+}

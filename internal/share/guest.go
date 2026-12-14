@@ -119,6 +119,9 @@ func (l *Link) Token() string { return l.token }
 func (l *Link) Failed(transport, why string) {
 	l.mu.Lock()
 	l.failures = append(l.failures, transport+": "+limitText(why, 300))
+	if l.transport == transport { // the link that was up went down (a reloaded page ends its data channel)
+		l.transport = ""
+	}
 	l.mu.Unlock()
 	l.feed.Push(map[string]any{"type": "guest"})
 }

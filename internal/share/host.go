@@ -228,6 +228,17 @@ func (h *Host) Connected(token, transport string) (Guest, error) {
 	return snapshot, nil
 }
 
+// Dropped marks a WebRTC guest as not connected: the host's page reloaded, which ends every data channel it held.
+// The guest stays invited; reconnecting needs a new invite and reply, as copy-paste signaling has no other way back.
+func (h *Host) Dropped(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if guest := h.guests[id]; guest != nil && guest.Transport == "webrtc" {
+		guest.Transport = ""
+		h.changed()
+	}
+}
+
 // Kick ends one guest: their token stops working now, their pending edits are bounced, and the session goes on.
 func (h *Host) Kick(id string) error {
 	h.mu.Lock()

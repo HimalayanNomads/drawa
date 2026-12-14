@@ -8,7 +8,8 @@ import (
 
 // watchState is the changed files' stamps at the Host's last scan.
 type watchState struct {
-	snapshot map[string]fileStamp
+	snapshot  map[string]fileStamp
+	announced map[string]string // path: the hash guests were last told, so one write isn't announced twice
 }
 
 type fileStamp struct {
@@ -88,6 +89,14 @@ func (h *Host) fileChanged(rel string) {
 	cfg := h.guard.config()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// an approved edit announces itself at once, and the next scan sees the same write again
+	if last, ok := h.announced[rel]; ok && last == hash {
+		return
+	}
+	if h.announced == nil {
+		h.announced = map[string]string{}
+	}
+	h.announced[rel] = hash
 	for _, guest := range h.guests {
 		role, ok := cfg.role(guest.Role)
 		if ok && h.guard.allowed(cfg, role, rel, false) == nil { // a denied file's name and hash stay on the host
