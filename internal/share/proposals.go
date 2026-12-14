@@ -60,18 +60,21 @@ type CheckResult struct {
 
 // Proposal is a guest's edit waiting for the host. Nothing reaches the file until the host approves it.
 type Proposal struct {
-	ID        string        `json:"id"`
-	Guest     string        `json:"guest"`
-	GuestName string        `json:"guestName"`
-	Path      string        `json:"path"`
-	BaseHash  string        `json:"baseHash"`
-	Diff      string        `json:"diff"`
-	State     string        `json:"state"`
-	Reason    string        `json:"reason,omitempty"`
-	Checks    []CheckResult `json:"checks,omitempty"`
-	Created   int64         `json:"created"`
-	Decided   int64         `json:"decided,omitempty"`
-	NewHash   string        `json:"newHash,omitempty"`
+	ID         string        `json:"id"`
+	Guest      string        `json:"guest"`
+	GuestName  string        `json:"guestName"`
+	Path       string        `json:"path"`
+	BaseHash   string        `json:"baseHash"`
+	Diff       string        `json:"diff"`
+	State      string        `json:"state"`
+	Reason     string        `json:"reason,omitempty"`
+	Checks     []CheckResult `json:"checks,omitempty"`
+	Created    int64         `json:"created"`
+	Decided    int64         `json:"decided,omitempty"`
+	NewHash    string        `json:"newHash,omitempty"`
+	By         string        `json:"by,omitempty"`         // who approved it: ByHost, ByReviewer or ByAll
+	Review     string        `json:"review,omitempty"`     // Auto: what the host's agent made of it
+	ReviewNote string        `json:"reviewNote,omitempty"` // its reason, or why it couldn't review
 
 	content []byte        // the file as it will be written
 	done    chan struct{} // closed once decided
@@ -139,6 +142,9 @@ func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
 	h.mu.Lock()
 	h.proposals[p.ID] = p
 	h.trimDecided()
+	if len(checks) == 0 {
+		h.readyLocked(p)
+	}
 	h.changed()
 	h.mu.Unlock()
 	if len(checks) > 0 {
@@ -151,11 +157,21 @@ func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
 	case <-h.stopped:
 	}
 	h.mu.Lock()
-	state, reason, newHash := p.State, p.Reason, p.NewHash
+	state, reason, newHash, by, failed := p.State, p.Reason, p.NewHash, p.By, failedCheck(p)
 	h.mu.Unlock()
 	switch state {
 	case StateApproved:
-		return c.say(fmt.Sprintf("approved and written: %s (proposal %s). New sha256: %s\n", rel, p.ID, newHash))
+		how := "approved"
+		switch by {
+		case ByReviewer:
+			how = "approved by the host's reviewer"
+		case ByAll:
+			how = "approved automatically"
+		}
+		if failed != "" {
+			how += " (but the check " + failed + " failed on it: fix that next)"
+		}
+		return c.say(fmt.Sprintf("%s and written: %s (proposal %s). New sha256: %s\n", how, rel, p.ID, newHash))
 	case StateRejected:
 		return fmt.Errorf("the host rejected proposal %s for %s%s", p.ID, rel, suffix(reason))
 	case StateBounced:
@@ -218,6 +234,11 @@ func sortProposals(list []*Proposal) {
 // may have changed it meanwhile), writes atomically, and bounces every other open edit made on the same base: the
 // first approved edit wins.
 func (h *Host) Decide(id string, approve bool) (Proposal, error) {
+	return h.decide(id, approve, ByHost)
+}
+
+// decide is Decide on behalf of by: the host, or their approval mode (approval.go).
+func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 	h.edits.Lock()
 	defer h.edits.Unlock()
 	h.mu.Lock()
@@ -258,7 +279,7 @@ func (h *Host) Decide(id string, approve bool) (Proposal, error) {
 		return Proposal{}, fmt.Errorf("couldn't write %s: %w", rel, err)
 	}
 	out := h.finish(p, StateApproved, "", func() {
-		p.NewHash = HashBytes(p.content)
+		p.NewHash, p.By = HashBytes(p.content), by
 		for _, other := range h.proposals { // the first approved edit wins; later ones on that base can't apply
 			if other != p && other.Path == p.Path && other.BaseHash == p.BaseHash {
 				if other.State == StatePending || other.State == StateChecking {
@@ -270,7 +291,7 @@ func (h *Host) Decide(id string, approve bool) (Proposal, error) {
 			}
 		}
 	})
-	h.guard.Record(AuditEntry{Guest: p.Guest, Name: p.GuestName, Tool: "approve", Args: map[string]any{"proposal": p.ID, "path": p.Path}, Bytes: len(p.content), Result: "ok"})
+	h.guard.Record(AuditEntry{Guest: p.Guest, Name: p.GuestName, Tool: "approve", Args: map[string]any{"proposal": p.ID, "path": p.Path, "by": by}, Bytes: len(p.content), Result: "ok"})
 	h.fileChanged(rel)
 	return out, nil
 }
@@ -346,6 +367,7 @@ func (h *Host) runChecks(p *Proposal, names []string) {
 	defer h.mu.Unlock()
 	if p.State == StateChecking {
 		p.Checks, p.State = results, StatePending
+		h.readyLocked(p)
 	}
 	h.changed()
 }

@@ -76,6 +76,7 @@ type Host struct {
 	// each part's own state, kept in its file
 	watchState    // watch.go
 	proposalState // proposals.go
+	approvalState // approval.go
 	commandState  // sandbox.go
 	handoffState  // handoff.go
 	listenState   // tailnet.go

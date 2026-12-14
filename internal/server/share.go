@@ -42,6 +42,8 @@ func init() {
 		link := currentLink()
 		return link != nil && link.IsCard(cid)
 	}
+	// Auto approval reviews guests' edits with the host's own agent and account, as commit messages are written
+	share.Reviewer = live.Write
 }
 
 // StopSharing ends a sharing session and a guest link, before the server exits or restarts: guests are told,
@@ -98,6 +100,8 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		Cid      string         `json:"cid"`
 		Kind     string         `json:"kind"`
 		Why      string         `json:"why"`
+		Mode     string         `json:"mode"`
+		Backend  string         `json:"backend"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		sendJSON(w, map[string]any{"error": "bad request"}, 400)
@@ -190,6 +194,19 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			return
 		}
 		okay(map[string]any{"proposal": p})
+	case "approval":
+		if !needHost() {
+			return
+		}
+		if _, ok := live.Lookup(body.Backend); body.Backend != "" && !ok {
+			fail(400, errors.New("no agent called "+body.Backend))
+			return
+		}
+		if err := host.SetApproval(body.Mode, body.Backend); err != nil {
+			fail(400, err)
+			return
+		}
+		okay(nil)
 	case "handoff":
 		if !needHost() {
 			return
