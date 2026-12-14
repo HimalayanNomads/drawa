@@ -130,8 +130,22 @@ Optional. Without it, the roles are `reader` (read everything not denied) and `e
 
 1. **Stale base:** if the file changed since, the edit is refused at once; the guest re-reads and redoes it.
 2. The diff is applied to a copy (hunks may sit a few lines off; context must match), then `checks` run on a temp copy of the project.
-3. It shows under **Proposed edits** with the diff and check results. Nothing is written until you press **Approve and write**.
+3. It shows under **Proposed edits** with the diff and check results. What happens next depends on that guest's setting (below).
 4. On approval the hash is checked again and the file written atomically. **The first approved edit wins**: other pending edits of the same file on the same base are bounced, and their guests re-read.
+
+### Who approves: per guest
+
+Each guest's row has an **Edits** picker, so one teammate's edits can be written straight away while another's wait. Every guest starts on **Ask me**; a change applies to edits that guest proposes from then on, never to ones already waiting.
+
+| Setting | What happens to that guest's edits |
+|---|---|
+| **Ask me** | Each one waits for **Approve and write** or **Reject**. |
+| **Auto review** | Your own agent (your account, the same one-shot call that writes commit messages) reviews the diff. If it answers exactly `{"verdict":"approve",…}` the edit is written; any other answer (a flag, an error, an answer that doesn't parse) leaves it waiting for you with the agent's reason shown. The agent can say yes for you, never no. Edits whose checks failed or whose diff is over 64KB aren't reviewed; at most two reviews run at once. Each review costs tokens on your account, roughly doubling what an edit costs. |
+| **Allow everything** | Each one is written as soon as its checks have run; if a check failed, the guest's agent is told so in the answer. |
+
+In every setting the guard (role paths, the denylist, the write denylist) and the base-hash check run first and again on writing: a setting only changes who says yes. Each edit shows who approved it (you, your agent, or automatically), and the audit log records setting changes, reviews and approvals with `by`.
+
+The reviewer gets the guest's diff on stdin between two lines holding a random boundary the guest can't know, with a prompt that treats everything inside as data and answers `ask` to anything that talks to a reviewer. Its reason reaches only your panel, never the guest.
 
 `propose_edit` waits up to 4 minutes for your decision and then answers "pending"; the guest's agent gets the outcome as a notice on its next call.
 
@@ -154,7 +168,8 @@ Optional. Without it, the roles are `reader` (read everything not denied) and `e
 |---|---|
 | A guest reads secrets | Built-in denylist (always wins), role allow-lists, case-insensitive matching; a denied file's name and hash never reach guests in change events |
 | Path tricks (`../`, absolute paths, symlinks out of the project, NUL, backslashes) | Every path is cleaned, then resolved through symlinks, and both forms are checked against the project root and the rules |
-| A guest writes something that runs code later (hooks, editor or agent config) | Built-in write denylist; every write needs the host's approval |
+| A guest writes something that runs code later (hooks, editor or agent config) | Built-in write denylist, in every approval setting; under **Ask me** every write needs the host's approval |
+| A guest's diff talks the host's reviewer into approving (Auto review) | The diff is data between a random boundary; only an exact `approve` verdict writes, anything else waits for the host; failed checks and big diffs are never auto-reviewed; the guard still applies |
 | Lost or racing edits | Base-hash check on proposal and again on approval; first approved edit wins, the rest bounce |
 | Arbitrary command execution | Only commands named in `share.json`, as argv, run in a sandbox: bubblewrap on Linux (`--unshare-all`, so no network; empty environment; only system folders and the project mounted, read-only unless `write`) or `sandbox-exec` on macOS (no network, no writes outside the project copy and temp, home folder unreadable); time and memory limits; the process group is killed at the limit. **With no sandbox installed, commands and checks are refused** rather than run bare |
 | A guest floods the host | Per-guest token-bucket rate limit; output caps per tool |
@@ -181,6 +196,7 @@ These were picked without asking; change them in code if they don't fit:
 - Predicted handoff is offered at 90% of the 5-hour window, once per window.
 - `propose_edit` waits 4 minutes for a decision; a relayed call times out after 90 seconds.
 - Rate limit: 120 tool calls a minute per guest.
+- Every guest starts on **Ask me**; their setting lasts while they're connected to this sharing session.
 - Commands need a sandbox; there is no unsandboxed fallback.
 - Restarting the host's Drawa server ends sharing; guests join again with new codes.
 
@@ -191,7 +207,7 @@ These were picked without asking; change them in code if they don't fit:
 | `internal/share/config.go`, `glob.go`, `guard.go` | `share.json`, patterns, the guard (paths, roles, deny, rate limit, audit) |
 | `internal/share/host.go`, `tools.go`, `mcp.go`, `dircache.go` | Guests, tokens, the tool server and its MCP schemas, listing cache |
 | `internal/share/watch.go`, `feed.go` | File-change events, the page feed |
-| `internal/share/proposals.go`, `patch.go`, `sandbox.go` | Edit proposals and approval, diff application, named commands |
+| `internal/share/proposals.go`, `approval.go`, `patch.go`, `sandbox.go` | Edit proposals, each guest's approval setting and the reviewer, diff application, named commands |
 | `internal/share/handoff.go` | The handoff note, takeover and hand-back |
 | `internal/share/tailnet.go`, `guest.go`, `state.go` | Tailscale listener, the guest's link, the panel's state |
 | `internal/tailnet` | Tailnet address checks and the proxy-free dialer |
