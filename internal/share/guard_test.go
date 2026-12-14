@@ -45,7 +45,7 @@ func TestGuardBlocksPathEscapes(t *testing.T) {
 	root := project(t, map[string]string{"src/a.go": "package a", "README.md": "hi"})
 	outside := t.TempDir()
 	os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("nope"), 0o644)
-	os.Symlink(outside, filepath.Join(root, "src", "out"))                          // a folder link out of the root
+	os.Symlink(outside, filepath.Join(root, "src", "out"))                            // a folder link out of the root
 	os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(root, "leak.txt")) // a file link out
 	os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "dangling"))
 	g := guardFor(t, root, DefaultConfig())
