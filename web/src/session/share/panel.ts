@@ -5,7 +5,7 @@ import { enhance } from '../../lib/select';
 import { type ShareGuest, ShareTransport } from '../../types/share';
 import { hostDialog } from '../card/remoteForm';
 import { cur } from '../card/session';
-import { approvalPicker, restoreApproval } from './approval';
+import { approvalPicker, forgetPickers, prunePickers } from './approval';
 import { invite, join, kick, leave, stopSharing, tryTailnet } from './connect';
 import { editsList, pendingCount } from './edits';
 import { handBack, handOff, hostCard } from './handoff';
@@ -36,6 +36,7 @@ export async function openShare() {
   dialog.addEventListener('close', () => {
     dialog = live = joinFlow = undefined;
     mode = '';
+    forgetPickers();
   });
   draw();
   dialog.showModal();
@@ -92,7 +93,6 @@ function idleForms() {
 async function start() {
   try {
     await post('share', { op: 'start' });
-    await restoreApproval();
   } catch (error) {
     toast(`Couldn’t start sharing: ${(error as Error).message}`);
   }
@@ -143,7 +143,7 @@ function hostForms() {
   );
   form.append(make('h3', '', 'Invite a teammate'), fields, flow);
   queueMicrotask(() => enhance(role));
-  return [form, approvalPicker()];
+  return [form];
 }
 
 async function makeInvite(name: string, role: string, flow: HTMLElement) {
@@ -185,6 +185,7 @@ function hostLive() {
   guests.append(make('h3', '', 'Guests'));
   const list = host.guests ?? [];
   if (!list.length) guests.append(make('p', 'share-empty', 'No one yet: make an invite code above.'));
+  prunePickers(list);
   list.forEach((guest, index) => guests.append(guestRow(guest, index, list)));
   if (host.active) guests.append(button('Take the work back', 'primary', () => void handBack()));
   const edits = make('section', 'share-section');
@@ -215,6 +216,7 @@ function guestRow(guest: ShareGuest, index: number, list: ShareGuest[]) {
   if (index > 0) tools.append(iconButton(ICON.up, 'Earlier in the handoff order', () => move(-1)));
   if (index < list.length - 1)
     tools.append(iconButton(ICON.up, 'Later in the handoff order', () => move(1), 'share-down'));
+  tools.append(approvalPicker(guest));
   if (guest.transport && !holds) tools.append(button('Hand off', '', () => askGoal(guest)));
   tools.append(button('Kick', '', () => void kick(guest.id)));
   row.append(about, tools);

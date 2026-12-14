@@ -40,6 +40,7 @@ type Guest struct {
 	Joined    int64  `json:"joined"`
 	Seen      int64  `json:"seen"`
 	Calls     int    `json:"calls"`
+	Approval  string `json:"approval"` // how this guest's edits are decided: ApproveAsk, ApproveAuto or ApproveAll
 
 	hash   [32]byte
 	events []Event
@@ -186,7 +187,7 @@ func (h *Host) Invite(name, role string) (Guest, string, error) {
 	}
 	token := randomHex(maxTokenBytes)
 	guest := &Guest{
-		ID: "g-" + randomHex(6), Name: name, Role: role, Joined: time.Now().Unix(),
+		ID: "g-" + randomHex(6), Name: name, Role: role, Joined: time.Now().Unix(), Approval: ApproveAsk,
 		hash: sha256.Sum256([]byte(token)), wake: make(chan struct{}, 1),
 	}
 	h.guests[guest.ID] = guest

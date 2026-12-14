@@ -33,6 +33,6 @@ func (h *Host) State() map[string]any {
 	return map[string]any{
 		"sharing": true, "name": h.Name, "guests": guests, "proposals": proposals, "active": h.active,
 		"roles": cfg.RoleNames(), "commands": commands, "checks": cfg.Checks, "sandbox": h.runner.Name(),
-		"tailnet": tailnet, "approval": h.approval, "reviewer": h.review != nil,
+		"tailnet": tailnet, "reviewer": h.review != nil,
 	}
 }

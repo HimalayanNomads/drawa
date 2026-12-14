@@ -202,7 +202,7 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			fail(400, errors.New("no agent called "+body.Backend))
 			return
 		}
-		if err := host.SetApproval(body.Mode, body.Backend); err != nil {
+		if err := host.SetApproval(body.Guest, body.Mode, body.Backend); err != nil {
 			fail(400, err)
 			return
 		}

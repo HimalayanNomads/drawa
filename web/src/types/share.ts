@@ -14,7 +14,7 @@ export enum EditState {
   Bounced = 'bounced',
 }
 
-/** How guests' edits are decided, like a card's permission mode. */
+/** How one guest's edits are decided, like a card's permission mode. */
 export enum ApprovalMode {
   Ask = 'ask',
   Auto = 'auto', // the host's own agent reviews each edit, writes the safe ones, leaves the rest for the host
@@ -44,6 +44,7 @@ export interface ShareGuest {
   joined: number;
   seen: number;
   calls: number;
+  approval: ApprovalMode; // how this guest's edits are decided
 }
 
 export interface EditCheck {
@@ -80,7 +81,6 @@ export interface HostState {
   checks?: string[];
   sandbox?: string; // '' when named commands can't run here
   tailnet?: string;
-  approval?: ApprovalMode;
   reviewer?: boolean; // an agent here can review edits (Auto)
 }
 

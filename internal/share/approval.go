@@ -2,11 +2,13 @@ package share
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
 
-// How the host decides on guests' edits, like a card's permission mode. Whatever the mode, an edit has already
+// How the host decides on a guest's edits, set per guest like a card's permission mode: one teammate's edits can be
+// written straight away while another's wait. Whatever the mode, an edit has already
 // passed the guard (role paths, the denylist, the write denylist) and the base hash before it gets here, and
 // approving re-checks both (Decide): a mode only changes who says yes.
 const (
@@ -41,38 +43,47 @@ const (
 var Reviewer func(backend, prompt, text string) (bool, string)
 
 type approvalState struct {
-	approval string // ApproveAsk, ApproveAuto or ApproveAll
-	backend  string // the agent that reviews in Auto ("": the first installed)
-	review   func(backend, prompt, text string) (bool, string)
-	reviews  chan struct{}
+	backend string // the agent that reviews in Auto ("": the first installed)
+	review  func(backend, prompt, text string) (bool, string)
+	reviews chan struct{}
 }
 
 func init() {
 	onNewHost = append(onNewHost, func(h *Host) {
-		h.approval, h.review, h.reviews = ApproveAsk, Reviewer, make(chan struct{}, maxReviews)
+		h.review, h.reviews = Reviewer, make(chan struct{}, maxReviews)
 	})
 }
 
-// SetApproval changes how edits proposed from now on are decided. Edits already waiting keep waiting for the host:
-// switching to Allow everything doesn't write what the host was still looking at.
-func (h *Host) SetApproval(mode, backend string) error {
+// SetApproval changes how one guest's edits proposed from now on are decided. Edits already waiting keep waiting for
+// the host: switching to Allow everything doesn't write what the host was still looking at.
+func (h *Host) SetApproval(guestID, mode, backend string) error {
 	switch mode {
 	case ApproveAsk, ApproveAuto, ApproveAll:
 	default:
 		return fmt.Errorf("unknown approval mode %q", mode)
 	}
 	h.mu.Lock()
-	h.approval, h.backend = mode, backend
+	guest := h.guests[guestID]
+	if guest == nil {
+		h.mu.Unlock()
+		return errors.New("no such guest")
+	}
+	guest.Approval, h.backend = mode, backend
+	name := guest.Name
 	h.changed()
 	h.mu.Unlock()
-	h.guard.Record(AuditEntry{Tool: "approval", Args: map[string]any{"mode": mode}, Result: "ok"})
+	h.guard.Record(AuditEntry{Guest: guestID, Name: name, Tool: "approval", Args: map[string]any{"mode": mode}, Result: "ok"})
 	return nil
 }
 
 // readyLocked runs when an edit starts waiting for a decision (its checks done, or none configured). Callers hold
 // h.mu.
 func (h *Host) readyLocked(p *Proposal) {
-	switch h.approval {
+	mode := ApproveAsk
+	if guest := h.guests[p.Guest]; guest != nil {
+		mode = guest.Approval
+	}
+	switch mode {
 	case ApproveAll:
 		go h.decide(p.ID, true, ByAll)
 	case ApproveAuto:

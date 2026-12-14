@@ -39,10 +39,10 @@ func fileIs(t *testing.T, root, want string) {
 func TestAllowEverythingWritesWithoutTheHost(t *testing.T) {
 	root := gitProject(t, map[string]string{"src/a.go": original, ".env": "SECRET=1\n"})
 	h := newHost(t, root)
-	if err := h.SetApproval(ApproveAll, ""); err != nil {
+	sam, token := invite(t, h, "Sam", "editor")
+	if err := h.SetApproval(sam.ID, ApproveAll, ""); err != nil {
 		t.Fatal(err)
 	}
-	_, token := invite(t, h, "Sam", "editor")
 	answer := propose(t, h, token, map[string]any{"path": "src/a.go", "diff": diffReturn("1", "2"), "baseHash": sha(original)})
 	if got := <-answer; !strings.Contains(got, "approved automatically and written") {
 		t.Fatalf("answer: %q", got)
@@ -53,7 +53,7 @@ func TestAllowEverythingWritesWithoutTheHost(t *testing.T) {
 	if !failed || strings.Contains(text, "approved") {
 		t.Fatalf(".env under Allow everything: %v %q", failed, text)
 	}
-	if err := h.SetApproval("yolo", ""); err == nil {
+	if err := h.SetApproval(sam.ID, "yolo", ""); err == nil {
 		t.Fatal("an unknown mode was accepted")
 	}
 }
@@ -66,8 +66,8 @@ func TestAutoWritesWhatTheReviewerCallsSafe(t *testing.T) {
 		asked.Store(prompt + "\n" + text)
 		return true, "```json\n{\"verdict\":\"approve\",\"reason\":\"returns a different constant\"}\n```"
 	}
-	h.SetApproval(ApproveAuto, "")
-	_, token := invite(t, h, "Sam", "editor")
+	sam, token := invite(t, h, "Sam", "editor")
+	h.SetApproval(sam.ID, ApproveAuto, "")
 	answer := propose(t, h, token, map[string]any{"path": "src/a.go", "diff": diffReturn("1", "2"), "baseHash": sha(original)})
 	if got := <-answer; !strings.Contains(got, "approved by the host's reviewer") {
 		t.Fatalf("answer: %q", got)
@@ -110,8 +110,8 @@ func TestAutoLeavesEverythingElseToTheHost(t *testing.T) {
 			root := gitProject(t, map[string]string{"src/a.go": original})
 			h := newHost(t, root)
 			h.review = func(string, string, string) (bool, string) { return test.ok, test.answer }
-			h.SetApproval(ApproveAuto, "")
-			_, token := invite(t, h, "Sam", "editor")
+			sam, token := invite(t, h, "Sam", "editor")
+			h.SetApproval(sam.ID, ApproveAuto, "")
 			answer := propose(t, h, token, map[string]any{"path": "src/a.go", "diff": diffReturn("1", "2"), "baseHash": sha(original)})
 			p := settled(t, h)
 			if p.State != StatePending || p.Review != test.want {
@@ -136,8 +136,8 @@ func TestAutoNeverReviewsAFailedCheck(t *testing.T) {
 		reviewed.Store(true)
 		return true, `{"verdict":"approve","reason":"fine"}`
 	}
-	h.SetApproval(ApproveAuto, "")
-	_, token := invite(t, h, "Sam", "editor")
+	sam, token := invite(t, h, "Sam", "editor")
+	h.SetApproval(sam.ID, ApproveAuto, "")
 	answer := propose(t, h, token, map[string]any{"path": "src/a.go", "diff": diffReturn("1", "2"), "baseHash": sha(original)})
 	defer func() { h.Stop(); <-answer }()
 	p := settled(t, h)
@@ -150,14 +150,40 @@ func TestAutoNeverReviewsAFailedCheck(t *testing.T) {
 func TestSwitchingModeLeavesWaitingEditsAlone(t *testing.T) {
 	root := gitProject(t, map[string]string{"src/a.go": original})
 	h := newHost(t, root)
-	_, token := invite(t, h, "Sam", "editor")
+	sam, token := invite(t, h, "Sam", "editor")
 	answer := propose(t, h, token, map[string]any{"path": "src/a.go", "diff": diffReturn("1", "2"), "baseHash": sha(original)})
 	defer func() { h.Stop(); <-answer }()
 	waitPending(t, h, 1)
-	h.SetApproval(ApproveAll, "")
+	h.SetApproval(sam.ID, ApproveAll, "")
 	time.Sleep(50 * time.Millisecond)
 	if len(h.Pending()) != 1 {
 		t.Fatal("switching to Allow everything wrote an edit the host was still looking at")
 	}
 	fileIs(t, root, original)
+}
+
+func TestApprovalIsPerGuest(t *testing.T) {
+	root := gitProject(t, map[string]string{"src/a.go": original, "src/b.go": original})
+	h := newHost(t, root)
+	ada, adaToken := invite(t, h, "Ada", "editor")
+	_, bobToken := invite(t, h, "Bob", "editor")
+	if err := h.SetApproval(ada.ID, ApproveAll, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.SetApproval("g-nobody", ApproveAll, ""); err == nil {
+		t.Fatal("a mode was set for a guest who isn't there")
+	}
+	if got := <-propose(t, h, adaToken, map[string]any{"path": "src/a.go", "diff": diffReturn("1", "2"), "baseHash": sha(original)}); !strings.Contains(got, "approved automatically") {
+		t.Fatalf("Ada (Allow everything): %q", got)
+	}
+	bobDiff := strings.ReplaceAll(diffReturn("1", "3"), "a.go", "b.go")
+	answer := propose(t, h, bobToken, map[string]any{"path": "src/b.go", "diff": bobDiff, "baseHash": sha(original)})
+	defer func() { h.Stop(); <-answer }()
+	pending := waitPending(t, h, 1)
+	if pending[0].GuestName != "Bob" {
+		t.Fatalf("waiting: %+v", pending[0])
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "src", "b.go")); string(data) != original {
+		t.Fatal("Bob's edit (Ask) was written without the host")
+	}
 }
