@@ -54,4 +54,6 @@ body:has(#conn:not([hidden]),.notices>.toast:not([hidden])) .launch-tip{display:
 .tour-foot .btn{height:30px}
 /* the parts it points at show even in the minimal interface, which hides the islands until you reach for them */
 [data-ui=minimal] body:has(.tour) :is(.island,#nav){opacity:1}
+/* desktop only (lib/tour.ts, the same conditions): elsewhere Settings › Help has no Tour row */
+@media not ((hover:hover) and (pointer:fine) and (min-width:761px)){#settings :is(label[for=tour-start],#tour-start){display:none}}
 body:has(.tour) #nav[data-state=quiet] #minimap{opacity:1;margin-top:0;pointer-events:auto} /* as the minimap, which folds away when the view is still */

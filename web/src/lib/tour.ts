@@ -1,6 +1,7 @@
 // The guided tour: a ring around one part of the page at a time and a card saying what it's for, with Back and Next.
 // It starts by itself on a first launch in this browser (main.ts asks `tourDue()`), and again from Settings › Help
-// or Ctrl+K. Nothing under it is blocked: the ring and its shade let presses through, so each part can be tried while
+// or Ctrl+K. Desktop only: a mouse or trackpad and a window wide enough for the desktop layout (its keys, hover
+// tooltips and minimap are what it teaches); elsewhere it never starts and its Settings row and command are left out. Nothing under it is blocked: the ring and its shade let presses through, so each part can be tried while
 // it's shown. The steps are lib/tourSteps.ts.
 import { $, button, iconButton, keepOnScreen, LUCIDE, make } from './dom';
 import { showHelp, tipText } from './help';
@@ -30,10 +31,14 @@ interface Open extends TourCard {
 }
 let open: Open | null = null;
 
-/** Should the tour start by itself: never taken or skipped in this browser. */
+// the same conditions hide its row in Settings (help.css): keep them in step
+const POINTER = '(hover: hover) and (pointer: fine)',
+  desktop = matchMedia(`${POINTER} and (min-width: 761px)`);
+
+/** Should the tour start by itself: on a desktop, never taken or skipped in this browser. */
 export const tourDue = () => {
   try {
-    return !localStorage.getItem(SEEN_KEY);
+    return desktop.matches && !localStorage.getItem(SEEN_KEY);
   } catch {
     return false; // storage blocked: it would start on every launch
   }
@@ -164,6 +169,7 @@ function makeCard(): TourCard {
 
 /** Start the tour from its first step (or go back to it, if it's already showing). */
 export function startTour() {
+  if (!desktop.matches) return;
   if (open) return show(open, 0);
   setSettingsOpen(false); // its Help tab starts it: the panel would cover the toolbar the tour points at
   const ring = make('div', 'tour-ring'),
@@ -183,7 +189,9 @@ export function startTour() {
   tour.frame = requestAnimationFrame(follow);
 }
 
-command({ label: 'Take the tour', group: 'Canvas', run: startTour });
+// a pointer doesn't change while the page is open, so a phone or tablet never lists it; a desktop window narrowed
+// below the layout still does, and starting it there does nothing
+if (matchMedia(POINTER).matches) command({ label: 'Take the tour', group: 'Canvas', run: startTour });
 // Esc ends it from anywhere, not only while its card has focus (after a click on the part it shows, say)
 command({ label: 'End the tour', group: 'Canvas', keys: ['Escape'], when: () => !!open, key: endTour });
 

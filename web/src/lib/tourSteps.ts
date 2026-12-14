@@ -1,5 +1,6 @@
 // What the guided tour (lib/tour.ts) shows, in order: the parts of the page a new user meets first, each with what
-// it's for and the key that reaches it. A step whose part isn't on screen still shows, in the middle of the page.
+// it's for and the key that reaches it. The tour runs on desktops only (lib/tour.ts), so steps can point at desktop
+// controls; a step whose part isn't on screen still shows, in the middle of the page.
 import type { TourStep } from '../types/tour';
 
 export const TOUR_STEPS: TourStep[] = [
@@ -51,7 +52,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     targets: ['#nav'],
     title: 'Map and zoom',
-    text: 'Zoom here, and `F` fits everything in view. On a wider screen the minimap above shows where everything is: click it to go there.',
+    text: 'The minimap shows where everything is: click it to go there. `F` fits everything in view.',
   },
   {
     targets: ['#btn-menu'],
