@@ -234,6 +234,7 @@ export async function copyText(text: string) {
   const focused = document.activeElement as HTMLElement | null,
     area = document.body.appendChild(make('textarea'));
   area.value = text;
+  area.readOnly = true; // phones don't flash the keyboard for it
   area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
   area.select();
   let copied = false;

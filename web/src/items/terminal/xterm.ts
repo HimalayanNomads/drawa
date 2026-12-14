@@ -139,9 +139,9 @@ export async function emulator(
     if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey) {
       if (event.code === 'KeyV') return false;
       if (event.code === 'KeyC') {
-        if (event.type === 'keydown' && term.hasSelection()) {
-          event.preventDefault(); // also keeps Chrome's Inspect shortcut out
-          void copyText(term.getSelection());
+        if (event.type === 'keydown') {
+          event.preventDefault(); // even with nothing selected: keeps Chrome's Inspect / Firefox's Inspector out
+          if (term.hasSelection()) void copyText(term.getSelection());
         }
         return false;
       }
@@ -156,19 +156,6 @@ export async function emulator(
   });
   normalKeys(term, normal);
   unzoomMouse(box);
-  // copy on select, as tmux and most Linux terminals do: letting go of a drag (or a double or triple click) puts the
-  // selection on the clipboard. Read on the window's mouseup, after xterm's document listener has settled the
-  // selection, so a drag that ends outside the terminal still copies.
-  box.addEventListener('mousedown', event => {
-    if (event.button !== 0) return;
-    addEventListener(
-      'mouseup',
-      () => {
-        if (term.hasSelection()) void copyText(term.getSelection());
-      },
-      { once: true },
-    );
-  });
   return { term, fit };
 }
 
