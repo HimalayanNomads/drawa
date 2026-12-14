@@ -1,4 +1,4 @@
-/* The ? sheet and the launch tip (lib/help.ts). */
+/* The ? sheet and the launch tip (lib/help.ts), and the guided tour (lib/tour.ts). */
 .keys-help{width:min(760px,calc(100vw - 24px));max-height:calc(100vh - 48px)}
 .keys-help[open]{display:flex;flex-direction:column}
 .kh-bar{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 12px;border-bottom:1px solid var(--line)}
@@ -37,3 +37,21 @@ body:has(#conn:not([hidden]),.notices>.toast:not([hidden])) .launch-tip{display:
 @media (min-width:821px){body.has-dock .launch-tip{left:calc((100vw - var(--dock-w,420px) - 24px) / 2)}}
 @media (hover:none){html:not([data-keys]) .launch-tip{display:none}} /* every tip is about keys: none on a touch screen until a hardware key is pressed (main.ts) */
 .kh-r .combo+.combo::before{content:"or";margin-right:8px;color:var(--muted);font-size:11px} /* alternatives, not one combo */
+
+/* the tour (lib/tour.ts): a ring round one part of the page, its spread shadow (no blur) shading the rest; the card
+   beside it. Neither takes presses: the ring lets them through to what it shows, the card is a small island */
+.tour-ring{position:fixed;z-index:var(--z-panel);pointer-events:none;border:2px solid var(--focus);border-radius:var(--r-box);
+  box-shadow:0 0 0 100vmax color-mix(in oklab,var(--backdrop) 70%,transparent);transition:left .25s var(--ease),top .25s var(--ease),width .25s var(--ease),height .25s var(--ease)}
+.tour-ring.none{border-color:transparent}
+.tour{z-index:var(--z-menu);width:min(340px,calc(100vw - 24px));padding:12px 12px 10px 16px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--bg);box-shadow:var(--shadow-lift);animation:enter .2s var(--ease)}
+.tour-head{display:flex;align-items:flex-start;gap:8px}
+.tour-title{flex:1;margin:4px 0 0;font-size:14px;font-weight:600;color:var(--ink)}
+.tour-head .icon{flex:none;margin:-4px -4px 0 0}
+.tour-text{margin:6px 0 12px;font-size:13px;line-height:1.55;color:var(--ink-2)}
+.tour-text kbd{display:inline-block;min-width:20px;margin:0 1px;padding:0 5px;border:0;border-radius:var(--r-tag);background:var(--code);color:var(--ink);font-size:11px;line-height:18px;text-align:center;vertical-align:1px}
+.tour-foot{display:flex;align-items:center;gap:6px}
+.tour-count{flex:1;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.tour-foot .btn{height:30px}
+/* the parts it points at show even in the minimal interface, which hides the islands until you reach for them */
+[data-ui=minimal] body:has(.tour) :is(.island,#nav){opacity:1}
+body:has(.tour) #nav[data-state=quiet] #minimap{opacity:1;margin-top:0;pointer-events:auto} /* as the minimap, which folds away when the view is still */

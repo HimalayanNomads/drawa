@@ -6,6 +6,7 @@ import { isDark, toggleTheme } from './lib/theme';
 import { type Prefs, setPrefs } from './lib/prefs';
 import './lib/uimode'; // full or minimal interface, from your settings file (lib/prefs.ts)
 import { setSettingsOpen } from './lib/settings'; // the Settings panel, opened from the ☰ menu
+import { startTour, tourDue } from './lib/tour'; // the guided tour: by itself on a first launch, again from Settings › Help
 import { symbolsOn } from './lib/symbols'; // code symbols for Ctrl+K and diffs; its Settings control asks the server whether ctags is there
 import './lib/tooltip'; // the app's own tooltips for every title="…"
 import './lib/update'; // checks GitHub for a newer release and offers to install it
@@ -367,7 +368,9 @@ pickImage.onchange = () => {
 // (lib/help.ts) do the teaching.
 const HINT_KEY = 'drawa:hint-seen',
   hint = $('#hint');
-if (localStorage.getItem(HINT_KEY)) hint.remove();
+// a browser that has seen the hint isn't new: the tour starts by itself only for people who've never used Drawa here
+const firstLaunch = !localStorage.getItem(HINT_KEY);
+if (!firstLaunch) hint.remove();
 /** Hide the empty-canvas hint once you start using the canvas; seen only if it was on screen (narrow screens, full
  *  view and a pinned sidebar hide it), so it comes back on a launch where it can be. */
 let tipWaits = false; // the launch tip waits for the hint: shown under it, it would count as seen unread
@@ -416,5 +419,10 @@ onReconnect(() => {
 loadTree();
 loadSessions();
 cur?.ta.focus({ preventScroll: true });
-if (hint.isConnected && !hint.classList.contains('gone') && hint.checkVisibility()) tipWaits = true;
+if (firstLaunch && tourDue()) {
+  // the tour covers what the hint and the launch tip would say, so neither shows under it
+  localStorage.setItem(HINT_KEY, '1');
+  hint.remove();
+  startTour();
+} else if (hint.isConnected && !hint.classList.contains('gone') && hint.checkVisibility()) tipWaits = true;
 else showTip();

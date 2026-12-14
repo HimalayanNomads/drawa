@@ -8,8 +8,8 @@ const ORDER = ['Canvas', 'Items', 'Windows', 'Selection', 'Draw', 'Message box']
 /** Key caps for one combo: "Shift+w" -> <kbd>Shift</kbd><kbd>W</kbd>; "Ctrl" shows as ⌘ on a Mac. */
 const caps = (combo: string) => keysOf(combo).map(k => make('kbd', '', k));
 
-/** Tip text with `backticked` keys drawn as key caps. */
-function tipText(p: HTMLElement, text: string) {
+/** Tip text with `backticked` keys drawn as key caps (the launch tips, the tour). */
+export function tipText(p: HTMLElement, text: string) {
   text.split('`').forEach((s, i) => {
     if (s) p.append(...(i % 2 ? caps(s) : [s]));
   });

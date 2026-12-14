@@ -1,0 +1,61 @@
+// What the guided tour (lib/tour.ts) shows, in order: the parts of the page a new user meets first, each with what
+// it's for and the key that reaches it. A step whose part isn't on screen still shows, in the middle of the page.
+import type { TourStep } from '../types/tour';
+
+export const TOUR_STEPS: TourStep[] = [
+  {
+    targets: [],
+    title: 'Welcome to Drawa',
+    text: 'A canvas around your coding agents. Each session is a card, and what it reads, edits and runs opens in windows beside it. Step through with `→` and `←`; `Esc` ends the tour.',
+  },
+  {
+    targets: ['.card.focus', '.card'],
+    title: 'A session',
+    text: 'Write to the agent in the box at the bottom of the card and send it. Its replies stream in here, and its questions and approvals wait for you in the card.',
+  },
+  {
+    targets: ['#btn-new'],
+    title: 'New session',
+    text: '`N` starts another agent, and `C` moves between your sessions.',
+  },
+  {
+    targets: ['#modes'],
+    title: 'Moving around',
+    text: 'Drag on empty canvas to select windows, or switch to Hand (`H`) to pan. Hold `Space` and drag to pan any time; `Ctrl`+scroll zooms.',
+  },
+  {
+    targets: ['#btn-draw'],
+    title: 'Draw',
+    text: '`D` lets you sketch on the canvas: pens, shapes, text, and arrows between windows. `Esc` stops drawing.',
+  },
+  {
+    targets: ['#btn-scratch'],
+    title: 'Scratchpads and terminals',
+    text: 'A scratchpad (`S`) is a Markdown window for notes, code, diagrams and callouts. The button beside it opens a shell in a window.',
+  },
+  {
+    targets: ['#btn-find'],
+    title: 'Find anything',
+    text: '`Ctrl+K` finds windows, project files and code symbols, and runs any action by name.',
+  },
+  {
+    targets: ['#btn-git'],
+    title: 'Git',
+    text: '`G` opens your changes: read the diffs, commit (the agent can draft the message) and push.',
+  },
+  {
+    targets: ['#btn-windows'],
+    title: 'Windows & Agents',
+    text: "Every card's windows and sub-agents in one list. Pick one to jump to it.",
+  },
+  {
+    targets: ['#nav'],
+    title: 'Map and zoom',
+    text: 'Zoom here, and `F` fits everything in view. On a wider screen the minimap above shows where everything is: click it to go there.',
+  },
+  {
+    targets: ['#btn-menu'],
+    title: 'The menu',
+    text: 'Past sessions to reopen (History), Files, Settings, and every shortcut (`?`). Take this tour again any time from Settings › Help.',
+  },
+];
