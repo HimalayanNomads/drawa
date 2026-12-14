@@ -156,7 +156,7 @@ const takeOver = () => void hostCard(TAKEOVER);
 onFeed('takeover', line => {
   if (line.auto) return takeOver();
   const asking = notice(
-    `${line.project || 'The host'} is handing you the work${line.goal ? `: ${line.goal}` : ''}. Your agent and account do it.`,
+    `${line.project || 'The host'} is handing you the work${line.goal ? `: ${String(line.goal).replace(/[.\s]+$/, '')}` : ''}. Your agent and account do it.`,
     button('Take it over', 'primary', () => {
       asking.remove();
       takeOver();
