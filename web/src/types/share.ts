@@ -14,6 +14,28 @@ export enum EditState {
   Bounced = 'bounced',
 }
 
+/** How guests' edits are decided, like a card's permission mode. */
+export enum ApprovalMode {
+  Ask = 'ask',
+  Auto = 'auto', // the host's own agent reviews each edit, writes the safe ones, leaves the rest for the host
+  All = 'all', // every edit is written once its checks have run
+}
+
+/** What the host's agent made of an edit, in Auto. */
+export enum ReviewState {
+  Running = 'reviewing',
+  Safe = 'safe',
+  Flagged = 'flagged',
+  Failed = 'failed',
+}
+
+/** Who approved an edit. */
+export enum ApprovedBy {
+  Host = 'host',
+  Reviewer = 'reviewer',
+  All = 'all',
+}
+
 export interface ShareGuest {
   id: string;
   name: string;
@@ -42,6 +64,9 @@ export interface ShareEdit {
   checks?: EditCheck[];
   created: number;
   decided?: number;
+  by?: ApprovedBy;
+  review?: ReviewState;
+  reviewNote?: string;
 }
 
 export interface HostState {
@@ -55,6 +80,8 @@ export interface HostState {
   checks?: string[];
   sandbox?: string; // '' when named commands can't run here
   tailnet?: string;
+  approval?: ApprovalMode;
+  reviewer?: boolean; // an agent here can review edits (Auto)
 }
 
 export interface GuestState {

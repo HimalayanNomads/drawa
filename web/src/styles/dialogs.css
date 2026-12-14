@@ -91,9 +91,9 @@ ul.share-error{padding-left:18px}
 .share-dialog .share-tools{justify-content:flex-start;gap:6px}
 .share-down svg{transform:rotate(180deg)}
 .share-section > .btn{margin-top:10px}
-.share-edits{display:grid;gap:8px}
+.share-edits{display:grid;grid-template-columns:minmax(0,1fr);gap:8px} /* a long diff line scrolls inside its edit, not past the dialog */
 .share-edit{border:1px solid var(--line);border-radius:var(--r-box);padding:6px 10px}
-.share-edit > summary{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;cursor:pointer;font-size:13px}
+.share-edit > summary{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;height:auto;min-height:30px;padding:6px 8px;box-sizing:border-box;cursor:pointer;font-size:13px}
 .share-edit[data-state=pending]{border-color:var(--accent)}
 .share-edit .diff{margin:8px 0;max-height:40vh;overflow:auto}
 .share-dialog .share-reason{margin:6px 0;color:var(--ink-2);font-size:12.5px}
@@ -106,3 +106,8 @@ ul.share-error{padding-left:18px}
 .share-btn{position:relative}
 .share-count:not(:empty){position:absolute;top:1px;right:1px;min-width:14px;padding:0 3px;background:var(--accent);color:var(--on-accent);font-size:10px;font-weight:600;line-height:14px;text-align:center}
 .share-live > .share-tools{margin-bottom:14px}
+/* how guests' edits are approved: Auto and Allow everything take the card permission modes' colors */
+.share-dialog .xsel[data-mode=all]{color:var(--danger)}
+.share-dialog .share-invite + .share-hint{margin:8px 0 0}
+.share-dialog .share-review{margin:6px 0;font-size:12.5px;color:var(--ink-2)}
+.share-review[data-review=flagged],.share-review[data-review=failed]{color:var(--warn)}

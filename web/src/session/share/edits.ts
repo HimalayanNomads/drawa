@@ -1,7 +1,7 @@
 import { post } from '../../lib/api';
 import { ago, button, make, toast } from '../../lib/dom';
 import { unified } from '../../panels/diff';
-import { EditState, type ShareEdit } from '../../types/share';
+import { ApprovedBy, EditState, ReviewState, type ShareEdit } from '../../types/share';
 import { refreshShare } from './state';
 
 // A guest's proposed edit, for the host to approve or reject. Nothing reaches the file until Approve; the server
@@ -14,6 +14,22 @@ const STATE_WORDS: Record<EditState, string> = {
   [EditState.Rejected]: 'rejected',
   [EditState.Bounced]: 'bounced',
 };
+
+const BY_WORDS: Record<ApprovedBy, string> = {
+  [ApprovedBy.Host]: 'approved',
+  [ApprovedBy.Reviewer]: 'approved by your agent',
+  [ApprovedBy.All]: 'approved automatically',
+};
+
+const REVIEW_WORDS: Record<ReviewState, string> = {
+  [ReviewState.Running]: 'Your agent is reviewing this edit…',
+  [ReviewState.Safe]: 'Your agent called it safe',
+  [ReviewState.Flagged]: 'Your agent wants you to look',
+  [ReviewState.Failed]: 'Your agent couldn’t review it',
+};
+
+const stateWords = (edit: ShareEdit) =>
+  edit.state === EditState.Approved && edit.by ? BY_WORDS[edit.by] : STATE_WORDS[edit.state];
 
 /** The edits list: pending ones first and open, decided ones folded underneath. */
 export function editsList(edits: ShareEdit[]) {
@@ -34,10 +50,20 @@ function editRow(edit: ShareEdit) {
   const summary = make('summary');
   summary.append(
     make('b', '', edit.path),
-    make('span', 'share-meta', `${edit.guestName} · ${STATE_WORDS[edit.state]} · ${ago(edit.created)}`),
+    make('span', 'share-meta', `${edit.guestName} · ${stateWords(edit)} · ${ago(edit.created)}`),
   );
   row.append(summary);
   if (edit.reason) row.append(make('p', 'share-reason', edit.reason));
+  if (edit.review) {
+    // the reviewer's reason is the host's own agent's words about the diff, shown as plain text
+    const review = make(
+      'p',
+      'share-review',
+      REVIEW_WORDS[edit.review] + (edit.reviewNote ? `: ${edit.reviewNote}` : ''),
+    );
+    review.dataset.review = edit.review;
+    row.append(review);
+  }
   for (const check of edit.checks ?? []) {
     const result = make('details', 'share-check');
     result.dataset.ok = String(check.ok);

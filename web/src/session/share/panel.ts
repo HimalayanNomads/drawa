@@ -5,6 +5,7 @@ import { enhance } from '../../lib/select';
 import { type ShareGuest, ShareTransport } from '../../types/share';
 import { hostDialog } from '../card/remoteForm';
 import { cur } from '../card/session';
+import { approvalPicker, restoreApproval } from './approval';
 import { invite, join, kick, leave, stopSharing, tryTailnet } from './connect';
 import { editsList, pendingCount } from './edits';
 import { handBack, handOff, hostCard } from './handoff';
@@ -91,6 +92,7 @@ function idleForms() {
 async function start() {
   try {
     await post('share', { op: 'start' });
+    await restoreApproval();
   } catch (error) {
     toast(`Couldn’t start sharing: ${(error as Error).message}`);
   }
@@ -141,7 +143,7 @@ function hostForms() {
   );
   form.append(make('h3', '', 'Invite a teammate'), fields, flow);
   queueMicrotask(() => enhance(role));
-  return [form];
+  return [form, approvalPicker()];
 }
 
 async function makeInvite(name: string, role: string, flow: HTMLElement) {
