@@ -8,7 +8,7 @@ import { ago, button, make, notice, project, toast, truncate, uuid } from '../..
 import { command } from '../../lib/keys';
 import { onOwner, ownsServer } from '../../lib/tabs';
 import type { Session } from '../../types/session';
-import { askPermission } from './notify';
+import { askPermission, browserNotify } from './notify';
 import { cards, cur, focus } from './session';
 
 interface HostRun {
@@ -356,18 +356,15 @@ function announceFinished(run: HostRun) {
   const dismiss = button('Dismiss', '', () => alert.remove());
   const heading = stateLabels[run.state];
   const alert = notice(`${heading} · ${run.title}`, show, dismiss);
-  if (nativeAlerts || !('Notification' in window) || Notification.permission !== 'granted') return;
-  try {
-    const notification = new Notification(heading, { body: run.title, tag: run.id, silent: false });
-    notification.onclick = () => {
-      window.focus();
+  if (nativeAlerts) return;
+  browserNotify('finished', heading, run.title, run.id, {
+    silent: false,
+    whenAway: false,
+    onClick: () => {
       alert.remove();
-      notification.close();
       openRun(run);
-    };
-  } catch {
-    // Some browsers only allow service workers to post system alerts.
-  }
+    },
+  });
 }
 
 async function refreshRuns() {
