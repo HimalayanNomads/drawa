@@ -1,5 +1,5 @@
-// The Settings panel (a row in the toolbar's ☰ menu): tabs for appearance and fonts, editor, terminal and notifications.
-// Each setting's module fills in its own controls (theme, uimode, symbols, fonts, sendkey, completion); this one
+// The Settings panel (a row in the toolbar's ☰ menu): tabs for appearance and fonts, editor, terminal, sessions and help.
+// Each setting's module fills in its own controls (theme, uimode, symbols, fonts, sendkey, completion, tour); this one
 // opens and closes the panel.
 import './completion';
 import { $ } from './dom';
