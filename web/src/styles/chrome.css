@@ -88,9 +88,11 @@
 #settings #canvas-tint+.seg button{flex:none;width:26px;height:26px;padding:3px;border-radius:var(--r-ctl);background:none}
 #settings #canvas-tint+.seg button.on{background:none;box-shadow:inset 0 0 0 2px var(--focus)}
 #settings #canvas-tint+.seg .tint-swatch{width:100%;height:100%}
+#settings section>.btn{justify-content:center;height:30px} /* Help's actions, as wide as the selects */
 #settings .preview{grid-column:1/-1;margin:0;font-size:12px;line-height:1.5;color:var(--muted)}
 #settings .preview{margin-top:-2px} /* the fonts as they look, under the Code select */
 #settings .preview code{font:11.5px var(--mono);color:var(--muted)}
+#settings:has(#set-help:not([hidden])) .saved{display:none} /* Help saves nothing */
 #settings .saved{display:flex;align-items:center;gap:6px;margin:0;padding-top:10px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted)}
 #settings .saved svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #settings :is(.saved,label small) code{font:11px var(--mono);padding:1px 4px;border-radius:var(--r-tag);background:var(--hover);color:var(--ink-2);white-space:nowrap}

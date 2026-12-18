@@ -55,6 +55,7 @@
     <button type="button" role="tab" id="set-tab-editor" aria-controls="set-editor" aria-selected="false" tabindex="-1">Editor</button>
     <button type="button" role="tab" id="set-tab-terminal" aria-controls="set-terminal" aria-selected="false" tabindex="-1">Terminal</button>
     <button type="button" role="tab" id="set-tab-notifications" aria-controls="set-notifications" aria-selected="false" tabindex="-1">Sessions</button>
+    <button type="button" role="tab" id="set-tab-help" aria-controls="set-help" aria-selected="false" tabindex="-1">Help</button>
   </div>
   <section id="set-appearance" role="tabpanel" aria-labelledby="set-tab-appearance" hidden>
     <label for="theme-mode">Theme</label>
@@ -103,6 +104,12 @@
     <select id="completion"></select>
     <label for="session-activity">Edits and commands<small>Hide leaves just the card: no Files or commands windows, and no arrows</small></label>
     <select id="session-activity"></select>
+  </section>
+  <section id="set-help" role="tabpanel" aria-labelledby="set-tab-help" hidden>
+    <label for="tour-start">Tour<small>A minute's walk around the canvas, one part at a time</small></label>
+    <button id="tour-start" type="button" class="btn">Take the tour</button>
+    <label for="help-keys">Keyboard shortcuts<small>Every key Drawa knows, with a filter</small></label>
+    <button id="help-keys" type="button" class="btn">Show shortcuts</button>
   </section>
 <p class="saved"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 7.75v.01"/></svg><span>Saved to <code>~/.drawa/config.json</code>, for every project</span></p>
 </div>
