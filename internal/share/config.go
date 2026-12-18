@@ -60,6 +60,15 @@ var BuiltinDeny = []string{".env*", "*.pem", "*.key", "secrets/", ".git/", ".dra
 // git hooks, direnv): a guest may read them but never propose changing them.
 var BuiltinWriteDeny = []string{".claude/", ".codex/", ".mcp.json", ".githooks/", ".husky/", ".vscode/", ".idea/", ".envrc", ".gitmodules", ".gitattributes"}
 
+// BuiltinAlwaysAsk are files a guest may propose changing, but only the host may approve: they steer every agent on
+// the project (CLAUDE.md, AGENTS.md), run in CI (.github/), or run code at install or build time. Auto review and
+// Allow everything leave edits to them waiting for the host.
+var BuiltinAlwaysAsk = []string{
+	"CLAUDE.md", "AGENTS.md", ".github/", "package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", "Makefile", "makefile",
+	"GNUmakefile", "go.mod", "pyproject.toml", "setup.py", "setup.cfg", "Cargo.toml", "build.rs", "justfile", "Justfile",
+	"Dockerfile", "docker-compose.yml", "compose.yaml",
+}
+
 var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // DefaultConfig is used while the project has no share.json: readers read everything not denied, editors may also

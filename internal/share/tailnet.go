@@ -96,7 +96,7 @@ func (h *Host) tailnetHandler(addr string) http.Handler {
 			return
 		}
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if _, err := h.Auth(token); err != nil {
+		if _, err := h.lookup(token, r.URL.Path == "/v1/hello"); err != nil {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
 			return
@@ -109,12 +109,12 @@ func (h *Host) tailnetHandler(addr string) http.Handler {
 		}
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/hello":
-			guest, err := h.Connected(token, "tailnet")
+			guest, token, err := h.Connected(token, "tailnet")
 			if err != nil {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"project": h.Name, "guest": guest.ID, "role": guest.Role})
+			writeJSON(w, http.StatusOK, map[string]any{"project": h.Name, "guest": guest.ID, "role": guest.Role, "token": token})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/call":
 			var body struct {
 				Tool string         `json:"tool"`

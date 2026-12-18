@@ -83,6 +83,10 @@ func (h *Host) readyLocked(p *Proposal) {
 	if guest := h.guests[p.Guest]; guest != nil {
 		mode = guest.Approval
 	}
+	if mode != ApproveAsk && matchAny(BuiltinAlwaysAsk, p.Path, true) {
+		p.Review, p.ReviewNote = ReviewFlagged, "it steers agents, CI or the build, so you decide it yourself"
+		return
+	}
 	switch mode {
 	case ApproveAll:
 		go h.decide(p.ID, true, ByAll)

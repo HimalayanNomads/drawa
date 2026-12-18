@@ -234,12 +234,13 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		if !needHost() {
 			return
 		}
-		guest, err := host.Connected(body.Token, "webrtc")
+		guest, token, err := host.Connected(body.Token, "webrtc")
 		if err != nil {
 			fail(401, err)
 			return
 		}
-		okay(map[string]any{"guest": guest.ID, "project": host.Name, "role": guest.Role})
+		// token: the page relays this guest's calls with it from now on; the invite code no longer works
+		okay(map[string]any{"guest": guest.ID, "project": host.Name, "role": guest.Role, "token": token})
 	case "call": // a WebRTC guest's tool call, relayed by this page: the answer streams back as NDJSON chunks
 		if !needHost() {
 			return

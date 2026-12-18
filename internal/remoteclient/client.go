@@ -53,7 +53,7 @@ func New(dir, address, token string, alert func(remotehost.Run)) (*Client, error
 	var transport http.RoundTripper // nil: the default, for https
 	if target.Scheme == "http" {
 		// no proxy: a proxy would carry the key past the address check
-		transport = &http.Transport{DialContext: tailnet.Dialer().DialContext}
+		transport = &http.Transport{DialContext: tailnet.DialContext}
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err

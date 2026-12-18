@@ -60,14 +60,21 @@ func TestShareOverRelay(t *testing.T) {
 	if status, body := sharePost(t, srv, map[string]any{"op": "hello", "token": strings.Repeat("0", 64)}); status != 401 {
 		t.Fatalf("hello with a made-up token: %d %s", status, body)
 	}
-	if status, _ := sharePost(t, srv, map[string]any{"op": "hello", "token": invite.Token}); status != 200 {
-		t.Fatal("hello with the invite's token refused")
+	status, body = sharePost(t, srv, map[string]any{"op": "hello", "token": invite.Token})
+	var hello struct{ Token string } // the page relays calls with this from now on: the invite code is spent
+	json.Unmarshal([]byte(body), &hello)
+	if status != 200 || len(hello.Token) != 64 || hello.Token == invite.Token {
+		t.Fatalf("hello with the invite's token: %d %s", status, body)
 	}
-	_, streamed := sharePost(t, srv, map[string]any{"op": "call", "token": invite.Token, "tool": "read_file", "args": map[string]any{"path": "a.txt"}})
+	if status, _ := sharePost(t, srv, map[string]any{"op": "hello", "token": invite.Token}); status != 401 {
+		t.Fatal("the invite code said hello twice")
+	}
+	token := hello.Token
+	_, streamed := sharePost(t, srv, map[string]any{"op": "call", "token": token, "tool": "read_file", "args": map[string]any{"path": "a.txt"}})
 	if !strings.Contains(streamed, "live text") || !strings.Contains(streamed, `"done":true`) {
 		t.Fatalf("relayed host call: %s", streamed)
 	}
-	_, streamed = sharePost(t, srv, map[string]any{"op": "call", "token": invite.Token, "tool": "read_file", "args": map[string]any{"path": ".env"}})
+	_, streamed = sharePost(t, srv, map[string]any{"op": "call", "token": token, "tool": "read_file", "args": map[string]any{"path": ".env"}})
 	if strings.Contains(streamed, "SECRET") || !strings.Contains(streamed, `"error":true`) {
 		t.Fatalf(".env through the relay: %s", streamed)
 	}
@@ -101,7 +108,7 @@ func TestShareOverRelay(t *testing.T) {
 				if json.Unmarshal([]byte(line), &relay); relay.Type != "relay" {
 					continue
 				}
-				_, streamed := sharePost(t, srv, map[string]any{"op": "call", "token": invite.Token, "tool": relay.Tool, "args": relay.Args})
+				_, streamed := sharePost(t, srv, map[string]any{"op": "call", "token": token, "tool": relay.Tool, "args": relay.Args})
 				var chunks []share.Chunk
 				for _, raw := range strings.Split(strings.TrimSpace(streamed), "\n") {
 					var chunk share.Chunk

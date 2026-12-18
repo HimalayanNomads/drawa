@@ -9,7 +9,7 @@ The person sharing is the **host**; everyone who joins is a **guest**.
 ## Quick start
 
 1. **Host:** Ctrl+K → *Multiplayer: share or join a project* → **Start sharing**. Type the guest's name, pick a role and press **Make invite code**.
-2. Send the invite code (`drawa-invite.…`) to the guest by any chat. It holds a one-time key for that guest: send it only to them.
+2. Send the invite code (`drawa-invite.…`) to the guest by any chat. It holds a one-time key for that guest: send it only to them. The code works for one connection, within 30 minutes; after that, make a new one.
 3. **Guest:** Ctrl+K → *Multiplayer* → paste the invite → **Join**. Send the reply code (`drawa-reply.…`) back.
 4. **Host:** paste the reply → **Connect**. The guest shows as connected under *Guests*.
 5. **Guest:** **New session on their project** opens a card whose agent uses the host's tools.
@@ -93,7 +93,7 @@ The WebRTC stack lives in the browser because Go's standard library has none and
 
 When the host is on a tailnet, sharing also listens on the host's first Tailscale address (100.64.0.0/10 or fd7a:115c:a1e0::/48) on a random port, and the invite includes it. The guest's **server** connects directly, server to server; no tab needs to stay open, and reloads don't matter. Traffic is encrypted by WireGuard.
 
-Setup: install Tailscale on both machines, sign in to the same tailnet, and make sure the tailnet's ACLs let the guest's machine reach the host's. Nothing to configure in Drawa. The listener checks the `Host` header against its own address, refuses requests with an `Origin`, and requires the guest's token as a bearer token. The guest's client dials only loopback or tailnet addresses and never uses a proxy (`internal/tailnet`).
+Setup: install Tailscale on both machines, sign in to the same tailnet, and make sure the tailnet's ACLs let the guest's machine reach the host's. Nothing to configure in Drawa. The listener checks the `Host` header against its own address, refuses requests with an `Origin`, and requires the guest's token as a bearer token. The guest's client dials only loopback or tailnet addresses and never uses a proxy (`internal/tailnet`). Since 100.64.0.0/10 is also carrier-grade NAT space, an IPv4 address there counts only on a Tailscale interface (`tailscale*`, or `utun*` on macOS): the host listens only on those, and the guest's connection to such an address must leave from one of them.
 
 ## `.drawa/share.json`
 
@@ -121,7 +121,7 @@ Optional. Without it, the roles are `reader` (read everything not denied) and `e
 - **`roles`**: `read` and `write` lists of patterns; `commands` limits which named commands the role may run (omitted: all of them); `perMinute` is the role's rate limit (default 120 tool calls a minute).
 - **`deny`** adds to the built-in denylist, which always wins over any role, matched case-insensitively: `.env*`, `*.pem`, `*.key`, `secrets/`, `.git/`, `.drawa/`. Writes are also always refused to files that configure tools which run code: `.claude/`, `.codex/`, `.mcp.json`, `.githooks/`, `.husky/`, `.vscode/`, `.idea/`, `.envrc`, `.gitmodules`, `.gitattributes`.
 - **`commands`**: name → `argv` (never a shell string), `timeoutSeconds` (default 300), `memoryMB` (default 2048), `write` (mount the project writable, for a build that writes output). Guests can only name them.
-- **`checks`**: commands run on a temporary copy of the project with a proposed edit applied, before it reaches your review. Their output shows beside the diff.
+- **`checks`**: commands run on a temporary copy of the project with a proposed edit applied, before it reaches your review. Their output shows beside the diff. A check runs the guest's proposed code before you've approved it (inside the sandbox, on a copy without denied files), so name only checks you'd run on an untrusted patch.
 - **`sandbox.readOnly`**: extra absolute folders mounted read-only for commands (a toolchain under your home folder).
 
 ## Edits
@@ -130,7 +130,7 @@ Optional. Without it, the roles are `reader` (read everything not denied) and `e
 
 1. **Stale base:** if the file changed since, the edit is refused at once; the guest re-reads and redoes it.
 2. The diff is applied to a copy (hunks may sit a few lines off; context must match), then `checks` run on a temp copy of the project.
-3. It shows under **Proposed edits** with the diff and check results. What happens next depends on that guest's setting (below).
+3. It shows under **Proposed edits** with the diff and check results. The diff you see is made again from the file as it will be written, not copied from the guest. What happens next depends on that guest's setting (below).
 4. On approval the hash is checked again and the file written atomically. **The first approved edit wins**: other pending edits of the same file on the same base are bounced, and their guests re-read.
 
 ### Who approves: per guest
@@ -142,6 +142,8 @@ Each guest's row has an **Edits** picker, so one teammate's edits can be written
 | **Ask me** | Each one waits for **Approve and write** or **Reject**. |
 | **Auto review** | Your own agent (your account, the same one-shot call that writes commit messages) reviews the diff. If it answers exactly `{"verdict":"approve",…}` the edit is written; any other answer (a flag, an error, an answer that doesn't parse) leaves it waiting for you with the agent's reason shown. The agent can say yes for you, never no. Edits whose checks failed or whose diff is over 64KB aren't reviewed; at most two reviews run at once. Each review costs tokens on your account, roughly doubling what an edit costs. |
 | **Allow everything** | Each one is written as soon as its checks have run; if a check failed, the guest's agent is told so in the answer. |
+
+In **Auto review** and **Allow everything**, edits to files that steer agents, CI or the build (`CLAUDE.md`, `AGENTS.md`, `.github/`, `package.json`, `Makefile`, `go.mod`, `pyproject.toml`, `Cargo.toml`, `Dockerfile` and the like, at any depth) still wait for you.
 
 In every setting the guard (role paths, the denylist, the write denylist) and the base-hash check run first and again on writing: a setting only changes who says yes. Each edit shows who approved it (you, your agent, or automatically), and the audit log records setting changes, reviews and approvals with `by`.
 
@@ -169,11 +171,11 @@ The reviewer gets the guest's diff on stdin between two lines holding a random b
 | A guest reads secrets | Built-in denylist (always wins), role allow-lists, case-insensitive matching; a denied file's name and hash never reach guests in change events; `git_diff` of a folder lists the changed files first and checks each one; denied files are hidden inside the command sandbox and left out of the copy checks run on |
 | Path tricks (`../`, absolute paths, symlinks out of the project, NUL, backslashes) | Every path is cleaned, then resolved through symlinks, and both forms are checked against the project root and the rules |
 | A guest writes something that runs code later (hooks, editor or agent config) | Built-in write denylist, in every approval setting; under **Ask me** every write needs the host's approval |
-| A guest's diff talks the host's reviewer into approving (Auto review) | The diff is data between a random boundary; only an exact `approve` verdict writes, anything else waits for the host; failed checks and big diffs are never auto-reviewed; the guard still applies |
+| A guest's diff talks the host's reviewer into approving (Auto review) | The reviewer and the host see a diff Drawa makes from the result, not the guest's; it is data between a random boundary; agent, CI and build files always wait for the host; only an exact `approve` verdict writes, anything else waits for the host; failed checks and big diffs are never auto-reviewed; the guard still applies |
 | Lost or racing edits | Base-hash check on proposal and again on approval; first approved edit wins, the rest bounce |
 | Arbitrary command execution | Only commands named in `share.json`, as argv, run in a sandbox: bubblewrap on Linux (`--unshare-all`, so no network; empty environment; only system folders and the project mounted, read-only unless `write`) or `sandbox-exec` on macOS (no network, no Apple Events, no programs or services that open or script other apps, no writes outside the project copy and the run's own temp folder, nothing under `/Users`, `/Volumes`, `/private/tmp` or the home folder readable but the project); in both, denied paths (`.env*`, `secrets/`, `.git/`, `.drawa/`…) are hidden, the write-denied ones stay read-only even with `write`, and anything a writable command creates that would run code later is removed after it; time and memory limits; the process group is killed at the limit. **With no sandbox installed, commands and checks are refused** rather than run bare |
 | A guest floods the host | Per-guest token-bucket rate limit; output caps per tool |
-| A stolen invite | 256-bit token per guest, compared by hash in constant time; **Kick** revokes one guest at once (their pending edits bounce) without ending the session; stopping sharing revokes everyone |
+| A stolen invite | 256-bit token per guest, compared by hash in constant time; the invite code is swapped for a new token at the first hello and expires unused after 30 minutes, so a code found later lets nobody in; the name `host` is kept for the host; **Kick** revokes one guest at once (their pending edits bounce) without ending the session; stopping sharing revokes everyone |
 | Guest output steering the host's agent | Guests send data only: diffs, command names, and note items. Note items are single plain lines; guests can't set the Goal; when a guest wrote the note last, the host's agent gets it prefixed with a warning to treat it as a report, not instructions. Prompts Drawa sends on handoff and hand-back are fixed text |
 | A malicious project shared by someone else | A project Drawa doesn't trust (a cloned URL you didn't approve) can't be shared, since its `share.json` would be attacker-written. A guest's card refuses to start without a live link |
 | Cross-site requests to either Drawa | Same checks as every Drawa endpoint (Host, Origin, JSON body, `Sec-Fetch-Site`); `/share-mcp/…` refuses any request with an `Origin` and needs the card's per-process token; `/api/share` is loopback-only under `--net` |

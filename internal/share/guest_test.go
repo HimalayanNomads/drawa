@@ -99,7 +99,8 @@ func TestGuestOverWebRTCRelay(t *testing.T) {
 	}
 	defer link.Leave()
 	// the pages: the guest's sends hello down the data channel, the host's checks it with its server
-	if _, err := h.Connected(link.Token(), "webrtc"); err != nil {
+	_, token, err = h.Connected(link.Token(), "webrtc") // the host's page relays calls with the token this returns
+	if err != nil {
 		t.Fatal(err)
 	}
 	link.UseWebRTC()

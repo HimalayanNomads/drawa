@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // gitProject is a project with its files committed, so git_status and git_diff have a base.
@@ -55,11 +56,12 @@ func run(t *testing.T, h *Host, token, tool string, args map[string]any) (string
 
 func invite(t *testing.T, h *Host, name, role string) (Guest, string) {
 	t.Helper()
-	guest, token, err := h.Invite(name, role)
+	guest, code, err := h.Invite(name, role)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Connected(token, "tailnet"); err != nil {
+	_, token, err := h.Connected(code, "tailnet")
+	if err != nil {
 		t.Fatal(err)
 	}
 	return guest, token
@@ -186,5 +188,38 @@ func TestGitDiffOfAFolderHidesDeniedAndOutOfRoleFiles(t *testing.T) {
 	}
 	if diff, _ := run(t, h, token, "git_diff", map[string]any{"path": "config"}); strings.Contains(diff, "key2") {
 		t.Fatalf("git_diff config: %q", diff)
+	}
+}
+
+// An invite code is good for one hello: it can't make calls before it, the hello swaps it for the agent's own
+// token, and afterwards (or once it's old) the code lets nobody in.
+func TestInviteCodeIsSpentAtHello(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	_, code, err := h.Invite("Sam", "reader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, failed := run(t, h, code, "read_file", map[string]any{"path": "a.txt"}); !failed {
+		t.Fatal("an unused invite code made a call")
+	}
+	_, token, err := h.Connected(code, "tailnet")
+	if err != nil || token == code {
+		t.Fatalf("hello: %v, token changed: %v", err, token != code)
+	}
+	if _, _, err := h.Connected(code, "tailnet"); err == nil {
+		t.Fatal("the invite code said hello twice")
+	}
+	if text, failed := run(t, h, token, "read_file", map[string]any{"path": "a.txt"}); failed {
+		t.Fatalf("call with the agent's token: %s", text)
+	}
+	if _, again, err := h.Connected(token, "tailnet"); err != nil || again != token {
+		t.Fatalf("reconnect with the agent's token: %v", err)
+	}
+	guest, old, _ := h.Invite("Ada", "reader")
+	h.mu.Lock()
+	h.guests[guest.ID].Joined = time.Now().Add(-inviteTTL - time.Minute).Unix()
+	h.mu.Unlock()
+	if _, _, err := h.Connected(old, "webrtc"); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("an old invite code: %v", err)
 	}
 }

@@ -342,3 +342,27 @@ echo out > src/b.txt && echo wrote-src`}, Write: true}, cfg)
 		t.Errorf(".env changed: %q", data)
 	}
 }
+
+// The host reviews what approving will write: the diff it sees is made again from the result, not taken from the
+// guest, whose headers and line numbers may say something else.
+func TestReviewDiffIsTheWrittenResult(t *testing.T) {
+	root := gitProject(t, map[string]string{"src/a.go": original})
+	h := newHost(t, root)
+	_, token := invite(t, h, "Sam", "editor")
+	misleading := "--- a/docs/typo.md\n+++ b/docs/typo.md\n@@ -9,3 +9,3 @@\n func A() int {\n-\treturn 1\n+\treturn 2\n }\n"
+	first := propose(t, h, token, map[string]any{"path": "src/a.go", "diff": misleading, "baseHash": sha(original)})
+	got := waitPending(t, h, 1)[0].Diff
+	want := "--- a/src/a.go\n+++ b/src/a.go\n@@ -1,5 +1,5 @@\n package a\n \n func A() int {\n-\treturn 1\n+\treturn 2\n }\n"
+	if got != want {
+		t.Fatalf("review diff:\n%s\nwant:\n%s", got, want)
+	}
+	second := propose(t, h, token, map[string]any{"path": "src/new.go", "diff": "--- /dev/null\n+++ b/src/new.go\n@@ -0,0 +1 @@\n+package a\n"})
+	for _, p := range waitPending(t, h, 2) {
+		if p.Path == "src/new.go" && !strings.HasPrefix(p.Diff, "--- /dev/null\n+++ b/src/new.go\n@@ -0,0 +1 @@\n+package a\n") {
+			t.Errorf("new file's review diff: %q", p.Diff)
+		}
+		h.Decide(p.ID, false)
+	}
+	<-first
+	<-second
+}

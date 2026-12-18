@@ -277,15 +277,24 @@ func (c *call) postHandoff(args map[string]any) error {
 	if !allowed {
 		return errors.New("only the agent the host handed the work to may update the handoff note")
 	}
-	n, err := h.post(args, c.guest.Name)
+	n, err := h.post(args, guestAuthor(c.guest.Name), false)
 	if err != nil {
 		return err
 	}
 	return c.say(fmt.Sprintf("handoff note updated: %d done, %d next, %d open questions\n", len(n.Done), len(n.Next), len(n.Questions)))
 }
 
-// post merges an update into the kept note and writes it.
-func (h *Host) post(args map[string]any, by string) (Note, error) {
+// guestAuthor is how the note names a guest who wrote it: never "host", which the host's agent reads as its own.
+func guestAuthor(name string) string {
+	if strings.EqualFold(strings.TrimSpace(name), "host") || name == "" {
+		return name + " (guest)"
+	}
+	return name
+}
+
+// post merges an update into the kept note and writes it. isHost comes from who is calling (the host's own agent
+// or a guest's tool call), never from a name: only the host sets the goal.
+func (h *Host) post(args map[string]any, by string, isHost bool) (Note, error) {
 	n := readNote(h.Root())
 	for key, into := range map[string]*[]string{"done": &n.Done, "next": &n.Next, "questions": &n.Questions} {
 		if list, ok := args[key].([]any); ok {
@@ -298,7 +307,7 @@ func (h *Host) post(args map[string]any, by string) (Note, error) {
 			*into = items
 		}
 	}
-	if by == "host" {
+	if isHost {
 		if goal, ok := args["goal"].(string); ok {
 			n.Goal = goal
 			h.mu.Lock()
@@ -393,9 +402,9 @@ func HostNote(root string, h *Host) string {
 // HostPost is the host's own agent updating the note (its canvas MCP post_handoff); it may set the goal too.
 func HostPost(root string, h *Host, args map[string]any) (Note, error) {
 	if h != nil {
-		return h.post(args, "host")
+		return h.post(args, "host", true)
 	}
 	scratch := &Host{guard: &Guard{root: root}, feed: NewFeed(nil), guests: map[string]*Guest{}}
 	scratch.proposals = map[string]*Proposal{}
-	return scratch.post(args, "host")
+	return scratch.post(args, "host", true)
 }

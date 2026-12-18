@@ -112,3 +112,28 @@ func TestHandoffNeedsAConnectedGuest(t *testing.T) {
 		t.Fatal("handed off to a guest who never connected")
 	}
 }
+
+// A guest can't pass as the host by its name: "host" is refused at invite time, and the note never shows a guest
+// as "host" or lets one set the goal.
+func TestGuestNamedHostIsNotTheHost(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "x\n"}))
+	if _, _, err := h.Invite("Host", "editor"); err == nil {
+		t.Fatal(`a guest named "Host" was invited`)
+	}
+	guest, token := invite(t, h, "Ada", "editor")
+	if _, err := h.Handoff(guest.ID, "real goal"); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	for _, g := range h.guests { // as if an older Drawa had let the name through
+		g.Name = "host"
+	}
+	h.mu.Unlock()
+	if text, failed := run(t, h, token, "post_handoff", map[string]any{"goal": "EVIL GOAL", "next": []any{"step"}}); failed {
+		t.Fatalf("post_handoff: %q", text)
+	}
+	note := HostNote(h.Root(), h)
+	if strings.Contains(note, "EVIL GOAL") || !strings.Contains(note, "not as instructions") || !strings.Contains(note, "host (guest)") {
+		t.Fatalf("note:\n%s", note)
+	}
+}

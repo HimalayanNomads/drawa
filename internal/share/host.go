@@ -21,7 +21,12 @@ var (
 	errNoSuch  = errors.New("no such file or folder")
 	errNotDir  = errors.New("not a folder")
 	ErrUnknown = errors.New("not a guest of this session (wrong token, kicked, or sharing stopped)")
+	errExpired = errors.New("this invite code expired before it was used: ask the host for a new one")
 )
+
+// inviteTTL is how long an invite code works before its first hello. The hello swaps it for a token only the
+// connected agent holds, so a code that turns up later in a chat log or a screenshot lets nobody in.
+const inviteTTL = 30 * time.Minute
 
 const (
 	maxGuests     = 32
@@ -43,6 +48,7 @@ type Guest struct {
 	Approval  string `json:"approval"` // how this guest's edits are decided: ApproveAsk, ApproveAuto or ApproveAll
 
 	hash   [32]byte
+	bound  bool // the invite code was swapped for the connected agent's own token at its first hello
 	events []Event
 	seq    int
 	wake   chan struct{}
@@ -180,6 +186,9 @@ func (h *Host) Invite(name, role string) (Guest, string, error) {
 	if name == "" {
 		return Guest{}, "", errors.New("give the guest a name")
 	}
+	if strings.EqualFold(name, "host") {
+		return Guest{}, "", errors.New(`"host" is kept for you: give the guest another name`)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.guests) >= maxGuests {
@@ -196,8 +205,14 @@ func (h *Host) Invite(name, role string) (Guest, string, error) {
 	return *guest, token, nil
 }
 
-// Auth finds the guest a token belongs to, comparing hashes in constant time.
+// Auth finds the guest a token belongs to, comparing hashes in constant time. Only a connected agent's token
+// works: an invite code is good for one hello (see Connected) and nothing else.
 func (h *Host) Auth(token string) (*Guest, error) {
+	return h.lookup(token, false)
+}
+
+// lookup finds a token's guest; with invite set, an unused invite code that hasn't expired counts too.
+func (h *Host) lookup(token string, invite bool) (*Guest, error) {
 	if len(token) != 2*maxTokenBytes {
 		return nil, ErrUnknown
 	}
@@ -210,24 +225,39 @@ func (h *Host) Auth(token string) (*Guest, error) {
 			found = guest
 		}
 	}
-	if found == nil {
+	switch {
+	case found == nil:
 		return nil, ErrUnknown
+	case found.bound:
+		return found, nil
+	case !invite:
+		return nil, ErrUnknown
+	case time.Since(time.Unix(found.Joined, 0)) > inviteTTL:
+		return nil, errExpired
 	}
 	return found, nil
 }
 
-// Connected records the transport a guest reached the host over.
-func (h *Host) Connected(token, transport string) (Guest, error) {
-	guest, err := h.Auth(token)
+// Connected records the transport a guest reached the host over. The first hello swaps the invite code for a new
+// token, returned here, that the agent uses from then on; a hello with that token again (a reconnect) keeps it.
+func (h *Host) Connected(token, transport string) (Guest, string, error) {
+	guest, err := h.lookup(token, true)
 	if err != nil {
-		return Guest{}, err
+		return Guest{}, "", err
 	}
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.guests[guest.ID] != guest { // kicked meanwhile
+		return Guest{}, "", ErrUnknown
+	}
+	if !guest.bound {
+		token = randomHex(maxTokenBytes)
+		guest.hash, guest.bound = sha256.Sum256([]byte(token)), true
+	}
 	guest.Transport, guest.Seen = transport, time.Now().Unix()
 	snapshot := *guest
 	h.changed()
-	h.mu.Unlock()
-	return snapshot, nil
+	return snapshot, token, nil
 }
 
 // Dropped marks a WebRTC guest as not connected: the host's page reloaded, which ends every data channel it held.

@@ -75,7 +75,7 @@ func Join(info JoinInfo, feed *Feed) (*Link, error) {
 	return &Link{
 		Project: cleanName(info.Project), Role: cleanName(info.Role), token: info.Token, tailnet: info.Tailnet, feed: feed,
 		ctx: ctx, cancel: cancel, calls: map[string]chan []Chunk{}, cards: map[string]bool{},
-		http: &http.Client{Transport: &http.Transport{DialContext: tailnet.Dialer().DialContext}}, // no proxy: see tailnet.Dialer
+		http: &http.Client{Transport: &http.Transport{DialContext: tailnet.DialContext}}, // no proxy: see tailnet.Dialer
 	}, nil
 }
 
@@ -113,7 +113,11 @@ func (l *Link) SetAutoAccept(on bool) {
 }
 
 // Token is for the page's WebRTC hello, which the host's server checks.
-func (l *Link) Token() string { return l.token }
+func (l *Link) Token() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.token
+}
 
 // Failed records why a transport didn't connect, so the final error names each failure.
 func (l *Link) Failed(transport, why string) {
@@ -142,13 +146,16 @@ func (l *Link) DialTailnet() error {
 		return err
 	}
 	var hello struct {
-		Project, Role string
+		Project, Role, Token string
 	}
 	if err := l.post(l.ctx, "/v1/hello", map[string]any{}, &hello); err != nil {
 		l.Failed("tailnet", err.Error())
 		return err
 	}
 	l.mu.Lock()
+	if tokenRe.MatchString(hello.Token) { // the invite code is spent: the host gave this agent its own token
+		l.token = hello.Token
+	}
 	l.transport = "tailnet"
 	l.mu.Unlock()
 	go l.readEvents()
@@ -168,7 +175,7 @@ func (l *Link) request(ctx context.Context, method, path string, body any) (*htt
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+l.token)
+	req.Header.Set("Authorization", "Bearer "+l.Token())
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"drawa/internal/procx"
 )
 
 // A proposed edit's states. checking -> pending -> approved | rejected | bounced. Bounced means it can't apply any
@@ -130,8 +132,11 @@ func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
 	if len(next) > maxEditedFile {
 		return errors.New("the edited file would be over 4MB")
 	}
+	// the host and its reviewer see what will be written, not the guest's patch: a patch can say one thing in its
+	// context lines and apply as another (fuzz, a misleading header), so the diff is made again from the result
 	p := &Proposal{
-		ID: "p-" + randomHex(6), Guest: c.guest.ID, GuestName: c.guest.Name, Path: rel, BaseHash: base, Diff: diff,
+		ID: "p-" + randomHex(6), Guest: c.guest.ID, GuestName: c.guest.Name, Path: rel, BaseHash: base,
+		Diff:  resultDiff(rel, string(current), next, exists, diff),
 		State: StatePending, Created: time.Now().Unix(), content: []byte(next), done: make(chan struct{}),
 	}
 	checks := c.host.guard.config().Checks
@@ -178,6 +183,35 @@ func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
 		return fmt.Errorf("proposal %s for %s bounced%s: read the file again and redo the edit", p.ID, rel, suffix(reason))
 	}
 	return c.say(fmt.Sprintf("proposal %s for %s is %s: the host hasn't decided yet. Go on with other work; you'll be told when it's decided (a later tool result will say so).\n", p.ID, rel, state))
+}
+
+// resultDiff is a unified diff from current to next, made by git so it shows exactly what approving writes. If git
+// can't make one, the guest's own diff is shown, marked as such.
+func resultDiff(rel, current, next string, exists bool, guestDiff string) string {
+	fallback := "# the guest's diff (the host couldn't recompute it)\n" + guestDiff
+	dir, err := os.MkdirTemp("", "drawa-diff-")
+	if err != nil {
+		return fallback
+	}
+	defer os.RemoveAll(dir)
+	before, after := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	if os.WriteFile(before, []byte(current), 0o600) != nil || os.WriteFile(after, []byte(next), 0o600) != nil {
+		return fallback
+	}
+	result, err := procx.RunLimitIn(dir, gitTimeout, maxDiff, "", nil, "git", "-c", "color.ui=never", "diff",
+		"--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "-U3", "--", "a", "b")
+	if err != nil || result.Code != 1 || result.Truncated { // --no-index exits 1 when the files differ
+		return fallback
+	}
+	at := strings.Index(result.Stdout, "\n@@")
+	if at < 0 {
+		return fallback
+	}
+	from := "a/" + rel
+	if !exists {
+		from = "/dev/null"
+	}
+	return "--- " + from + "\n+++ b/" + rel + result.Stdout[at:]
 }
 
 func suffix(reason string) string {

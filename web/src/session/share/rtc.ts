@@ -82,13 +82,16 @@ export async function offerFor(guest: string, token: string, events: PeerEvents)
       return;
     }
     if (frame.hello !== undefined) {
-      // the guest proves it holds this invite's token; the server says whether it's (still) a guest
-      const answer = await post('share', { op: 'hello', token: frame.hello }).catch(() => null);
-      if (!answer || frame.hello !== peer.token) {
-        sendFrame(channel, { refused: 'The host didn’t accept this invite (it may have been revoked).' });
+      // the guest proves it holds this invite's code; the server says whether it's (still) a guest and swaps the
+      // code for a token only this page holds, so the code is spent
+      const fresh = frame.hello === peer.token && !peer.ready;
+      const answer = fresh ? await post('share', { op: 'hello', token: frame.hello }).catch(() => null) : null;
+      if (!answer || typeof answer.token !== 'string') {
+        sendFrame(channel, { refused: 'The host didn’t accept this invite (it may have expired or been revoked).' });
         pc.close();
         return;
       }
+      peer.token = answer.token;
       peer.ready = true;
       sendFrame(channel, { welcome: { project: answer.project, role: answer.role } });
       events.ready();
