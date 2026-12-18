@@ -1,0 +1,211 @@
+// Package share is multiplayer: other people's coding agents work on this project from their own machines through a
+// tool server that runs here, so every read sees the live files and nothing is synced. The host side (Host) serves
+// the tools behind one Guard; the guest side (Link) gives a guest's own agent those tools over MCP and carries the
+// calls to the host over a WebRTC data channel (relayed by the two pages) or straight over a tailnet.
+// See docs/multiplayer.md for the architecture and the threat model.
+package share
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// ConfigFile is the host's sharing rules, relative to the project root. Guests can never read or write .drawa/.
+const ConfigFile = ".drawa/share.json"
+
+// Role is what a guest with that role may touch. Paths are globs (see Match) relative to the project root.
+type Role struct {
+	Read      []string `json:"read"`
+	Write     []string `json:"write"`
+	Commands  []string `json:"commands,omitempty"`  // named commands it may run; nil: every one in Config.Commands
+	PerMinute int      `json:"perMinute,omitempty"` // tool calls a minute; 0: DefaultPerMinute
+}
+
+// Command is a named command a guest may run: its argv, never free text, in the sandbox (sandbox.go).
+type Command struct {
+	Argv     []string `json:"argv"`
+	Timeout  int      `json:"timeoutSeconds,omitempty"` // 0: 300
+	MemoryMB int      `json:"memoryMB,omitempty"`       // 0: 2048
+	Write    bool     `json:"write,omitempty"`          // the project is mounted writable (a build that writes dist/)
+}
+
+type Config struct {
+	Roles    map[string]Role    `json:"roles"`
+	Deny     []string           `json:"deny"`     // added to BuiltinDeny, never replacing it
+	Commands map[string]Command `json:"commands"` // name -> command
+	Checks   []string           `json:"checks"`   // command names run on a proposed edit before the host sees it
+	Sandbox  struct {
+		ReadOnly []string `json:"readOnly"` // extra absolute folders mounted read-only (a toolchain under $HOME)
+	} `json:"sandbox"`
+}
+
+const (
+	DefaultPerMinute = 120
+	maxPerMinute     = 6000
+	defaultTimeout   = 300
+	maxTimeout       = 3600
+	defaultMemoryMB  = 2048
+)
+
+// BuiltinDeny always wins, for reads and writes, whatever share.json says: secrets, git internals (hooks run code)
+// and Drawa's own folder (share.json itself, the audit log; the handoff note goes through get_handoff/post_handoff).
+var BuiltinDeny = []string{".env*", "*.pem", "*.key", "secrets/", ".git/", ".drawa/"}
+
+// BuiltinWriteDeny are files that make a tool run code on the host later (agent hooks, MCP servers, editor tasks,
+// git hooks, direnv): a guest may read them but never propose changing them.
+var BuiltinWriteDeny = []string{".claude/", ".codex/", ".mcp.json", ".githooks/", ".husky/", ".vscode/", ".idea/", ".envrc", ".gitmodules", ".gitattributes"}
+
+// BuiltinAlwaysAsk are files a guest may propose changing, but only the host may approve: they steer every agent on
+// the project (CLAUDE.md, AGENTS.md), run in CI (.github/), or run code at install or build time. Auto review and
+// Allow everything leave edits to them waiting for the host.
+var BuiltinAlwaysAsk = []string{
+	"CLAUDE.md", "AGENTS.md", ".github/", "package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", "Makefile", "makefile",
+	"GNUmakefile", "go.mod", "pyproject.toml", "setup.py", "setup.cfg", "Cargo.toml", "build.rs", "justfile", "Justfile",
+	"Dockerfile", "docker-compose.yml", "compose.yaml",
+}
+
+var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// DefaultConfig is used while the project has no share.json: readers read everything not denied, editors may also
+// propose edits to it, and no command can run.
+func DefaultConfig() *Config {
+	return &Config{
+		Roles: map[string]Role{
+			"reader": {Read: []string{"**"}},
+			"editor": {Read: []string{"**"}, Write: []string{"**"}},
+		},
+		Commands: map[string]Command{},
+	}
+}
+
+// LoadConfig reads root's share.json (none: DefaultConfig). A file that doesn't parse or check is an error: sharing
+// doesn't start on rules the host didn't mean.
+func LoadConfig(root string) (*Config, error) {
+	raw, err := os.ReadFile(filepath.Join(root, ConfigFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return DefaultConfig(), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	cfg := &Config{}
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.DisallowUnknownFields() // a misspelled "deny" must not silently share a secret
+	if err := decoder.Decode(cfg); err != nil {
+		return nil, fmt.Errorf("%s: %w", ConfigFile, err)
+	}
+	if err := cfg.check(); err != nil {
+		return nil, fmt.Errorf("%s: %w", ConfigFile, err)
+	}
+	return cfg, nil
+}
+
+func (cfg *Config) check() error {
+	if len(cfg.Roles) == 0 {
+		return errors.New("needs at least one role")
+	}
+	if cfg.Commands == nil {
+		cfg.Commands = map[string]Command{}
+	}
+	for name, role := range cfg.Roles {
+		if !nameRe.MatchString(name) {
+			return fmt.Errorf("role name %q: use a-z, 0-9, - and _", name)
+		}
+		if role.PerMinute < 0 || role.PerMinute > maxPerMinute {
+			return fmt.Errorf("role %s: perMinute must be 0 to %d", name, maxPerMinute)
+		}
+		for _, pattern := range append(append([]string{}, role.Read...), role.Write...) {
+			if err := checkPattern(pattern); err != nil {
+				return fmt.Errorf("role %s: %w", name, err)
+			}
+		}
+		for _, command := range role.Commands {
+			if _, ok := cfg.Commands[command]; !ok {
+				return fmt.Errorf("role %s: no command named %q", name, command)
+			}
+		}
+	}
+	for _, pattern := range cfg.Deny {
+		if err := checkPattern(pattern); err != nil {
+			return fmt.Errorf("deny: %w", err)
+		}
+	}
+	for name, command := range cfg.Commands {
+		if !nameRe.MatchString(name) {
+			return fmt.Errorf("command name %q: use a-z, 0-9, - and _", name)
+		}
+		if len(command.Argv) == 0 || command.Argv[0] == "" {
+			return fmt.Errorf("command %s: argv is empty", name)
+		}
+		if command.Timeout < 0 || command.Timeout > maxTimeout || command.MemoryMB < 0 {
+			return fmt.Errorf("command %s: timeoutSeconds must be 0 to %d and memoryMB positive", name, maxTimeout)
+		}
+	}
+	for _, check := range cfg.Checks {
+		if _, ok := cfg.Commands[check]; !ok {
+			return fmt.Errorf("checks: no command named %q", check)
+		}
+	}
+	for _, dir := range cfg.Sandbox.ReadOnly {
+		if !filepath.IsAbs(expandHome(dir)) {
+			return fmt.Errorf("sandbox.readOnly: %q is not an absolute path", dir)
+		}
+	}
+	return nil
+}
+
+func checkPattern(pattern string) error {
+	if strings.TrimSpace(pattern) == "" || strings.ContainsRune(pattern, 0) {
+		return errors.New("empty path pattern")
+	}
+	for _, part := range strings.Split(strings.Trim(pattern, "/"), "/") {
+		if part == ".." {
+			return fmt.Errorf("pattern %q climbs out with ..", pattern)
+		}
+	}
+	return nil
+}
+
+func (cfg *Config) role(name string) (Role, bool) {
+	role, ok := cfg.Roles[name]
+	if ok && role.PerMinute == 0 {
+		role.PerMinute = DefaultPerMinute
+	}
+	return role, ok
+}
+
+// RoleNames is the roles a host can invite with, sorted.
+func (cfg *Config) RoleNames() []string {
+	names := make([]string, 0, len(cfg.Roles))
+	for name := range cfg.Roles {
+		names = append(names, name)
+	}
+	sortStrings(names)
+	return names
+}
+
+func (role Role) mayRun(name string) bool {
+	if role.Commands == nil {
+		return true
+	}
+	for _, command := range role.Commands {
+		if command == name {
+			return true
+		}
+	}
+	return false
+}
+
+func expandHome(p string) string {
+	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, rest)
+		}
+	}
+	return p
+}

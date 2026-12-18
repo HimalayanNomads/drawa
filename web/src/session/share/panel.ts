@@ -1,0 +1,317 @@
+import { post } from '../../lib/api';
+import { ago, button, copyButton, ICON, iconButton, LUCIDE, make, toast } from '../../lib/dom';
+import { command } from '../../lib/keys';
+import { enhance } from '../../lib/select';
+import { type ShareGuest, ShareTransport } from '../../types/share';
+import { hostDialog } from '../card/remoteForm';
+import { cur } from '../card/session';
+import { approvalPicker, forgetPickers, prunePickers } from './approval';
+import { invite, join, kick, leave, stopSharing, tryTailnet } from './connect';
+import { editsList, pendingCount } from './edits';
+import { handBack, handOff, hostCard } from './handoff';
+import { hosting, joined, onShareChange, refreshShare, shareState } from './state';
+
+// The Multiplayer panel: start sharing and invite guests, or join someone's project. Its live part (guests,
+// edits, connection state) redraws from the share state; forms and codes being exchanged stay put meanwhile.
+
+let dialog: HTMLDialogElement | undefined;
+let live: HTMLElement | undefined;
+let mode = '';
+let toolbarButton: HTMLButtonElement | undefined;
+let toolbarCount: HTMLElement | undefined;
+// the reply code a guest sends back: it must outlive the panel turning from "join" to "joined" while it waits
+let joinFlow: HTMLElement | undefined;
+
+const TRANSPORT_WORDS: Record<ShareTransport, string> = {
+  [ShareTransport.None]: 'invited, not connected',
+  [ShareTransport.WebRTC]: 'direct (WebRTC)',
+  [ShareTransport.Tailnet]: 'Tailscale',
+};
+
+export async function openShare() {
+  await refreshShare();
+  if (!shareState) return;
+  dialog?.close();
+  dialog = hostDialog('Multiplayer', 'share-dialog');
+  dialog.addEventListener('close', () => {
+    dialog = live = joinFlow = undefined;
+    mode = '';
+    forgetPickers();
+  });
+  draw();
+  dialog.showModal();
+}
+
+function draw() {
+  if (!dialog || !shareState) return;
+  const now = hosting() ? 'host' : joined() ? 'guest' : 'idle';
+  if (now !== mode) {
+    mode = now;
+    dialog.querySelectorAll(':scope > :not(h2)').forEach(child => child.remove());
+    live = make('div', 'share-live');
+    const forms = now === 'host' ? hostForms() : now === 'guest' ? (joinFlow ? [joinFlow] : []) : idleForms();
+    dialog.append(...forms, live);
+    const actions = make('div', 'row');
+    if (now === 'host') actions.append(button('Stop sharing', '', () => void stopSharing()));
+    if (now === 'guest') actions.append(button('Leave', '', () => void leave()));
+    actions.append(button('Close', '', () => dialog?.close()));
+    dialog.append(actions);
+  }
+  if (shareState.guest?.transport) joinFlow?.replaceChildren(); // connected: the reply code did its job
+  live!.replaceChildren(...(now === 'host' ? hostLive() : now === 'guest' ? guestLive() : []));
+}
+
+/* ---------- before sharing or joining ---------- */
+
+function idleForms() {
+  const share = make('section', 'share-section');
+  share.append(
+    make('h3', '', 'Share this project'),
+    make(
+      'p',
+      'share-hint',
+      'Teammates’ agents work on your files through your Drawa: reads, searches and git, edits you approve, and ' +
+        'commands named in .drawa/share.json. Nothing syncs and no server holds your code.',
+    ),
+  );
+  if (shareState?.trusted) share.append(button('Start sharing', 'primary', () => void start()));
+  else
+    share.append(
+      make('p', 'share-error', 'Only a project you trust can be shared: its share.json sets what guests may do.'),
+    );
+  const joining = make('section', 'share-section');
+  const pasted = make('textarea', 'share-code');
+  pasted.rows = 3;
+  pasted.placeholder = 'Paste the invite code (drawa-invite.…)';
+  joinFlow = make('div', 'share-flow');
+  const flow = joinFlow;
+  const go = button('Join', 'primary', () => void joinFrom(pasted.value, flow));
+  joining.append(make('h3', '', 'Join a shared project'), pasted, go, flow);
+  return [share, joining];
+}
+
+async function start() {
+  try {
+    await post('share', { op: 'start' });
+  } catch (error) {
+    toast(`Couldn’t start sharing: ${(error as Error).message}`);
+  }
+  await refreshShare();
+}
+
+async function joinFrom(pasted: string, flow: HTMLElement) {
+  try {
+    await join(pasted, code =>
+      showCode(flow, code, 'Send this reply code back to the host. It connects once they paste it.'),
+    );
+  } catch (error) {
+    toast(`Couldn’t join: ${(error as Error).message}`);
+  }
+}
+
+/** A code to send to the other person, with a copy button. */
+function showCode(flow: HTMLElement, code: string, hint: string) {
+  const box = make('textarea', 'share-code');
+  box.readOnly = true;
+  box.rows = 3;
+  box.value = code;
+  const row = make('div', 'row');
+  row.append(
+    copyButton(() => code, 'Copy code'),
+    make('span', 'share-hint', hint),
+  );
+  flow.replaceChildren(row, box);
+  return flow;
+}
+
+/* ---------- hosting ---------- */
+
+function hostForms() {
+  const form = make('section', 'share-section');
+  const name = make('input');
+  name.placeholder = 'Their name';
+  name.maxLength = 40;
+  const role = make('select');
+  for (const each of shareState?.host.roles ?? []) role.append(new Option(each, each));
+  role.value = (shareState?.host.roles ?? []).includes('editor') ? 'editor' : role.value;
+  const flow = make('div', 'share-flow');
+  const fields = make('div', 'row share-invite');
+  fields.append(
+    name,
+    role,
+    button('Make invite code', 'primary', () => void makeInvite(name.value, role.value, flow)),
+  );
+  form.append(make('h3', '', 'Invite a teammate'), fields, flow);
+  queueMicrotask(() => enhance(role));
+  return [form];
+}
+
+async function makeInvite(name: string, role: string, flow: HTMLElement) {
+  if (!name.trim()) return toast('Give the guest a name: it’s how their edits and calls are labelled.');
+  const reply = make('textarea', 'share-code');
+  reply.rows = 3;
+  reply.placeholder = 'Paste their reply code (drawa-reply.…)';
+  try {
+    await invite(name, role, {
+      show: code => {
+        showCode(flow, code, 'Send this to them by any chat. It holds a one-time key: send it only to them.');
+        flow.append(reply);
+      },
+      ask: () =>
+        new Promise(resolve => {
+          flow.append(button('Connect', 'primary', () => resolve(reply.value)));
+        }),
+    });
+    flow.replaceChildren(
+      make('p', 'share-hint', `Reply accepted: ${name} shows as connected below once the link is up.`),
+    );
+  } catch (error) {
+    flow.replaceChildren(make('p', 'share-error', `Invite failed: ${(error as Error).message}`));
+  }
+  await refreshShare();
+}
+
+function hostLive() {
+  const host = shareState!.host;
+  const facts = make('p', 'share-hint');
+  facts.textContent = [
+    `Sharing ${host.name}.`,
+    host.tailnet ? `Tailscale address ${host.tailnet}.` : 'Not on a tailnet: direct connections only.',
+    host.sandbox
+      ? `Named commands run in ${host.sandbox}.`
+      : 'No sandbox found (bubblewrap or sandbox-exec): named commands and checks are off.',
+  ].join(' ');
+  const guests = make('section', 'share-section');
+  guests.append(make('h3', '', 'Guests'));
+  const list = host.guests ?? [];
+  if (!list.length) guests.append(make('p', 'share-empty', 'No one yet: make an invite code above.'));
+  prunePickers(list);
+  list.forEach((guest, index) => guests.append(guestRow(guest, index, list)));
+  if (host.active) guests.append(button('Take the work back', 'primary', () => void handBack()));
+  const edits = make('section', 'share-section');
+  edits.append(make('h3', '', 'Proposed edits'), editsList(host.proposals ?? []));
+  return [facts, guests, edits];
+}
+
+function guestRow(guest: ShareGuest, index: number, list: ShareGuest[]) {
+  const row = make('div', 'share-guest');
+  row.dataset.state = guest.transport ? 'connected' : 'invited';
+  const holds = shareState?.host.active === guest.id;
+  const about = make('div', 'share-about');
+  about.append(
+    make('b', '', guest.name),
+    make(
+      'span',
+      'share-meta',
+      `${guest.role} · ${TRANSPORT_WORDS[guest.transport]} · ${guest.calls} calls${guest.seen ? ` · seen ${ago(guest.seen)}` : ''}${holds ? ' · has the work' : ''}`,
+    ),
+  );
+  const move = (by: number) => {
+    const ids = list.map(each => each.id);
+    ids.splice(index, 1);
+    ids.splice(index + by, 0, guest.id);
+    void post('share', { op: 'order', guests: ids }).then(refreshShare);
+  };
+  const tools = make('div', 'row share-tools');
+  if (index > 0) tools.append(iconButton(ICON.up, 'Earlier in the handoff order', () => move(-1)));
+  if (index < list.length - 1)
+    tools.append(iconButton(ICON.up, 'Later in the handoff order', () => move(1), 'share-down'));
+  tools.append(approvalPicker(guest));
+  if (guest.transport && !holds) tools.append(button('Hand off', '', () => askGoal(guest)));
+  tools.append(button('Kick', '', () => void kick(guest.id)));
+  row.append(about, tools);
+  return row;
+}
+
+/** Hand off from the panel: the goal goes in the note's Goal section, which the guest's agent reads first. */
+function askGoal(guest: ShareGuest) {
+  const ask = hostDialog(`Hand off to ${guest.name}`, 'share-goal');
+  const goal = make('textarea', 'share-code');
+  goal.rows = 4;
+  goal.maxLength = 2000;
+  goal.value = cur?.title && cur.title !== 'New session' ? cur.title : '';
+  goal.placeholder = 'The task, and any rules for it (leave empty to keep the note’s goal)';
+  const actions = make('div', 'row');
+  actions.append(
+    button('Cancel', '', () => ask.close()),
+    button('Hand off', 'primary', () => {
+      ask.close();
+      void handOff(cur && !cur.shared ? cur : undefined, guest, goal.value);
+    }),
+  );
+  ask.append(
+    make(
+      'p',
+      '',
+      `${guest.name}’s agent runs on their machine and account, reads .drawa/handoff.md first and works through your approvals.`,
+    ),
+    goal,
+    actions,
+  );
+  ask.showModal();
+}
+
+/* ---------- joined ---------- */
+
+function guestLive() {
+  const guest = shareState!.guest!;
+  const facts = make('p', 'share-hint');
+  facts.textContent = guest.transport
+    ? `Joined ${guest.project} as ${guest.role}, over ${TRANSPORT_WORDS[guest.transport]}.`
+    : guest.failures?.length
+      ? `Not connected to ${guest.project}. Leave, then join with a new invite code from the host.`
+      : `Joining ${guest.project} as ${guest.role}…`;
+  const parts: HTMLElement[] = [facts];
+  if (guest.failures?.length) {
+    const failures = make('ul', 'share-error');
+    for (const failure of guest.failures) failures.append(make('li', '', failure));
+    parts.push(make('p', 'share-error', 'What failed:'), failures);
+  }
+  const auto = make('label', 'share-check-row');
+  const box = make('input');
+  box.type = 'checkbox';
+  box.checked = guest.autoAccept;
+  box.onchange = () => void post('share', { op: 'auto', on: box.checked }).then(refreshShare);
+  auto.append(box, 'Take over automatically when the host hands work to me');
+  parts.push(auto);
+  const actions = make('div', 'row share-tools');
+  if (guest.transport)
+    actions.append(
+      button('New session on their project', 'primary', () => {
+        dialog?.close(); // the new card is what they came for
+        void hostCard();
+      }),
+    );
+  else if (guest.tailnet) actions.append(button('Try Tailscale now', '', () => void tryTailnet()));
+  if (actions.childElementCount) parts.push(actions);
+  if (guest.holding) parts.push(make('p', 'share-hint', 'You hold the host’s work right now.'));
+  return parts;
+}
+
+/* ---------- toolbar and commands ---------- */
+
+/** The toolbar button: shown while sharing or joined, with the count of edits waiting for you. */
+export function startShare(toolbarTail: HTMLElement) {
+  toolbarButton = make('button', 'btn share-btn');
+  toolbarButton.innerHTML = LUCIDE.users;
+  toolbarButton.title = 'Multiplayer: guests, handoffs and proposed edits';
+  toolbarButton.setAttribute('aria-label', 'Multiplayer');
+  toolbarButton.onclick = () => void openShare();
+  toolbarCount = toolbarButton.appendChild(make('span', 'share-count'));
+  toolbarButton.hidden = true;
+  toolbarTail.append(toolbarButton);
+  void refreshShare();
+}
+
+onShareChange(() => {
+  draw();
+  if (!toolbarButton) return;
+  toolbarButton.hidden = !hosting() && !joined();
+  const waiting = pendingCount(shareState?.host.proposals);
+  toolbarCount!.textContent = waiting ? String(waiting) : '';
+  toolbarButton.title = waiting
+    ? `Multiplayer: ${waiting} proposed edit${waiting > 1 ? 's' : ''} waiting for you`
+    : 'Multiplayer: guests, handoffs and proposed edits';
+});
+
+command({ label: 'Multiplayer: share or join a project', group: 'Windows', run: () => void openShare() });

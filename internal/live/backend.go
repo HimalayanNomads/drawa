@@ -13,7 +13,14 @@ type Spec struct {
 	Cid, Sid, Mode, Model string
 	Effort                string // the reasoning effort: Claude's config.Efforts, else one the model lists in its meta "efforts"
 	MCPURL                string // the card's canvas MCP endpoint (it carries the card's token): never put it in argv
+	// ShareURL: the card works on another person's project through Drawa multiplayer (internal/share): its agent gets
+	// that host's tools as the MCP server drawa_host, and is kept off local file tools where its CLI allows. It carries
+	// the card's token too, so the same rule applies. "": a normal card.
+	ShareURL string
 }
+
+// ShareCard reports whether a card works on a host's project (multiplayer's guest side sets it; nil: never).
+var ShareCard func(cid string) bool
 
 // Answer is the page's reply to an ask (a tool approval or questions), normalized from /api/respond.
 type Answer struct {

@@ -1,0 +1,488 @@
+package share
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+)
+
+var (
+	errNoSuch  = errors.New("no such file or folder")
+	errNotDir  = errors.New("not a folder")
+	ErrUnknown = errors.New("not a guest of this session (wrong token, kicked, or sharing stopped)")
+	errExpired = errors.New("this invite code expired before it was used: ask the host for a new one")
+)
+
+// inviteTTL is how long an invite code works before its first hello. The hello swaps it for a token only the
+// connected agent holds, so a code that turns up later in a chat log or a screenshot lets nobody in.
+const inviteTTL = 30 * time.Minute
+
+const (
+	maxGuests     = 32
+	maxEvents     = 500 // a guest's undelivered events kept; older ones are dropped (re-reading is always safe)
+	maxGuestName  = 40
+	maxTokenBytes = 32
+)
+
+// Guest is one invited person. Their agent authenticates every call with the token from their invite code; only
+// its hash is kept.
+type Guest struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Role      string `json:"role"`
+	Transport string `json:"transport"` // "": invited, not connected yet; "webrtc" or "tailnet"
+	Joined    int64  `json:"joined"`
+	Seen      int64  `json:"seen"`
+	Calls     int    `json:"calls"`
+	Approval  string `json:"approval"` // how this guest's edits are decided: ApproveAsk, ApproveAuto or ApproveAll
+
+	hash   [32]byte
+	bound  bool // the invite code was swapped for the connected agent's own token at its first hello
+	events []Event
+	seq    int
+	wake   chan struct{}
+}
+
+// Event is something a guest should know about, delivered in order with a sequence number. Its text fields are
+// what the host's Drawa wrote, never another guest's words.
+type Event struct {
+	Seq      int    `json:"seq"`
+	Type     string `json:"type"` // file_changed, proposal, takeover, release, kicked
+	Path     string `json:"path,omitempty"`
+	Hash     string `json:"hash,omitempty"` // file_changed: the new sha256 ("" when the file was deleted)
+	Proposal string `json:"proposal,omitempty"`
+	State    string `json:"state,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Goal     string `json:"goal,omitempty"` // takeover: the task, as the host set it
+}
+
+// Host is a sharing session: started when the host starts sharing, stopped (every guest revoked) when they stop.
+type Host struct {
+	guard   *Guard
+	Name    string // the project's folder name, shown to guests
+	feed    *Feed  // lines for the host's own page: state changes, and events for guests on WebRTC
+	stopped chan struct{}
+
+	mu       sync.Mutex
+	guests   map[string]*Guest
+	order    []string // guest ids in the order the host wants handoffs offered
+	cfgStamp time.Time
+	dirs     dirCache
+
+	// each part's own state, kept in its file
+	watchState    // watch.go
+	proposalState // proposals.go
+	approvalState // approval.go
+	commandState  // sandbox.go
+	handoffState  // handoff.go
+	listenState   // tailnet.go
+}
+
+// Each part of a sharing session hooks in from its own file: what it sets up on a new Host, and what it does when a
+// guest is removed (under h.mu).
+var (
+	onNewHost []func(*Host)
+	onKick    []func(h *Host, guest string)
+	onStop    []func(*Host) // after every guest is revoked, outside h.mu
+)
+
+// NewHost starts sharing root. The audit log goes to .drawa/audit.jsonl in the project.
+func NewHost(root string, feed *Feed) (*Host, error) {
+	cfg, err := LoadConfig(root)
+	if err != nil {
+		return nil, err
+	}
+	guard, err := NewGuard(root, cfg, filepath.Join(root, ".drawa", "audit.jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	if feed == nil {
+		feed = NewFeed(nil)
+	}
+	h := &Host{guard: guard, Name: filepath.Base(guard.Root()), feed: feed, stopped: make(chan struct{}), guests: map[string]*Guest{}}
+	for _, setUp := range onNewHost {
+		setUp(h)
+	}
+	if info, err := os.Stat(filepath.Join(guard.Root(), ConfigFile)); err == nil {
+		h.cfgStamp = info.ModTime()
+	}
+	ignoreAudit(guard.Root())
+	return h, nil
+}
+
+// ignoreAudit keeps the audit log out of git: a .drawa/.gitignore naming it, unless one exists already.
+func ignoreAudit(root string) {
+	dir := filepath.Join(root, ".drawa")
+	if _, err := os.Stat(filepath.Join(dir, ".gitignore")); err == nil {
+		return
+	}
+	if os.MkdirAll(dir, 0o755) == nil {
+		os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("audit.jsonl\n"), 0o644)
+	}
+}
+
+// Stop ends sharing: every guest is told, then forgotten; their tokens stop working at once.
+func (h *Host) Stop() {
+	h.mu.Lock()
+	select {
+	case <-h.stopped:
+		h.mu.Unlock()
+		return
+	default:
+	}
+	close(h.stopped)
+	for _, guest := range h.guests {
+		h.pushLocked(guest, Event{Type: "kicked", Reason: "The host stopped sharing."})
+	}
+	h.guests = map[string]*Guest{}
+	h.mu.Unlock()
+	for _, also := range onStop {
+		also(h)
+	}
+	h.feed.Push(map[string]any{"type": "state"})
+}
+
+func (h *Host) Root() string { return h.guard.Root() }
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+var guestIDRe = regexp.MustCompile(`^g-[0-9a-f]{12}$`)
+
+// cleanName keeps a guest's display name to plain printable text: it is shown in the host's UI and audit log.
+func cleanName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) && r != '<' && r != '>' {
+			return r
+		}
+		return -1
+	}, strings.TrimSpace(name))
+	return limitText(name, maxGuestName)
+}
+
+// Invite makes a guest with a role and returns it with its token (the only time the token exists in clear).
+func (h *Host) Invite(name, role string) (Guest, string, error) {
+	h.reloadConfig()
+	if _, ok := h.guard.config().role(role); !ok {
+		return Guest{}, "", fmt.Errorf("no role %q in %s", role, ConfigFile)
+	}
+	name = cleanName(name)
+	if name == "" {
+		return Guest{}, "", errors.New("give the guest a name")
+	}
+	if strings.EqualFold(name, "host") {
+		return Guest{}, "", errors.New(`"host" is kept for you: give the guest another name`)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.guests) >= maxGuests {
+		return Guest{}, "", fmt.Errorf("at most %d guests", maxGuests)
+	}
+	token := randomHex(maxTokenBytes)
+	guest := &Guest{
+		ID: "g-" + randomHex(6), Name: name, Role: role, Joined: time.Now().Unix(), Approval: ApproveAsk,
+		hash: sha256.Sum256([]byte(token)), wake: make(chan struct{}, 1),
+	}
+	h.guests[guest.ID] = guest
+	h.order = append(h.order, guest.ID)
+	h.changed()
+	return *guest, token, nil
+}
+
+// Auth finds the guest a token belongs to, comparing hashes in constant time. Only a connected agent's token
+// works: an invite code is good for one hello (see Connected) and nothing else.
+func (h *Host) Auth(token string) (*Guest, error) {
+	return h.lookup(token, false)
+}
+
+// lookup finds a token's guest; with invite set, an unused invite code that hasn't expired counts too.
+func (h *Host) lookup(token string, invite bool) (*Guest, error) {
+	if len(token) != 2*maxTokenBytes {
+		return nil, ErrUnknown
+	}
+	sum := sha256.Sum256([]byte(token))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var found *Guest
+	for _, guest := range h.guests {
+		if subtle.ConstantTimeCompare(sum[:], guest.hash[:]) == 1 {
+			found = guest
+		}
+	}
+	switch {
+	case found == nil:
+		return nil, ErrUnknown
+	case found.bound:
+		return found, nil
+	case !invite:
+		return nil, ErrUnknown
+	case time.Since(time.Unix(found.Joined, 0)) > inviteTTL:
+		return nil, errExpired
+	}
+	return found, nil
+}
+
+// Connected records the transport a guest reached the host over. The first hello swaps the invite code for a new
+// token, returned here, that the agent uses from then on; a hello with that token again (a reconnect) keeps it.
+func (h *Host) Connected(token, transport string) (Guest, string, error) {
+	guest, err := h.lookup(token, true)
+	if err != nil {
+		return Guest{}, "", err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.guests[guest.ID] != guest { // kicked meanwhile
+		return Guest{}, "", ErrUnknown
+	}
+	if !guest.bound {
+		token = randomHex(maxTokenBytes)
+		guest.hash, guest.bound = sha256.Sum256([]byte(token)), true
+	}
+	guest.Transport, guest.Seen = transport, time.Now().Unix()
+	snapshot := *guest
+	h.changed()
+	return snapshot, token, nil
+}
+
+// Dropped marks a WebRTC guest as not connected: the host's page reloaded, which ends every data channel it held.
+// The guest stays invited; reconnecting needs a new invite and reply, as copy-paste signaling has no other way back.
+func (h *Host) Dropped(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if guest := h.guests[id]; guest != nil && guest.Transport == "webrtc" {
+		guest.Transport = ""
+		h.changed()
+	}
+}
+
+// Kick ends one guest: their token stops working now, their pending edits are bounced, and the session goes on.
+func (h *Host) Kick(id string) error {
+	h.mu.Lock()
+	guest := h.guests[id]
+	if guest == nil {
+		h.mu.Unlock()
+		return ErrUnknown
+	}
+	h.pushLocked(guest, Event{Type: "kicked", Reason: "The host ended your access."})
+	delete(h.guests, id)
+	h.order = removeString(h.order, id)
+	for _, also := range onKick {
+		also(h, id)
+	}
+	h.changed()
+	h.mu.Unlock()
+	h.guard.Forget(id)
+	h.guard.Record(AuditEntry{Guest: id, Name: guest.Name, Tool: "kick", Result: "ok"})
+	return nil
+}
+
+func removeString(list []string, s string) []string {
+	out := list[:0]
+	for _, item := range list {
+		if item != s {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// SetOrder is the default order guests are offered a handoff in.
+func (h *Host) SetOrder(ids []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var order []string
+	for _, id := range ids {
+		if h.guests[id] != nil {
+			order = append(order, id)
+		}
+	}
+	for _, id := range h.order { // anyone left out keeps their place at the end
+		if !contains(order, id) && h.guests[id] != nil {
+			order = append(order, id)
+		}
+	}
+	h.order = order
+	h.changed()
+}
+
+func contains(list []string, s string) bool {
+	for _, item := range list {
+		if item == s {
+			return true
+		}
+	}
+	return false
+}
+
+// changed tells the host's page to fetch the state again. Callers hold h.mu.
+func (h *Host) changed() { h.feed.Push(map[string]any{"type": "state"}) }
+
+// reloadConfig picks up share.json edits. One that doesn't parse keeps the rules already in force.
+func (h *Host) reloadConfig() {
+	info, err := os.Stat(filepath.Join(h.Root(), ConfigFile))
+	var stamp time.Time
+	if err == nil {
+		stamp = info.ModTime()
+	}
+	h.mu.Lock()
+	same := stamp.Equal(h.cfgStamp)
+	h.cfgStamp = stamp
+	h.mu.Unlock()
+	if same {
+		return
+	}
+	if cfg, err := LoadConfig(h.Root()); err == nil {
+		h.guard.SetConfig(cfg)
+	} else {
+		fmt.Fprintf(os.Stderr, "Drawa share: %v (keeping the rules already in force)\n", err)
+	}
+}
+
+/* ---------- events to guests ---------- */
+
+// pushLocked queues an event for one guest. Callers hold h.mu. Guests on WebRTC get it through the host's page,
+// which forwards the feed's "deliver" lines down their data channel; guests on the tailnet read it from Events.
+func (h *Host) pushLocked(guest *Guest, event Event) {
+	guest.seq++
+	event.Seq = guest.seq
+	guest.events = append(guest.events, event)
+	if len(guest.events) > maxEvents {
+		guest.events = guest.events[len(guest.events)-maxEvents:]
+	}
+	select {
+	case guest.wake <- struct{}{}:
+	default:
+	}
+	h.feed.Push(map[string]any{"type": "deliver", "guest": guest.ID, "event": event})
+}
+
+// broadcast sends an event to every guest.
+func (h *Host) broadcast(event Event) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, guest := range h.guests {
+		h.pushLocked(guest, event)
+	}
+}
+
+// Events waits (up to wait) for a guest's events after seq.
+func (h *Host) Events(ctx context.Context, token string, after int, wait time.Duration) ([]Event, error) {
+	guest, err := h.Auth(token)
+	if err != nil {
+		return nil, err
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		h.mu.Lock()
+		if h.guests[guest.ID] != guest { // kicked: its last event says so
+			h.mu.Unlock()
+			return []Event{{Type: "kicked", Reason: "The host ended your access."}}, nil
+		}
+		guest.Seen = time.Now().Unix()
+		var out []Event
+		for _, event := range guest.events {
+			if event.Seq > after {
+				out = append(out, event)
+			}
+		}
+		// what the guest has seen can go
+		kept := guest.events[:0]
+		for _, event := range guest.events {
+			if event.Seq > after {
+				kept = append(kept, event)
+			}
+		}
+		guest.events = kept
+		h.mu.Unlock()
+		if len(out) > 0 {
+			return out, nil
+		}
+		select {
+		case <-guest.wake:
+		case <-timer.C:
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-h.stopped:
+			return []Event{{Type: "kicked", Reason: "The host stopped sharing."}}, nil
+		}
+	}
+}
+
+/* ---------- calls ---------- */
+
+// Call runs one tool for the guest holding token, behind the guard: authenticate, rate-limit, run, audit. emit gets
+// the answer's chunks; the last has Done set. A tool error is an answer too (Error set), not a Go error.
+func (h *Host) Call(ctx context.Context, token, tool string, args map[string]any, emit func(Chunk) error) {
+	if args == nil {
+		args = map[string]any{}
+	}
+	guest, err := h.Auth(token)
+	if err != nil {
+		emit(Chunk{Text: err.Error(), Error: true, Done: true})
+		return
+	}
+	h.reloadConfig()
+	cfg := h.guard.config()
+	role, ok := cfg.role(guest.Role)
+	entry := AuditEntry{Guest: guest.ID, Name: guest.Name, Tool: tool, Args: args}
+	fail := func(err error) {
+		entry.Result = err.Error()
+		h.guard.Record(entry)
+		emit(Chunk{Text: err.Error(), Error: true, Done: true})
+	}
+	if !ok {
+		fail(fmt.Errorf("the role %q is no longer in %s", guest.Role, ConfigFile))
+		return
+	}
+	if !h.guard.Allow(guest.ID, role.PerMinute) {
+		fail(ErrRateLimited)
+		return
+	}
+	h.mu.Lock()
+	guest.Seen = time.Now().Unix()
+	guest.Calls++
+	h.mu.Unlock()
+	c := &call{host: h, guest: guest, role: role, emit: emit}
+	run, known := tools[tool]
+	if !known {
+		fail(fmt.Errorf("no tool %q", tool))
+		return
+	}
+	if err := run(ctx, c, args); err != nil {
+		entry.Bytes = c.bytes
+		fail(err)
+		return
+	}
+	entry.Bytes, entry.Result = c.bytes, "ok"
+	h.guard.Record(entry)
+	emit(Chunk{Done: true})
+}
+
+type toolFunc func(context.Context, *call, map[string]any) error
+
+// tools is every tool a guest can call, by name; each file adds its own.
+var tools = map[string]toolFunc{
+	"read_file":  func(_ context.Context, c *call, a map[string]any) error { return c.readFile(a) },
+	"list_dir":   func(_ context.Context, c *call, a map[string]any) error { return c.listDir(a) },
+	"grep":       func(_ context.Context, c *call, a map[string]any) error { return c.grep(a) },
+	"git_status": func(_ context.Context, c *call, a map[string]any) error { return c.gitStatus(a) },
+	"git_diff":   func(_ context.Context, c *call, a map[string]any) error { return c.gitDiff(a) },
+}

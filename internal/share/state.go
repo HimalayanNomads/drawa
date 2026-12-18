@@ -1,0 +1,38 @@
+package share
+
+import "sort"
+
+/* ---------- what the host's page shows ---------- */
+
+// State is everything the host's Multiplayer panel shows.
+func (h *Host) State() map[string]any {
+	h.reloadConfig()
+	cfg := h.guard.config()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	guests := []Guest{}
+	for _, id := range h.order {
+		if guest := h.guests[id]; guest != nil {
+			guests = append(guests, *guest)
+		}
+	}
+	proposals := []Proposal{}
+	for _, p := range h.proposals {
+		proposals = append(proposals, p.public())
+	}
+	sort.Slice(proposals, func(i, j int) bool { return proposals[i].Created > proposals[j].Created })
+	commands := []string{}
+	for name := range cfg.Commands {
+		commands = append(commands, name)
+	}
+	sort.Strings(commands)
+	tailnet := ""
+	if h.tailnet != nil { // (h.mu is held: not TailnetAddr)
+		tailnet = h.tailnet.addr
+	}
+	return map[string]any{
+		"sharing": true, "name": h.Name, "guests": guests, "proposals": proposals, "active": h.active,
+		"roles": cfg.RoleNames(), "commands": commands, "checks": cfg.Checks, "sandbox": h.runner.Name(),
+		"tailnet": tailnet, "reviewer": h.review != nil,
+	}
+}

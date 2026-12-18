@@ -221,7 +221,8 @@ export function enhance(select: HTMLSelectElement, rich?: Rich): void {
       if (menu && !menu.contains(e.relatedTarget as Node) && e.relatedTarget !== trigger) close();
     });
     active = select.selectedIndex;
-    document.body.append(menu);
+    // inside a modal dialog the menu must join it in the top layer: anywhere else in the page is inert behind it
+    (trigger.closest('dialog[open]') ?? document.body).append(menu);
     render();
     place();
     if (box) menu.style.width = `${menu.offsetWidth}px`; // filtering hides rows: the menu keeps its width rather than jumping

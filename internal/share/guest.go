@@ -1,0 +1,423 @@
+package share
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"drawa/internal/tailnet"
+)
+
+// Link is a guest's connection to one host: the guest's own Drawa holds it, gives the guest's agents the host's
+// tools (server/share.go serves them over MCP as drawa_host) and carries each call to the host, over the tailnet
+// straight from here, or over WebRTC through this Drawa's page and the host's.
+type Link struct {
+	Project string // the host's project name, from the invite
+	Role    string
+	token   string
+	tailnet string // the host's tailnet address from the invite ("": none offered)
+	feed    *Feed
+	http    *http.Client
+	ctx     context.Context
+	cancel  context.CancelFunc
+
+	mu         sync.Mutex
+	transport  string // "", "webrtc", "tailnet"
+	autoAccept bool
+	failures   []string // why each transport failed, for the error the page shows
+	calls      map[string]chan []Chunk
+	notices    []string        // what changed on the host since the agent's last call, for its next tool result
+	cards      map[string]bool // this Drawa's cards working on the host
+	after      int             // the last event seq read over the tailnet
+	holding    bool            // the host handed the work to this guest
+}
+
+// JoinInfo is what an invite code carries for this side's server (the WebRTC offer stays in the page).
+type JoinInfo struct {
+	Project string `json:"project"`
+	Role    string `json:"role"`
+	Token   string `json:"token"`
+	Tailnet string `json:"tailnet"`
+}
+
+var tokenRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+const (
+	relayWait     = 90 * time.Second
+	proposeWait   = decisionWait + 30*time.Second
+	maxAnswer     = 1 << 20
+	maxNotices    = 40
+	eventsBackoff = 3 * time.Second
+)
+
+// Join starts a link from an invite. Nothing is connected yet: the page tries WebRTC, then the tailnet.
+func Join(info JoinInfo, feed *Feed) (*Link, error) {
+	if !tokenRe.MatchString(info.Token) {
+		return nil, errors.New("this invite code has no valid token")
+	}
+	if info.Tailnet != "" {
+		addrPort, err := netip.ParseAddrPort(info.Tailnet)
+		if err != nil || !(tailnet.Contains(addrPort.Addr()) || addrPort.Addr().IsLoopback()) {
+			return nil, errors.New("the invite's tailnet address isn't a Tailscale address")
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Link{
+		Project: cleanName(info.Project), Role: cleanName(info.Role), token: info.Token, tailnet: info.Tailnet, feed: feed,
+		ctx: ctx, cancel: cancel, calls: map[string]chan []Chunk{}, cards: map[string]bool{},
+		http: &http.Client{Transport: &http.Transport{DialContext: tailnet.DialContext}}, // no proxy: see tailnet.Dialer
+	}, nil
+}
+
+// Leave drops the link; calls in flight are answered with an error.
+func (l *Link) Leave() {
+	l.cancel()
+	l.mu.Lock()
+	for id, waiting := range l.calls {
+		close(waiting)
+		delete(l.calls, id)
+	}
+	l.transport = ""
+	l.mu.Unlock()
+}
+
+// State is what the guest's Multiplayer panel shows.
+func (l *Link) State() map[string]any {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cards := []string{}
+	for cid := range l.cards {
+		cards = append(cards, cid)
+	}
+	return map[string]any{
+		"project": l.Project, "role": l.Role, "transport": l.transport, "tailnet": l.tailnet != "",
+		"autoAccept": l.autoAccept, "failures": l.failures, "cards": cards, "holding": l.holding,
+	}
+}
+
+func (l *Link) SetAutoAccept(on bool) {
+	l.mu.Lock()
+	l.autoAccept = on
+	l.mu.Unlock()
+	l.feed.Push(map[string]any{"type": "guest"})
+}
+
+// Token is for the page's WebRTC hello, which the host's server checks.
+func (l *Link) Token() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.token
+}
+
+// Failed records why a transport didn't connect, so the final error names each failure.
+func (l *Link) Failed(transport, why string) {
+	l.mu.Lock()
+	l.failures = append(l.failures, transport+": "+limitText(why, 300))
+	if l.transport == transport { // the link that was up went down (a reloaded page ends its data channel)
+		l.transport = ""
+	}
+	l.mu.Unlock()
+	l.feed.Push(map[string]any{"type": "guest"})
+}
+
+// UseWebRTC: the page's data channel is open and the host accepted the token.
+func (l *Link) UseWebRTC() {
+	l.mu.Lock()
+	l.transport = "webrtc"
+	l.mu.Unlock()
+	l.feed.Push(map[string]any{"type": "guest"})
+}
+
+// DialTailnet connects to the host's tailnet address and, once it answers, reads the host's events from there.
+func (l *Link) DialTailnet() error {
+	if l.tailnet == "" {
+		err := errors.New("the host isn't on a tailnet (no address in the invite)")
+		l.Failed("tailnet", err.Error())
+		return err
+	}
+	var hello struct {
+		Project, Role, Token string
+	}
+	if err := l.post(l.ctx, "/v1/hello", map[string]any{}, &hello); err != nil {
+		l.Failed("tailnet", err.Error())
+		return err
+	}
+	l.mu.Lock()
+	if tokenRe.MatchString(hello.Token) { // the invite code is spent: the host gave this agent its own token
+		l.token = hello.Token
+	}
+	l.transport = "tailnet"
+	l.mu.Unlock()
+	go l.readEvents()
+	l.feed.Push(map[string]any{"type": "guest"})
+	return nil
+}
+
+func (l *Link) request(ctx context.Context, method, path string, body any) (*http.Response, error) {
+	var reader *bytes.Reader
+	if body != nil {
+		raw, _ := json.Marshal(body)
+		reader = bytes.NewReader(raw)
+	} else {
+		reader = bytes.NewReader(nil)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+l.tailnet+path, reader)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+l.Token())
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := l.http.Do(req)
+	if err != nil {
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return nil, fmt.Errorf("the host's tailnet address %s didn't answer", l.tailnet)
+		}
+		return nil, fmt.Errorf("couldn't reach the host at %s: %v", l.tailnet, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		var failure struct{ Error string }
+		json.NewDecoder(resp.Body).Decode(&failure)
+		return nil, fmt.Errorf("the host refused (%d): %s", resp.StatusCode, failure.Error)
+	}
+	return resp, nil
+}
+
+func (l *Link) post(ctx context.Context, path string, body, into any) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	resp, err := l.request(ctx, http.MethodPost, path, body)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return json.NewDecoder(resp.Body).Decode(into)
+}
+
+// readEvents long-polls the host's events while the link is on the tailnet.
+func (l *Link) readEvents() {
+	for l.ctx.Err() == nil {
+		l.mu.Lock()
+		after, transport := l.after, l.transport
+		l.mu.Unlock()
+		if transport != "tailnet" {
+			return
+		}
+		ctx, cancel := context.WithTimeout(l.ctx, 40*time.Second)
+		resp, err := l.request(ctx, http.MethodGet, fmt.Sprintf("/v1/events?after=%d", after), nil)
+		if err != nil {
+			cancel()
+			select {
+			case <-l.ctx.Done():
+				return
+			case <-time.After(eventsBackoff):
+			}
+			continue
+		}
+		var body struct{ Events []Event }
+		json.NewDecoder(resp.Body).Decode(&body)
+		resp.Body.Close()
+		cancel()
+		for _, event := range body.Events {
+			l.Event(event)
+		}
+	}
+}
+
+// Event takes one event from the host (read over the tailnet, or forwarded by the page from the data channel).
+func (l *Link) Event(event Event) {
+	l.mu.Lock()
+	if event.Seq > l.after {
+		l.after = event.Seq
+	}
+	note := ""
+	switch event.Type {
+	case "file_changed":
+		note = fmt.Sprintf("%s changed on the host (sha256 %s): re-read it before editing it", event.Path, shortHash(event.Hash))
+		if event.Hash == "" {
+			note = event.Path + " was deleted on the host"
+		}
+	case "proposal":
+		note = fmt.Sprintf("your proposal %s for %s is %s", event.Proposal, event.Path, event.State)
+		if event.Reason != "" {
+			note += " (" + event.Reason + ")"
+		}
+	case "takeover":
+		l.holding = true
+	case "release":
+		l.holding = false
+	case "kicked":
+		l.transport = ""
+		l.holding = false
+	}
+	if note != "" {
+		l.notices = append(l.notices, cleanItem(note))
+		if len(l.notices) > maxNotices {
+			l.notices = l.notices[len(l.notices)-maxNotices:]
+		}
+	}
+	auto := l.autoAccept
+	l.mu.Unlock()
+	switch event.Type {
+	case "takeover":
+		l.feed.Push(map[string]any{"type": "takeover", "goal": cleanGoal(event.Goal), "auto": auto, "project": l.Project})
+	case "release":
+		l.feed.Push(map[string]any{"type": "release", "reason": cleanItem(event.Reason)})
+	case "kicked":
+		l.feed.Push(map[string]any{"type": "kicked", "reason": cleanItem(event.Reason)})
+		l.cancel()
+	}
+	l.feed.Push(map[string]any{"type": "guest"})
+}
+
+func shortHash(hash string) string {
+	if len(hash) > 12 {
+		return hash[:12] + "…"
+	}
+	return hash
+}
+
+// MarkCard makes a card one of this link's: its agent gets the host's tools (live.New asks IsCard).
+func (l *Link) MarkCard(cid string) {
+	l.mu.Lock()
+	l.cards[cid] = true
+	l.mu.Unlock()
+}
+
+func (l *Link) IsCard(cid string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.cards[cid]
+}
+
+// Call runs one host tool for this guest's agent and returns its text (and whether it's a tool error), with what
+// changed on the host since the last call put in front: the agent only hears of changes through its tool results.
+func (l *Link) Call(ctx context.Context, tool string, args map[string]any) (string, bool) {
+	l.mu.Lock()
+	transport := l.transport
+	l.mu.Unlock()
+	var chunks []Chunk
+	var err error
+	switch transport {
+	case "tailnet":
+		chunks, err = l.callTailnet(ctx, tool, args)
+	case "webrtc":
+		chunks, err = l.relay(ctx, tool, args)
+	default:
+		err = errors.New("this Drawa isn't connected to the host right now: ask the user to reconnect in the Multiplayer panel")
+	}
+	if err != nil {
+		return err.Error(), true
+	}
+	var out strings.Builder
+	failed := false
+	for _, chunk := range chunks {
+		if out.Len()+len(chunk.Text) > maxAnswer {
+			out.WriteString("\n(answer cut at 1MB)")
+			break
+		}
+		out.WriteString(chunk.Text)
+		failed = failed || chunk.Error
+	}
+	return l.withNotices(out.String()), failed
+}
+
+func (l *Link) withNotices(text string) string {
+	l.mu.Lock()
+	notices := l.notices
+	l.notices = nil
+	l.mu.Unlock()
+	if len(notices) == 0 {
+		return text
+	}
+	return "[Drawa: since your last call on the host]\n- " + strings.Join(notices, "\n- ") + "\n\n" + text
+}
+
+func (l *Link) callTailnet(ctx context.Context, tool string, args map[string]any) ([]Chunk, error) {
+	ctx, cancel := context.WithTimeout(ctx, waitFor(tool))
+	defer cancel()
+	resp, err := l.request(ctx, http.MethodPost, "/v1/call", map[string]any{"tool": tool, "args": args})
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var chunks []Chunk
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 64<<10), 4<<20)
+	size := 0
+	for scanner.Scan() {
+		var chunk Chunk
+		if json.Unmarshal(scanner.Bytes(), &chunk) != nil {
+			continue
+		}
+		if size += len(chunk.Text); size <= maxAnswer {
+			chunks = append(chunks, chunk)
+		}
+		if chunk.Done {
+			return chunks, nil
+		}
+	}
+	return chunks, errors.New("the host's answer was cut off")
+}
+
+func waitFor(tool string) time.Duration {
+	if tool == "propose_edit" || tool == "run_named_command" {
+		return max(proposeWait, time.Duration(maxTimeout)*time.Second+30*time.Second)
+	}
+	return relayWait
+}
+
+// relay hands a call to this Drawa's page, which sends it down the WebRTC data channel to the host's page; Answer
+// brings the reply back.
+func (l *Link) relay(ctx context.Context, tool string, args map[string]any) ([]Chunk, error) {
+	id := "c-" + randomHex(8)
+	answer := make(chan []Chunk, 1)
+	l.mu.Lock()
+	l.calls[id] = answer
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		delete(l.calls, id)
+		l.mu.Unlock()
+	}()
+	l.feed.Push(map[string]any{"type": "relay", "id": id, "tool": tool, "args": args})
+	timer := time.NewTimer(waitFor(tool))
+	defer timer.Stop()
+	select {
+	case chunks, ok := <-answer:
+		if !ok {
+			return nil, errors.New("the link to the host closed")
+		}
+		return chunks, nil
+	case <-timer.C:
+		return nil, errors.New("the host didn't answer (its Drawa tab may be closed, or the connection dropped)")
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Answer is the page's reply to a relayed call.
+func (l *Link) Answer(id string, chunks []Chunk) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	waiting, ok := l.calls[id]
+	if !ok {
+		return false
+	}
+	delete(l.calls, id)
+	waiting <- chunks
+	return true
+}
