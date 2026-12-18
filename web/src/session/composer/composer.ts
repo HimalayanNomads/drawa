@@ -10,7 +10,6 @@ import { link, unlink, onForget } from '../../canvas/graph/graph';
 import { canvasRefs, refOf, refIcon, isPicture, type Ref } from '../../canvas/core/refs';
 import { cards, focus, meta, clearSession } from '../card/session';
 import { renderCard } from '../card/render';
-import { canSendLocally } from '../card/remote';
 import type { Session } from '../../types/session';
 import { send } from '../card/live';
 import { decodeImages, thumbnail, type Pasted } from './images';
@@ -112,7 +111,6 @@ export function composer(S: Session, body: HTMLElement) {
   };
   form.onsubmit = e => {
     e.preventDefault();
-    if (!canSendLocally(S)) return;
     const p = ta.value.trim();
     if (p.startsWith('!')) {
       // shell mode: run it here, it goes to Claude with the next message

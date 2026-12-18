@@ -237,7 +237,6 @@ func restartOnChange() {
 			continue
 		}
 		fmt.Println("server changed, restarting")
-		server.StopRemoteHost()
 		live.KillAll() // exec would orphan them; the page resumes each session on its next message
 		term.CloseAll()
 		exe, err := filepath.Abs(binPath)
@@ -354,7 +353,6 @@ func main() {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		<-sig
-		server.StopRemoteHost()
 		live.KillAll()
 		term.CloseAll()
 		os.Exit(130)
@@ -393,8 +391,8 @@ func main() {
 	} else {
 		fmt.Println()
 	}
-	if err := server.StartRemote(); err != nil {
-		fmt.Println("Remote host:", err)
+	if err := server.StartSchedule(); err != nil {
+		fmt.Println("Scheduled messages:", err)
 		ln.Close()
 		os.Exit(1)
 	}

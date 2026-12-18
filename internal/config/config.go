@@ -194,6 +194,12 @@ func hosts() map[string]bool {
 		for _, ip := range LocalIPs() {
 			m[fmt.Sprintf("%s:%d", ip, Port)] = true
 		}
+		// other names this machine answers to, such as a tailnet IP or a DNS name pointing at it (host:port)
+		for _, name := range strings.Split(os.Getenv("DRAWA_NET_HOSTS"), ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				m[name] = true
+			}
+		}
 	}
 	return m
 }

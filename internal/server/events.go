@@ -72,7 +72,7 @@ func streamEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	terms, ended := map[string]int64{}, map[string]bool{}
-	if !config.Net || loopback(r) { // a terminal's output, like its keys, stays on this machine (see termOp)
+	if termAllowed(r) { // a terminal's output goes where its keys may come from (see termOp)
 		terms = termSubs(q.Get("t"))
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
