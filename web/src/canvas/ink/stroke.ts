@@ -1,6 +1,6 @@
 // The drawing's strokes: what one is, painting it (freehand ink, shapes, text) into the canvas-wide layer or into its
 // window's own, taking strokes off, and saving them with the layout. Draw mode itself is canvas/ink/ink.ts.
-// A stroke started over a window (plan, session card, sketch: anything with data-ink) belongs to it: stored in the
+// A stroke started over a window (plan, session card, diagram: anything with data-ink) belongs to it: stored in the
 // window's own coordinates, it moves, scrolls and collapses with it. Strokes on empty canvas live in world coordinates
 // (pan and zoom with the canvas). A host marked data-ink-fit shows something that scales with the window (an image, a
 // diagram): its strokes are stored in units of its width (FIT across), so they stay on the same spot at any size,

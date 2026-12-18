@@ -18,7 +18,7 @@ How the frontend looks and why. `PRODUCT.md` at the repo root is the design brie
   - A scheme is 13 base colors (`--c-*`) in `styles/schemes.css`. `tokens.css` derives every UI color from them.
   - To add a scheme: one block in `schemes.css` plus one line in `SCHEMES` in `theme.ts`. Keep `--c-muted` at 4.5:1 or better against `--c-bg`, `--sel`, `--hover` and `--code`. `cd web && pnpm run contrast` checks every scheme's text, button, focus-ring and field-border pairs, and fails if one is under its minimum.
   - Feature CSS uses only the derived tokens, never `--c-*` and never a `prefers-color-scheme` query.
-  - Anything drawn with colors baked in (Mermaid, Excalidraw previews) reads `isDark()` and redraws in `onTheme()`.
+  - Anything drawn with colors baked in (Mermaid) reads `isDark()` and redraws in `onTheme()`.
 - **All values come from `styles/tokens.css`:**
   - Colors: derived from the active scheme, including the code highlighting colors (`--syn-*`).
   - Radius scale: `--r-tab`, `--r-box`, `--r-ctl`, and `--r-tag` for small labels (inline code, badges, swatches).
