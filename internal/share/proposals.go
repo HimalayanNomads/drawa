@@ -399,7 +399,11 @@ func (h *Host) checkCopy(p *Proposal, names []string) []CheckResult {
 	var out []CheckResult
 	for _, name := range names {
 		command := cfg.Commands[name]
-		result, err := h.runner.Run(context.Background(), runSpecFor(h.Root(), dir, command, cfg))
+		spec, err := runSpecFor(h.Root(), dir, command, cfg)
+		var result RunResult
+		if err == nil {
+			result, err = h.runner.Run(context.Background(), spec)
+		}
 		check := CheckResult{Name: name, OK: err == nil && result.Code == 0}
 		if err != nil {
 			check.Output = err.Error()
@@ -422,7 +426,8 @@ func tail(s string, n int) string {
 	return "…" + s[cut:]
 }
 
-// copyProject copies the project's files (git's list, so ignored build output stays behind) into dir.
+// copyProject copies the project's files (git's list, so ignored build output stays behind) into dir, leaving out
+// what the denylist covers: a check runs the guest's code, so it never gets the host's secrets to read.
 func (h *Host) copyProject(dir string) error {
 	files := h.files()
 	if len(files) > maxCheckFiles {
@@ -430,6 +435,9 @@ func (h *Host) copyProject(dir string) error {
 	}
 	var total int64
 	for _, rel := range files {
+		if h.guard.Denied(rel, false) {
+			continue
+		}
 		src := filepath.Join(h.Root(), filepath.FromSlash(rel))
 		info, err := os.Lstat(src)
 		if err != nil || !info.Mode().IsRegular() {

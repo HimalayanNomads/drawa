@@ -262,9 +262,12 @@ func TestChecksRunOnACopyBeforeTheHostSeesIt(t *testing.T) {
 }
 
 func TestSandboxCommandLines(t *testing.T) {
-	spec := RunSpec{Root: "/work/app", Source: "/tmp/copy", Argv: []string{"go", "test", "./..."}, MemoryMB: 512, ReadOnly: []string{"/home/me/go"}}
+	spec := RunSpec{Root: "/work/app", Source: "/tmp/copy", Argv: []string{"go", "test", "./..."}, MemoryMB: 512, ReadOnly: []string{"/home/me/go"},
+		Hide: []string{".env", "secrets/"}, Protect: []string{".claude/", ".mcp.json"}}
 	argv := strings.Join(BwrapArgv("/usr/bin/bwrap", spec), " ")
-	for _, want := range []string{"--unshare-all", "--clearenv", "--ro-bind /tmp/copy /work/app", "--chdir /work/app", "--ro-bind-try /home/me/go /home/me/go", "sh 524288 go test ./..."} {
+	for _, want := range []string{"--unshare-all", "--clearenv", "--ro-bind /tmp/copy /work/app", "--chdir /work/app", "--ro-bind-try /home/me/go /home/me/go", "sh 524288 go test ./...",
+		"--ro-bind /dev/null /work/app/.env", "--tmpfs /work/app/secrets --remount-ro /work/app/secrets",
+		"--ro-bind /tmp/copy/.claude /work/app/.claude", "--ro-bind /tmp/copy/.mcp.json /work/app/.mcp.json"} {
 		if !strings.Contains(argv, want) {
 			t.Errorf("bwrap argv lacks %q:\n%s", want, argv)
 		}
@@ -276,10 +279,66 @@ func TestSandboxCommandLines(t *testing.T) {
 	if argv := strings.Join(BwrapArgv("bwrap", spec), " "); !strings.Contains(argv, "--bind /tmp/copy /work/app") {
 		t.Errorf("writable command mounted read-only:\n%s", argv)
 	}
-	profile := SandboxProfile(spec, "/Users/me")
-	for _, want := range []string{"(deny network*)", `(deny file-read* (subpath "/Users/me"))`, `(allow file-read* (subpath "/tmp/copy")`, `(allow file-write*`} {
+	profile := SandboxProfile(spec, "/Users/me", "/private/var/folders/x/T/drawa-run-1")
+	for _, want := range []string{"(deny network*)", "(deny appleevent-send)", `(global-name "com.apple.coreservices.launchservicesd")`,
+		`(literal "/usr/bin/osascript")`, `(subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/Users/me"))`,
+		`(allow file-read* (subpath "/tmp/copy") (subpath "/private/var/folders/x/T/drawa-run-1")`, `(allow file-write*`,
+		`(deny file-read* file-write* (literal "/tmp/copy/.env") (subpath "/tmp/copy/secrets"))`, `(regex #"^/tmp/copy/(.*/)?\.mcp\.json(/.*)?$")`} {
 		if !strings.Contains(profile, want) {
 			t.Errorf("profile lacks %q:\n%s", want, profile)
 		}
+	}
+}
+
+// In a real sandbox (skipped where there's none), the denylist is hidden from a project's command and a
+// writable command can't change or create files that run code on the host later.
+func TestSandboxHidesDeniedAndProtectsHooks(t *testing.T) {
+	runner := detectRunner()
+	if runner.Name() == "" {
+		t.Skip("no sandbox on this machine")
+	}
+	root := gitProject(t, map[string]string{
+		".env": "TOKEN=leak-env\n", "secrets/k.txt": "leak-secrets\n", "config/prod.pem": "leak-pem\n", ".claude/settings.json": "{}\n",
+		"src/a.txt": "hello\n",
+	})
+	cfg := DefaultConfig()
+	spec, err := runSpecFor(root, root, Command{Argv: []string{"/bin/sh", "-c", `
+cat .env secrets/k.txt config/prod.pem src/a.txt 2>&1
+ls -A .git | wc -l
+echo planted > .git/hooks/pre-commit 2>/dev/null && echo hook-written
+echo planted > .claude/settings.json 2>/dev/null && echo settings-written
+echo '{}' > .mcp.json && mkdir -p sub/.vscode && echo x > sub/.vscode/tasks.json
+echo out > src/b.txt && echo wrote-src`}, Write: true}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Timeout = 30 * time.Second
+	spec.MemoryMB = 1024
+	result, err := runner.Run(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := result.Output
+	for _, leak := range []string{"leak-", "hook-written", "settings-written"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("sandbox output has %q:\n%s", leak, out)
+		}
+	}
+	if !strings.Contains(out, "hello") || !strings.Contains(out, "wrote-src") || !strings.Contains(out, ".mcp.json") {
+		t.Errorf("sandbox output:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".git", "hooks", "pre-commit")); err == nil {
+		t.Error("a git hook was planted")
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, ".claude", "settings.json")); string(data) != "{}\n" {
+		t.Errorf(".claude/settings.json changed: %q", data)
+	}
+	for _, created := range []string{".mcp.json", "sub/.vscode"} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(created))); err == nil {
+			t.Errorf("%s was left behind", created)
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, ".env")); string(data) != "TOKEN=leak-env\n" {
+		t.Errorf(".env changed: %q", data)
 	}
 }

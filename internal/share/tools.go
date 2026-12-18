@@ -338,29 +338,37 @@ func (c *call) gitStatus(map[string]any) error {
 }
 
 // gitDiff: the working tree's (or with staged, the index's) diff, of one path or of every changed path the role
-// may read. Paths go to git as literal pathspecs, so a name can't act as a glob or a flag.
+// may read. The changed files are always listed first and each one is checked on its own, so a folder (or ".")
+// can't pull in files the denylist or the role keep from the guest. Paths go to git as literal pathspecs, so a
+// name can't act as a glob or a flag.
 func (c *call) gitDiff(args map[string]any) error {
 	base := []string{"diff", "--no-ext-diff", "--no-textconv"}
 	if args["staged"] == true {
 		base = append(base, "--cached")
 	}
-	var paths []string
+	under := "" // "": every changed file; otherwise only this file, or the files in this folder
 	if p := str(args, "path"); p != "" {
 		_, rel, err := c.host.guard.Path(c.role, p, false)
 		if err != nil {
 			return err
 		}
-		paths = []string{rel}
-	} else {
-		names, err := c.host.git(4<<20, append(append([]string{}, base...), "--name-only", "-z")...)
-		if err != nil {
-			return err
+		if rel != "." {
+			under = rel
 		}
-		for _, name := range strings.Split(names, "\x00") {
-			if name != "" && c.host.guard.Readable(c.role, name) {
-				paths = append(paths, name)
-			}
+	}
+	names, err := c.host.git(4<<20, append(append([]string{}, base...), "--name-only", "-z")...)
+	if err != nil {
+		return err
+	}
+	var paths []string
+	for _, name := range strings.Split(names, "\x00") {
+		if name == "" || !c.host.guard.Readable(c.role, name) {
+			continue
 		}
+		if under != "" && name != under && !strings.HasPrefix(name, under+"/") {
+			continue
+		}
+		paths = append(paths, name)
 	}
 	if len(paths) == 0 {
 		return c.say("no differences\n")

@@ -159,3 +159,32 @@ func TestKickEndsOneGuestOnly(t *testing.T) {
 		t.Fatal("kicking Sam stopped Kai")
 	}
 }
+
+// A folder (or ".") given to git_diff only shows the files in it that the role may read: the denylist and the
+// role apply to every file, not just to the folder's name.
+func TestGitDiffOfAFolderHidesDeniedAndOutOfRoleFiles(t *testing.T) {
+	root := gitProject(t, map[string]string{
+		"docs/a.md": "one\n", "config/prod.pem": "key1\n", "src/secret.go": "package s\n",
+		ConfigFile: `{"roles":{"docs":{"read":["docs/**"]}}}`,
+	})
+	for name, text := range map[string]string{"docs/a.md": "two\n", "config/prod.pem": "key2\n", "src/secret.go": "package t\n"} {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(name)), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := newHost(t, root)
+	_, token := invite(t, h, "Sam", "docs")
+	for _, path := range []string{".", "docs", ""} {
+		args := map[string]any{"path": path}
+		if path == "" {
+			args = nil
+		}
+		diff, failed := run(t, h, token, "git_diff", args)
+		if failed || !strings.Contains(diff, "+two") || strings.Contains(diff, "key2") || strings.Contains(diff, "package t") {
+			t.Fatalf("git_diff %q: %v %q", path, failed, diff)
+		}
+	}
+	if diff, _ := run(t, h, token, "git_diff", map[string]any{"path": "config"}); strings.Contains(diff, "key2") {
+		t.Fatalf("git_diff config: %q", diff)
+	}
+}
