@@ -3,7 +3,7 @@
 // pull request or issue in detail (ghpr.ts, ghissue.ts; runs and checks in ghruns.ts). Anything here can go to Claude
 // (see gh.ts), and every write asks first (publish() in gh.ts). One per canvas, like Git; with repos in the project's
 // subfolders it shows one of them at a time, picked at the top of its lists.
-import { make, ICON, iconButton, button, ping, extLink, ago, pressed, project, spinWhile } from '../../lib/dom';
+import { make, ICON, iconButton, button, ping, ago, pressed, project, spinWhile } from '../../lib/dom';
 import { api, q } from '../../lib/api';
 import { md, enhance } from '../../lib/markdown';
 import { enhance as enhanceSelect } from '../../lib/select';
@@ -357,20 +357,25 @@ function listRow(r: PrRow | IssueRow) {
 /** Is this an https URL? */
 // URLs in GitHub's data open only if they're https: (a commit status's targetUrl is whatever its sender set)
 export const isHttps = (u: string) => /^https:\/\//i.test(u ?? '');
-/** An Open on GitHub button, when the URL is https. */
-export const ghLink = (url: string) => (isHttps(url) ? [extLink('btn', 'Open on GitHub', url)] : []);
 
 /* ---------- shared by the pull request and issue views ---------- */
-export function header(title: string, n: number, back: string, state: string, facts: string[]) {
+/** The top of a pull request or issue: a back link (and `extra`, such as a menu button, across from it), the title
+ *  and number, and one muted line of facts led by the state. */
+export function header(title: string, n: number, back: string, state: string, facts: string[], extra?: HTMLElement) {
   const top = make('div', 'ghhead'),
+    nav = make('div', 'ghnav'),
     h = make('h3');
-  top.append(button(`← ${back}`, 'ghback', () => goTo({ n: undefined })));
+  nav.append(
+    button(`← ${back}`, 'ghback', () => goTo({ n: undefined })),
+    make('span', 'spacer'),
+  );
+  if (extra) nav.append(extra);
   h.append(title, ' ', make('span', 'ghn', `#${n}`));
   const meta = make('p', 'ghfacts'),
     badge = make('span', 'ghstate', state);
   badge.dataset.state = state;
-  meta.append(badge, ...facts.map(f => make('span', '', f)));
-  top.append(h, meta);
+  meta.append(badge, ...facts.map(f => ` · ${f}`));
+  top.append(nav, h, meta);
   return top;
 }
 
