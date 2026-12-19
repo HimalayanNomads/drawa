@@ -139,6 +139,7 @@
 .frow[data-state=read] .g{background:none;border:1.5px dotted var(--kind)}
 .frow[data-state=read] .n{color:var(--ink-2)}
 .frow .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.frow .w{flex:none;font:500 11px var(--sans);color:var(--warn)} /* two open sessions changed this file (clash.ts) */
 .frow .s{flex:none;font-size:11.5px}.frow .s .a{color:var(--add)}.frow .s .r{color:var(--del)}
 .frow.live .g{border:1.5px solid var(--line-2);border-top-color:var(--kind);border-radius:50%;background:none;width:10px;height:10px;animation:spin .8s linear infinite}
 .lnode.hide-reads .frow[data-state=read],.lnode.hide-reads .fgroup.reads-only{display:none}
