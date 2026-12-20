@@ -11,8 +11,6 @@ import { type Session, SessionStopReason } from '../../types/session';
 import { browserEnabledFromStorage, type NotifyKind, type PermissionState, shouldBrowserNotify } from './notifypolicy';
 import { cur, focus } from './session';
 
-export { type NotifyKind, type PermissionState, shouldBrowserNotify };
-
 const COMPLETION_NOTICE_TIMEOUT_MS = 3000;
 
 let unread = 0;
@@ -54,43 +52,19 @@ export function setBrowserEnabled(on: boolean): void {
 /** Explicit user request (e.g. toggling the Settings switch ON) when permission is still 'default'. */
 export async function requestBrowserPermission(): Promise<void> {
   if (permissionState() !== 'default') return;
-  try {
-    await new Promise<void>(resolve => {
-      const result = Notification.requestPermission(() => resolve());
-      if (result && typeof result.then === 'function')
-        result.then(
-          () => resolve(),
-          () => resolve(),
-        );
-    });
-  } catch {}
+  await Notification.requestPermission().catch(() => {});
 }
 
 /** Subscribe to browser permission changes, falling back to focus and visibility changes. */
-export function onPermissionChange(cb: () => void): () => void {
-  let disposed = false;
-  let status: PermissionStatus | undefined;
-  const refresh = () => {
-    if (!disposed) cb();
-  };
-  addEventListener('focus', refresh);
-  document.addEventListener('visibilitychange', refresh);
+export function onPermissionChange(callback: () => void): void {
+  addEventListener('focus', callback);
+  document.addEventListener('visibilitychange', callback);
   try {
     navigator.permissions?.query({ name: 'notifications' }).then(
-      s => {
-        if (disposed) return;
-        status = s;
-        status.addEventListener('change', refresh);
-      },
+      status => status.addEventListener('change', callback),
       () => {},
     );
   } catch {}
-  return () => {
-    disposed = true;
-    removeEventListener('focus', refresh);
-    document.removeEventListener('visibilitychange', refresh);
-    status?.removeEventListener('change', refresh);
-  };
 }
 
 /** Ask for notification permission once ever, from a user action (the browser forgets a dismissed prompt). */

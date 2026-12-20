@@ -1,12 +1,12 @@
 // Per-browser notification switch and live permission status in Settings -> Notifications.
+import { $ } from '../../lib/dom';
 import {
   browserEnabled,
   onPermissionChange,
   permissionState,
   requestBrowserPermission,
   setBrowserEnabled,
-} from '../session/card/notify';
-import { $ } from './dom';
+} from './notify';
 
 const toggle = $<HTMLInputElement>('#browser-notify');
 const status = $<HTMLElement>('#browser-notify-status');
@@ -19,16 +19,14 @@ function render() {
 
   if (state === 'unsupported') {
     status.textContent =
-      'Unavailable — notifications need a secure context (https or localhost) and a browser that supports them.';
+      'Unavailable. Notifications need a secure context (https or localhost) and a browser that supports them.';
   } else if (state === 'denied') {
     status.textContent =
-      "Blocked — allow notifications for this site in your browser's site settings (for example, the lock or site-info icon next to the address bar), then come back.";
+      "Blocked. Allow notifications for this site in your browser's site settings (for example, the lock or site-info icon next to the address bar), then come back.";
   } else if (state === 'granted') {
-    status.textContent = enabled
-      ? 'Allowed'
-      : 'Allowed — off in this browser (browser permission can only be revoked in browser settings).';
+    status.textContent = enabled ? 'Allowed' : 'Allowed, but off in this browser.';
   } else {
-    status.textContent = 'Not asked yet — turn this on to get browser notifications.';
+    status.textContent = 'Not asked yet. Turn this on to get browser notifications.';
   }
 }
 
