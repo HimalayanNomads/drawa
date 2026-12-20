@@ -166,6 +166,23 @@ func TestQueuedHandback(t *testing.T) {
 	}
 }
 
+func TestQueuedTaskNotification(t *testing.T) {
+	root := withTempSessions(t)
+	f, _ := os.Create(filepath.Join(root, "s.jsonl"))
+	prompt := "<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n</task-notification>"
+	b, _ := json.Marshal(map[string]any{"type": "attachment", "attachment": map[string]any{"type": "queued_command", "prompt": prompt}})
+	f.Write(append(b, '\n'))
+	f.Close()
+
+	msgs := Load("s", "")
+	if len(msgs) != 1 || msgs[0]["role"] != "user" {
+		t.Fatalf("want the notification as a user message, so the page finishes the agent: %#v", msgs)
+	}
+	if text := msgs[0]["content"].([]any)[0].(map[string]any)["text"]; text != prompt {
+		t.Fatalf("text changed: %q", text)
+	}
+}
+
 func TestListTitles(t *testing.T) {
 	dir := withTempSessions(t)
 	write := func(id string, lines ...[2]any) {

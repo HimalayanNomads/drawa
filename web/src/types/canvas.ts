@@ -9,6 +9,8 @@ export enum ItemActionType {
   Collapse = 'item.collapse',
   Remove = 'item.remove',
   Restore = 'item.restore',
+  PullIn = 'item.pull-in',
+  PopOut = 'item.pop-out',
 }
 
 /** One item's move, in canvas units. */
@@ -55,4 +57,14 @@ export type ItemCollapse = {
 export type ItemRemove = {
   type: ItemActionType.Remove | ItemActionType.Restore;
   id: string;
+};
+
+/** Windows pulled into their card as tabs, or popped out of it onto the canvas (canvas/core/windows.ts). */
+export type WindowsHomeMove = {
+  type: ItemActionType.PullIn | ItemActionType.PopOut;
+  ids: string[];
+  /** each window's canvas spot, in the order of `ids`: pulling in, where it was; popping out, where it went */
+  spots: [number, number][];
+  /** the window whose tab the card shows while they're inside, if one of these */
+  shown?: string;
 };

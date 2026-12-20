@@ -6,7 +6,7 @@ import { persist } from '../../lib/store';
 import { redraw } from '../graph/graph';
 import { edgeGrip, track } from './drag';
 import { exitFull } from './fullview';
-import { bringToFront, byIds, holder, items, place, rect } from './items';
+import { bringToFront, byIds, holder, items, onCanvas, place, rect } from './items';
 import { centerOn } from './placement';
 import { changed, onChange, stage, toWorld, view, world } from './view';
 
@@ -37,14 +37,37 @@ function shown() {
   clearBar();
   redraw(); // arrows to pinned windows end where they sit now
 }
-/** Up to the top of the screen, unless the sidebar would slide under the toolbar. */
-/** Move the sidebar down below the toolbar when they would overlap. */
+/** The toolbar islands along the top of the screen between screen x `left` and `right` (the tools island sits at
+ *  the bottom on phones: not in the way of a top edge). */
+const islandsOver = (left: number, right: number) =>
+  [...document.querySelectorAll('.island')]
+    .map(island => island.getBoundingClientRect())
+    .filter(box => box.width && box.top < innerHeight / 2 && left < box.right && right > box.left);
+/** The bottom of the lowest of those islands, or 0. */
+const belowBar = (left: number, right: number) => Math.max(0, ...islandsOver(left, right).map(box => box.bottom));
+/** Keep the sidebar clear of the toolbar above it: the first window's tab sits beside the toolbar and its body starts
+ *  just under it, so the strip left of the toolbar isn't wasted. When the sidebar scrolls (or every window is
+ *  collapsed, tabs at the top right) content could slide under the toolbar, so the whole sidebar moves below it. */
 // ponytail: rechecked on pin changes and resizes only; a toolbar that grows by itself (a longer project name) isn't watched
 function clearBar() {
   if (dock.hidden) return;
-  const bar = $('#bar')?.getBoundingClientRect(),
-    d = dock.getBoundingClientRect();
-  dock.style.top = bar && d.left < bar.right ? `${bar.bottom + 8}px` : '';
+  dock.style.top = '';
+  dock.style.removeProperty('--bar-lift');
+  dock.style.removeProperty('--bar-clear');
+  const dockBox = dock.getBoundingClientRect(),
+    bars = islandsOver(dockBox.left, dockBox.right);
+  if (!bars.length) return;
+  const barBottom = Math.max(...bars.map(box => box.bottom)),
+    barLeft = Math.min(...bars.map(box => box.left)),
+    tab = dock.querySelector<HTMLElement>(':scope > .win > .win-h');
+  if (tab && !dock.classList.contains('compact')) {
+    dock.style.setProperty('--bar-lift', `${Math.max(0, barBottom + 8 - dockBox.top - tab.offsetHeight)}px`);
+    dock.style.setProperty('--bar-clear', `${dockBox.right - barLeft + 12}px`);
+    if (dock.scrollHeight <= dock.clientHeight) return;
+    dock.style.removeProperty('--bar-lift');
+    dock.style.removeProperty('--bar-clear');
+  }
+  dock.style.top = `${barBottom + 8}px`;
 }
 addEventListener('resize', clearBar);
 dock.addEventListener('scroll', () => redraw(), { passive: true });
@@ -149,9 +172,8 @@ export const floating = (el: HTMLElement) => el.classList.contains('floating');
 const setFloatPos = (el: HTMLElement, x: number, y: number) => {
   // a tab stays reachable: below the toolbar only where the window would slide under it, not across the whole width
   const nx = Math.min(Math.max(0, x), innerWidth - 120),
-    bar = $('#bar')?.getBoundingClientRect();
-  const under = bar && nx < bar.right && nx + el.offsetWidth > bar.left;
-  const ny = Math.min(Math.max(under ? bar.bottom + 4 : 0, y), innerHeight - 40);
+    top = belowBar(nx, nx + el.offsetWidth * (parseFloat(el.style.getPropertyValue('--fk')) || 1));
+  const ny = Math.min(Math.max(top ? top + 4 : 0, y), innerHeight - 40);
   el.style.setProperty('--fx', `${Math.round(nx)}px`);
   el.style.setProperty('--fy', `${Math.round(ny)}px`);
 };
@@ -161,6 +183,8 @@ export function toggleFloat(el: HTMLElement) {
   if (!floating(el)) {
     if (el.classList.contains('full')) exitFull(); // first: it floats where it sits on the canvas, not at full view's corner
     const b = el.getBoundingClientRect();
+    // it keeps the size it had on screen: stuck at the zoom you were at, not snapped back to 100%
+    if (onCanvas(el)) el.style.setProperty('--fk', String(view.k));
     floatAt(el, b.left, b.top);
     return;
   }
@@ -203,6 +227,7 @@ function bringBack(el: HTMLElement) {
 /** Put a floating window back on the canvas, where it was. */
 function unfloat(el: HTMLElement) {
   el.classList.remove('floating');
+  el.style.removeProperty('--fk');
   world.append(el);
   sync(el);
 }
@@ -243,7 +268,7 @@ addEventListener('resize', () => {
     setFloatPos(el, parseFloat(el.style.getPropertyValue('--fx')), parseFloat(el.style.getPropertyValue('--fy')));
 });
 
-type Float = { id: string; x: number; y: number };
+type Float = { id: string; x: number; y: number; k?: number }; // k: the zoom it was stuck at (older layouts: 1)
 // saved pins and floats whose windows aren't on the canvas (yet): kept and written back, so a window that loads late
 // (or failed to load once) is still pinned when it shows up. ponytail: kept forever if it never does (a few bytes).
 let waitFloat: Float[] = [],
@@ -258,6 +283,7 @@ function restoreFloats() {
     const el = ids.get(f.id);
     if (el && !floating(el)) {
       el.classList.add('floating');
+      if (f.k && f.k !== 1) el.style.setProperty('--fk', String(f.k));
       setFloatPos(el, f.x, f.y);
       floats.append(el);
       raiseFloat(el);
@@ -286,6 +312,7 @@ persist(
         id: el.dataset.id!,
         x: parseFloat(el.style.getPropertyValue('--fx')),
         y: parseFloat(el.style.getPropertyValue('--fy')),
+        k: parseFloat(el.style.getPropertyValue('--fk')) || 1,
       })),
     ...waitFloat,
   ],

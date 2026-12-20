@@ -16,7 +16,10 @@ import (
 // ARNs with / and @); they end up on its command line, so nothing starting with - (it would read as an option).
 var modelRe = regexp.MustCompile(`^[\w.\[\]/@][\w.\[\]:/@-]{0,199}$`)
 
-// handleCardOp is the per-card operations: send a message (or take back a queued one), answer an approval, change mode, answer a canvas
+// taskRe: a background task's id as the CLI makes them ("a3f9…" for an agent, "b4wpo0eg6" for a shell).
+var taskRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
+// handleCardOp is the per-card operations: send a message (or take back a queued one), stop a background task, answer an approval, change mode, answer a canvas
 // call, interrupt, or close. live.Mu only guards the Registry map itself (live.Start spawns outside it, so two
 // concurrent /api/send calls for a new card still start one process); once a *Live is in hand, every card's I/O
 // runs unlocked from every other card's, and its backend serializes writes to that one card's process.
@@ -29,7 +32,15 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 		return
 	}
 	var lv *live.Live
+	var content any
+	var id string
 	if r.URL.Path == "/api/send" {
+		release := beginLocalSend(cid)
+		if release == nil {
+			sendJSON(w, map[string]any{"error": "This card has a run on the host"}, http.StatusConflict)
+			return
+		}
+		defer release()
 		sid, model, effort := str(body["sid"]), str(body["model"]), str(body["effort"])
 		if (sid != "" && !kind.SidOK(sid)) || (model != "" && !modelRe.MatchString(model)) || !effortOK(kindName, effort) {
 			http.Error(w, "", 400)
@@ -38,16 +49,60 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 		if effort != "" && kindName != "" && kindName != live.Default && !live.Accepts(kindName, model, effort) {
 			effort = "" // a level the picked model doesn't take: its own default rather than an error
 		}
+		switch p := body["p"].(type) {
+		case string:
+			content = p
+		case []any:
+			content = p
+		default:
+			http.Error(w, "", 400)
+			return
+		}
+		id = str(body["uuid"])
+		if id != "" && !config.UUIDRe.MatchString(id) {
+			http.Error(w, "", 400)
+			return
+		}
+		if kind.TextOnly && uploads.HasDocument(content) {
+			name := kind.Title
+			if name == "" {
+				name = kindName
+			}
+			sendJSON(w, map[string]any{"error": fmt.Sprintf("%s takes text only; PDFs can't be attached", name)}, 400)
+			return
+		}
+		if err := uploads.ValidateContent(content); err != nil {
+			sendJSON(w, map[string]any{"error": err.Error()}, 400)
+			return
+		}
 		var err error
-		if lv, err = live.Start(cid, kindName, sid, str(body["mode"]), model, effort); err != nil {
+		if lv, err = live.Start(cid, kindName, sid, str(body["mode"]), model, effort, truthy(body["handover"])); err != nil {
+			if errors.Is(err, live.ErrBackendConflict) {
+				sendJSON(w, map[string]any{"error": err.Error()}, http.StatusConflict)
+				return
+			}
 			sendJSON(w, map[string]any{"error": startError(kind, err)}, 500)
 			return
 		}
+	} else if r.URL.Path == "/api/close" {
+		var err error
+		if lv, err = live.TakeForClose(cid, kindName); err != nil {
+			sendJSON(w, map[string]any{"error": err.Error()}, http.StatusConflict)
+			return
+		}
 	} else {
+		if r.URL.Path == "/api/interrupt" {
+			if cancelled, alive := live.CancelStart(cid, kindName); cancelled {
+				sendJSON(w, map[string]any{"ok": true, "live": alive}, http.StatusOK)
+				return
+			}
+		}
 		live.Mu.Lock()
 		lv = live.Registry[cid]
-		if r.URL.Path == "/api/close" && lv != nil {
-			delete(live.Registry, cid)
+		if lv != nil && kindName != "" && lv.Kind != kindName {
+			live.Mu.Unlock()
+			sendJSON(w, map[string]any{"error": live.ErrBackendConflict.Error()}, http.StatusConflict)
+			return
 		}
 		live.Mu.Unlock()
 	}
@@ -67,33 +122,6 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 			lv.ChangeModel(model)
 			lv.SetModel(model)
 		}
-		var content any
-		switch p := body["p"].(type) {
-		case string:
-			content = p
-		case []any:
-			content = p
-		default:
-			http.Error(w, "", 400)
-			return
-		}
-		id := str(body["uuid"])
-		if id != "" && !config.UUIDRe.MatchString(id) {
-			http.Error(w, "", 400)
-			return
-		}
-		if kind.TextOnly && uploads.HasDocument(content) {
-			name := kind.Title
-			if name == "" {
-				name = kindName
-			}
-			sendJSON(w, map[string]any{"error": fmt.Sprintf("%s takes text only; PDFs can't be attached", name)}, 400)
-			return
-		}
-		if err = uploads.ValidateContent(content); err != nil {
-			sendJSON(w, map[string]any{"error": err.Error()}, 400)
-			return
-		}
 		err = lv.Send(content, id)
 
 	case "/api/unsend":
@@ -111,6 +139,28 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 			}
 		}
 		sendJSON(w, map[string]any{"cancelled": cancelled}, 200)
+		return
+
+	case "/api/stoptask":
+		// stop one background agent by the task id the CLI gave it (task_started); its end comes down the stream
+		id := str(body["task_id"])
+		if !taskRe.MatchString(id) {
+			http.Error(w, "", 400)
+			return
+		}
+		if lv == nil || !lv.Alive() {
+			sendJSON(w, map[string]any{"error": "not running"}, 409)
+			return
+		}
+		if can, err := lv.StopTask(id); !can || err != nil {
+			msg := "this agent can't stop a task"
+			if err != nil {
+				msg = err.Error()
+			}
+			sendJSON(w, map[string]any{"error": msg}, 502)
+			return
+		}
+		sendJSON(w, map[string]any{"ok": true}, 200)
 		return
 
 	case "/api/respond":
@@ -158,6 +208,10 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 		}
 	}
 	if err != nil {
+		if errors.Is(err, live.ErrBackendConflict) {
+			sendJSON(w, map[string]any{"error": err.Error()}, http.StatusConflict)
+			return
+		}
 		var refused *live.Refused
 		if errors.As(err, &refused) {
 			sendJSON(w, map[string]any{"error": refused.Error()}, 500)

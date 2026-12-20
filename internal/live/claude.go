@@ -36,7 +36,7 @@ func init() {
 	Register("claude", Kind{
 		Bin: "claude", Label: "claude (Claude Code CLI)", Install: "install it: https://claude.com/claude-code", Title: "Claude Code",
 		Blurb: "Your Claude subscription, through the claude CLI", Resume: "claude --resume",
-		Modes: config.Modes, Sid: config.UUIDRe, Unsend: true,
+		Modes: config.Modes, Sid: config.UUIDRe, Unsend: true, Stop: true,
 		Spawn: spawnClaude, Meta: claudeMeta, History: claudeHistory{}, OneShot: claudeOneShot,
 	})
 }
@@ -136,19 +136,52 @@ func spawnClaude(s Spec, sink Sink) (be Backend, err error) {
 
 func (c *claude) pump(sink Sink) {
 	br := bufio.NewReader(c.p.Out) // no line cap: a huge tool result must not stop the reading (the child would block)
+	var limit claudeUsageLimit
 	for {
 		raw, err := br.ReadBytes('\n')
 		if line := strings.TrimRight(string(raw), "\r\n"); strings.TrimSpace(line) != "" {
 			if strings.Contains(line, `"control_response"`) { // (answered checks it is one)
 				c.answered(line)
 			}
-			sink.Emit(line)
+			sink.Emit(limit.result(line))
 		}
 		if err != nil { // EOF, or the read end closed pipeGrace after the process exited
 			break
 		}
 	}
 	sink.Ended()
+}
+
+type claudeUsageLimit struct {
+	Status, ErrorCode string
+	ResetsAt          int64
+}
+
+// A plan-usage rejection can precede its terminal result. API 429 alone also covers temporary throttling.
+func (limit *claudeUsageLimit) result(line string) string {
+	if !strings.Contains(line, `"rate_limit_event"`) && !strings.Contains(line, `"result"`) {
+		return line
+	}
+	var m struct {
+		Type, Subtype   string
+		IsError         bool             `json:"is_error"`
+		ParentToolUseID string           `json:"parent_tool_use_id"`
+		RateLimitInfo   claudeUsageLimit `json:"rate_limit_info"`
+	}
+	if json.Unmarshal([]byte(line), &m) != nil || m.ParentToolUseID != "" {
+		return line
+	}
+	switch m.Type {
+	case "rate_limit_event":
+		*limit = m.RateLimitInfo
+	case "result":
+		info := *limit
+		*limit = claudeUsageLimit{}
+		if m.IsError && (info.Status == "rejected" || info.ErrorCode == "credits_required") && m.Subtype != "error_during_execution" {
+			return MarkUsageLimit(line, info.ResetsAt)
+		}
+	}
+	return line
 }
 
 func (c *claude) write(obj map[string]any) error {
@@ -188,6 +221,19 @@ func (c *claude) Send(content any, id string) error {
 // Unsend takes a message back out of the CLI's queue, if Claude hasn't read it yet: it reads queued messages at
 // the end of a turn, or between tool calls.
 func (c *claude) Unsend(id string) (bool, error) {
+	got, err := c.request(map[string]any{"subtype": "cancel_async_message", "message_uuid": id})
+	return got["cancelled"] == true, err
+}
+
+// StopTask stops one background task (stop_task, what the CLI's own task list sends): the CLI then reports it with a
+// task_notification whose status is "stopped".
+func (c *claude) StopTask(id string) error {
+	_, err := c.request(map[string]any{"subtype": "stop_task", "task_id": id})
+	return err
+}
+
+// request sends a control request and waits for its control_response: the response's payload, or its error.
+func (c *claude) request(req map[string]any) (map[string]any, error) {
 	rid := requestID()
 	ch := make(chan map[string]any, 1)
 	c.waitMu.Lock()
@@ -197,26 +243,22 @@ func (c *claude) Unsend(id string) (bool, error) {
 	c.waits[rid] = ch
 	c.waitMu.Unlock()
 	defer func() { c.waitMu.Lock(); delete(c.waits, rid); c.waitMu.Unlock() }()
-	err := c.write(map[string]any{
-		"type": "control_request", "request_id": rid,
-		"request": map[string]any{"subtype": "cancel_async_message", "message_uuid": id},
-	})
-	if err != nil {
-		return false, err
+	if err := c.write(map[string]any{"type": "control_request", "request_id": rid, "request": req}); err != nil {
+		return nil, err
 	}
 	select {
 	case r := <-ch:
 		if e, _ := r["error"].(string); e != "" {
-			return false, fmt.Errorf("%s", e)
+			return nil, fmt.Errorf("%s", e)
 		}
 		got, _ := r["response"].(map[string]any)
-		return got["cancelled"] == true, nil
+		return got, nil
 	case <-time.After(5 * time.Second): // an older CLI that doesn't know the request may never answer
-		return false, fmt.Errorf("no answer")
+		return nil, fmt.Errorf("no answer")
 	}
 }
 
-// answered hands a control_response to the Unsend waiting for it.
+// answered hands a control_response to the request waiting for it.
 func (c *claude) answered(line string) {
 	var d struct{ Response map[string]any }
 	if json.Unmarshal([]byte(line), &d) != nil || d.Response == nil {

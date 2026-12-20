@@ -262,6 +262,29 @@ func TestTrackTasks(t *testing.T) {
 	}
 }
 
+// A sub-agent woken by SendMessage runs again, so it counts as work until its next notification.
+func TestTrackTasksResumed(t *testing.T) {
+	l := NewForTest("", "g")
+	for _, s := range []struct {
+		what, line string
+		working    bool
+	}{
+		{"launched", `{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"Async agent launched successfully.\nagentId: a67eecf7b69e0b4c9 (internal ID)"}]}]}}`, true},
+		{"done", `{"type":"system","subtype":"task_notification","task_id":"a67eecf7b69e0b4c9","status":"completed"}`, false},
+		{"resumed (escaped in content)", `{"type":"user","message":{"content":[{"type":"tool_result","content":"{\"success\":true,\"message\":\"Resuming agent a67eecf\",\"resumedAgentId\":\"a67eecf7b69e0b4c9\"}"}]}}`, true},
+		{"done again", `{"type":"user","message":{"content":"<task-notification>\n<task-id>a67eecf7b69e0b4c9</task-id>\n<status>completed</status>"}}`, false},
+		{"resumed (tool_use_result)", `{"type":"user","tool_use_result":{"success":true,"resumedAgentId":"a67eecf7b69e0b4c9"}}`, true},
+		{"done a third time", `{"type":"system","subtype":"task_notification","task_id":"a67eecf7b69e0b4c9","status":"completed"}`, false},
+		{"a file that mentions the key", `{"type":"user","message":{"content":[{"type":"tool_result","content":"launchedRe matches resumedAgentId\\\":\\\"zzz\\\" here"}]}}`, false},
+		{"message to a running agent", `{"type":"user","message":{"content":[{"type":"tool_result","content":"{\"success\":true,\"message\":\"Message sent\"}"}]}}`, false},
+	} {
+		l.trackTasks(s.line)
+		if l.working() != s.working {
+			t.Fatalf("%s: working %v, want %v (tasks %v)", s.what, l.working(), s.working, l.tasks)
+		}
+	}
+}
+
 // The canvas MCP config reaches claude as a 0600 file (not on the command line), removed when it exits.
 func TestMCPConfigFile(t *testing.T) {
 	saved, savedRoot := claudeArgv, config.Root
@@ -287,7 +310,7 @@ func TestMCPConfigFile(t *testing.T) {
 
 // A backend nobody registered can't start a card, and leaves nothing registered.
 func TestStartUnknownBackend(t *testing.T) {
-	if _, err := Start("11111111-1111-1111-1111-111111111111", "nope", "", "", "", ""); err == nil {
+	if _, err := Start("11111111-1111-1111-1111-111111111111", "nope", "", "", "", "", false); err == nil {
 		t.Fatal("started a card with an unknown backend")
 	}
 	Mu.Lock()
@@ -374,20 +397,20 @@ func TestEffortReplacesIdle(t *testing.T) {
 	Register("test-effort", Kind{Spawn: func(Spec, Sink) (Backend, error) { return closeCount{closed: &closed}, nil }})
 	const cid = "22222222-2222-2222-2222-222222222222"
 	t.Cleanup(func() { Mu.Lock(); delete(Registry, cid); Mu.Unlock(); delete(kinds, "test-effort") })
-	a, _ := Start(cid, "test-effort", "", "", "", "high")
-	if b, _ := Start(cid, "test-effort", "", "", "", "high"); b != a || closed != 0 {
+	a, _ := Start(cid, "test-effort", "", "", "", "high", false)
+	if b, _ := Start(cid, "test-effort", "", "", "", "high", false); b != a || closed != 0 {
 		t.Fatal("same effort: replaced")
 	}
 	a.mu.Lock()
 	a.busy = true
 	a.mu.Unlock()
-	if b, _ := Start(cid, "test-effort", "", "", "", "low"); b != a {
+	if b, _ := Start(cid, "test-effort", "", "", "", "low", false); b != a {
 		t.Fatal("replaced mid-turn")
 	}
 	a.mu.Lock()
 	a.busy = false
 	a.mu.Unlock()
-	b, _ := Start(cid, "test-effort", "", "", "", "low")
+	b, _ := Start(cid, "test-effort", "", "", "", "low", false)
 	if b == a || closed != 1 || !a.replaced {
 		t.Fatalf("idle with another effort: same process %v, closed %d", b == a, closed)
 	}
@@ -406,8 +429,28 @@ func TestEffortSetterKeeps(t *testing.T) {
 	Register("test-effort2", Kind{Spawn: func(Spec, Sink) (Backend, error) { return effortCount{closeCount{closed: &closed}, &set}, nil }})
 	const cid = "33333333-3333-3333-3333-333333333333"
 	t.Cleanup(func() { Mu.Lock(); delete(Registry, cid); Mu.Unlock(); delete(kinds, "test-effort2") })
-	a, _ := Start(cid, "test-effort2", "", "", "", "high")
-	if b, _ := Start(cid, "test-effort2", "", "", "", "low"); b != a || closed != 0 || set != "low" {
+	a, _ := Start(cid, "test-effort2", "", "", "", "high", false)
+	if b, _ := Start(cid, "test-effort2", "", "", "", "low", false); b != a || closed != 0 || set != "low" {
 		t.Fatalf("same %v closed %d set %q", b == a, closed, set)
+	}
+}
+
+// A crashed process of another backend doesn't block a plain send until Reap removes it.
+func TestExitedOtherBackendNoConflict(t *testing.T) {
+	closed := 0
+	Register("test-other", Kind{Spawn: func(Spec, Sink) (Backend, error) { return closeCount{closed: &closed}, nil }})
+	const cid = "44444444-4444-4444-4444-444444444444"
+	t.Cleanup(func() { Mu.Lock(); delete(Registry, cid); Mu.Unlock(); delete(kinds, "test-other") })
+	old := NewForTest("", "g")
+	old.Kind = "claude"
+	old.mu.Lock()
+	old.exited = true
+	old.mu.Unlock()
+	Mu.Lock()
+	Registry[cid] = old
+	Mu.Unlock()
+	l, err := Start(cid, "test-other", "", "", "", "", false)
+	if err != nil || l == old || l.Kind != "test-other" {
+		t.Fatalf("err %v, same process %v", err, l == old)
 	}
 }

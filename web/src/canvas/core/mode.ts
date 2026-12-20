@@ -15,9 +15,11 @@ const buttons = { select: $('#mode-select'), hand: $('#mode-hand') };
 export const handDrag = () => mode === 'hand' || space;
 
 /** Bring the stage's cursor and the mode buttons in line with the mode. */
-function syncMode() {
+export function syncMode() {
   stage.classList.toggle('hand', handDrag());
-  for (const [m, b] of Object.entries(buttons)) pressed(b, m === mode);
+  // Draw mode (body.drawing, canvas/ink/ink.ts) is the tool in use then: Select and Hand don't look picked beside it
+  const drawing = document.body.classList.contains('drawing');
+  for (const [m, b] of Object.entries(buttons)) pressed(b, m === mode && !drawing);
 }
 /** Switch between Select and Hand mode (saved with the layout). */
 export function setMode(m: Mode) {

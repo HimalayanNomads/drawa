@@ -4,6 +4,7 @@
 // again in a day, Skip this version waits for the next release.
 import { api, post } from './api';
 import { $, make } from './dom';
+import { md } from './markdown';
 
 interface Info {
   current: string;
@@ -11,6 +12,7 @@ interface Info {
   url: string;
   available: boolean;
   installed?: string;
+  notes?: string; // the release's Markdown body, when the server could fetch it
 }
 
 const SKIP = 'drawa:update:skip',
@@ -21,6 +23,8 @@ const d = $<HTMLDialogElement>('#update');
 const title = d.querySelector('h2')!,
   text = d.querySelector('p')!;
 const [from, to] = [d.querySelector('.ver i')!, d.querySelector('.ver b')!];
+const link = d.querySelector<HTMLAnchorElement>('.ver a')!,
+  notes = d.querySelector<HTMLElement>('.notes')!;
 const [, later, go] = d.querySelectorAll<HTMLButtonElement>('.row button');
 let info: Info,
   busy = false;
@@ -139,10 +143,24 @@ function show(i: Info) {
   go.textContent = 'Update';
   from.textContent = i.current;
   to.textContent = i.latest;
+  if (i.url) link.href = i.url;
+  notes.innerHTML = i.notes ? md(tidyNotes(i.notes)) : '';
+  notes.hidden = !i.notes;
+  link.textContent = i.notes ? 'Full notes' : 'What’s new'; // the notes usually open with their own What's new heading
+  // a link in the notes would otherwise replace Drawa itself
+  for (const l of notes.querySelectorAll('a')) Object.assign(l, { target: '_blank', rel: 'noopener' });
   showStatus();
   d.returnValue = '';
   d.showModal();
 }
+
+/** GitHub's generated notes, shortened for a small box: "by @who in <PR url>" becomes a linked (#123), and the
+ *  Full Changelog line goes (Full notes links the release). Hand-written notes pass through unchanged. */
+export const tidyNotes = (text: string) =>
+  text
+    .replace(/ by @[\w-]+ in (https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+))/g, ' ([#$2]($1))')
+    .replace(/^\*\*Full Changelog\*\*:.*$/m, '')
+    .trim();
 
 /** Ask the server whether a newer release is out, and offer it unless you skipped or snoozed that version. */
 async function check() {

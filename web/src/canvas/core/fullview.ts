@@ -54,7 +54,7 @@ export function toggleFull(el: HTMLElement) {
   zoomable(el);
 }
 
-// A picture in full view (image, diagram, sketch, a previewed picture: anything drawn in a fitted inkBox) zooms with
+// A picture in full view (image, diagram, a previewed picture: anything drawn in a fitted inkBox) zooms with
 // the wheel or a pinch and pans by dragging. The transform is on the ink box itself, so its strokes zoom with it and
 // Draw mode places new ones from its on-screen rect (ink.ts placeAt): they land on the same spot at any zoom.
 // ponytail: a pen's width is screen px at the moment of drawing, so strokes drawn zoomed in look thinner zoomed out.

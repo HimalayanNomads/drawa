@@ -84,8 +84,9 @@ func claudeMeta() map[string]any {
 // usageRe: `/usage`'s two summary lines. ponytail: scrapes the CLI's human-readable text (no structured form
 // exists outside a real, billed turn's rate_limit_event) — if Claude Code ever rewords this, matches just stop and
 // Meta() quietly omits the usage-window fields rather than breaking the rest of it.
-// the time has no minutes when the reset falls exactly on the hour ("at 10pm", not "at 10:00pm").
-var usageRe = regexp.MustCompile(`(?m)^(Current session|Current week[^:]*): (\d+)% used . resets (\w+ \d+) at (\d{1,2})(?::(\d{2}))?(am|pm) \(([^)]+)\)`)
+// the time has no minutes when the reset falls exactly on the hour ("at 10pm", not "at 10:00pm"). Older CLIs put
+// " at " between the date and the time, newer ones a comma ("resets Oct 31, 6:15pm"): both match.
+var usageRe = regexp.MustCompile(`(?m)^(Current session|Current week[^:]*): (\d+)% used . resets (\w+ \d+)(?:,| at) (\d{1,2})(?::(\d{2}))?(am|pm) \(([^)]+)\)`)
 
 // addUsage parses `/usage`'s reply into usageUtil/usageResetAt (the 5-hour window) and weeklyUtil/weeklyResetAt,
 // as unix seconds. The CLI gives no year, so `now`'s year is assumed, correcting for the one case that's wrong: a
@@ -97,9 +98,11 @@ func addUsage(out map[string]any, text string, now time.Time) {
 		if resetAt == 0 {
 			continue
 		}
-		if m[1] == "Current session" {
+		switch {
+		case m[1] == "Current session":
 			out["usageUtil"], out["usageResetAt"] = util, resetAt
-		} else if out["weeklyUtil"] == nil { // "(all models)" comes first, a per-model week after it
+		case m[1] == "Current week (all models)" || out["weeklyUtil"] == nil:
+			// the all-models week by name; another week line only stands in when there's no such line
 			out["weeklyUtil"], out["weeklyResetAt"] = util, resetAt
 		}
 	}

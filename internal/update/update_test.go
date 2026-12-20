@@ -3,7 +3,9 @@ package update
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestNewer(t *testing.T) {
@@ -54,5 +56,27 @@ func TestResolveTagNoRelease(t *testing.T) {
 
 	if _, _, err := resolveTag(srv.URL + "/x/releases/latest"); err == nil {
 		t.Error("want an error when there's no release to redirect to")
+	}
+}
+
+func TestFetchNotes(t *testing.T) {
+	body := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	body = `{"tag_name":"v1.2.3","body":"  ## Fixes\n- one\n  "}`
+	if n, err := fetchNotes(srv.URL); err != nil || n != "## Fixes\n- one" {
+		t.Errorf("fetchNotes = %q, %v", n, err)
+	}
+	body = `{"body":"` + strings.Repeat("é", maxNotes) + `"}` // 2 bytes each, so the cap lands mid-rune half the time
+	n, err := fetchNotes(srv.URL)
+	if err != nil || len(n) > maxNotes+10 || !utf8.ValidString(n) || !strings.HasSuffix(n, "…") {
+		t.Errorf("capped notes: len %d, valid %v, err %v", len(n), utf8.ValidString(n), err)
+	}
+	body = `not json`
+	if _, err := fetchNotes(srv.URL); err == nil {
+		t.Error("want an error for a body that isn't JSON")
 	}
 }

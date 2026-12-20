@@ -11,30 +11,38 @@ export interface MenuItem {
   label: string;
   icon?: string; // an svg (ICON from lib/dom.ts, or the toolbar's own)
   keys?: string; // one combo, drawn as key caps: "Shift+F"
+  note?: string; // a muted word at the row's end, where keys go (an agent's state)
   run: () => void;
 }
 /** `els` is what was right-clicked: a window (or the selection it's in), or [] for the empty canvas. Return no
  *  items to leave the section out. */
-type Section = { title: string; items: (els: HTMLElement[]) => MenuItem[] };
+type Section = { title: string; items: (els: HTMLElement[]) => MenuItem[]; askedOnly: boolean };
 const sections: Section[] = [];
-/** Add a section. Sections show in registration order (main.ts's import order). */
-export const menuSection = (title: string, items: Section['items']) => void sections.push({ title, items });
+/** Add a section. Sections show in registration order (main.ts's import order). `askedOnly`: left out of the
+ *  right-click menu, shown only when openMenu names it (a button's own menu, as a card's count opens). */
+export const menuSection = (title: string, items: Section['items'], askedOnly = false) =>
+  void sections.push({ title, items, askedOnly });
 
-let menu: HTMLElement | null = null;
-/** Close the right-click menu. */
-const closeMenu = () => {
+let menu: HTMLElement | null = null,
+  opener: HTMLElement | null = null; // the button whose menu this is (the toolbar's ☰), if a button opened it
+/** Close the right-click menu; `refocus` hands focus back to the button that opened it. */
+const closeMenu = (refocus = false) => {
   menu?.remove();
   menu = null;
+  opener?.setAttribute('aria-expanded', 'false');
+  if (refocus) opener?.focus();
+  opener = null;
 };
 addEventListener(
   'pointerdown',
   e => {
-    if (menu && !menu.contains(e.target as Node)) closeMenu();
+    // its own button closes it with its click, not here (or the click would open it again)
+    if (menu && !menu.contains(e.target as Node) && !opener?.contains(e.target as Node)) closeMenu();
   },
   true,
 );
-addEventListener('wheel', closeMenu, { passive: true });
-addEventListener('blur', closeMenu);
+addEventListener('wheel', () => closeMenu(), { passive: true });
+addEventListener('blur', () => closeMenu());
 
 /** One action's row in the right-click menu: its icon, label and keys. */
 function menuRow(it: MenuItem) {
@@ -44,9 +52,10 @@ function menuRow(it: MenuItem) {
   const ic = b.appendChild(make('span', 'ctx-icon'));
   if (it.icon) ic.innerHTML = it.icon;
   b.append(make('span', 'xsel-text', it.label));
-  if (it.keys) {
+  if (it.keys || it.note) {
     const k = b.appendChild(make('span', 'ctx-keys'));
-    for (const key of keysOf(it.keys)) k.append(make('kbd', '', key));
+    if (it.note) k.append(make('span', 'ctx-note', it.note));
+    if (it.keys) for (const key of keysOf(it.keys)) k.append(make('kbd', '', key));
   }
   b.onclick = () => {
     closeMenu();
@@ -55,24 +64,33 @@ function menuRow(it: MenuItem) {
   return b;
 }
 
-/** Open the menu at a screen point; `only` limits it to one section (the selection bar's Layer button). */
-export function openMenu(els: HTMLElement[], x: number, y: number, only?: string) {
+/** Open the menu at a screen point; `only` limits it to those sections (the selection bar's Layer button, a card's
+ *  count), their titles shown only when there's more than one. `button`: the button it belongs to, which toggles it
+ *  (aria-expanded) and gets the focus back when Esc closes it. */
+export function openMenu(els: HTMLElement[], x: number, y: number, only?: string[], button?: HTMLElement) {
+  const again = button && opener === button;
   closeMenu();
+  if (again) return;
   const m = make('div', 'xsel-menu ctx-menu');
   m.setAttribute('role', 'menu');
   for (const s of sections) {
-    if (only && s.title !== only) continue;
+    if (only ? !only.includes(s.title) : s.askedOnly) continue;
     const list = s.items(els);
     if (!list.length) continue;
     const id = `ctx-${s.title.toLowerCase().replace(/\W+/g, '-')}`;
     const group = m.appendChild(make('div', 'ctx-group'));
     group.setAttribute('role', 'group');
-    group.setAttribute('aria-labelledby', id);
-    if (!only) group.append(Object.assign(make('div', 'ctx-head', s.title), { id }));
+    // a section titled '' has no header (the ☰ menu's own rows, above its titled Canvas choices)
+    if (s.title && (!only || only.length > 1)) {
+      group.setAttribute('aria-labelledby', id);
+      group.append(Object.assign(make('div', 'ctx-head', s.title), { id }));
+    }
     group.append(...list.map(menuRow));
   }
   if (!m.childElementCount) return;
   menu = document.body.appendChild(m);
+  opener = button ?? null;
+  opener?.setAttribute('aria-expanded', 'true');
   m.addEventListener('keydown', keys);
   keepOnScreen(m, x, y);
   m.tabIndex = -1;
@@ -96,7 +114,7 @@ function keys(e: KeyboardEvent) {
             : -1;
   if (e.key === 'Escape' || e.key === 'Tab') {
     e.preventDefault();
-    closeMenu();
+    closeMenu(true);
   } else if (to >= 0) {
     e.preventDefault();
     rows[to].focus();

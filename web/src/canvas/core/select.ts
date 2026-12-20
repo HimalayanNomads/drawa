@@ -4,7 +4,7 @@
 // remove path. Only items laid out on the canvas take part: pinned, floating and full-view windows don't.
 
 import { asOneUndoStep } from '../../lib/actions';
-import { button, confirmBox, EDITABLE, ICON, iconButton, keepOnScreen, make, toast } from '../../lib/dom';
+import { confirmBox, EDITABLE, iconButton, keepOnScreen, LUCIDE, make, toast } from '../../lib/dom';
 import { command } from '../../lib/keys';
 import { redraw } from '../graph/graph';
 import { drawing } from '../ink/ink';
@@ -155,22 +155,34 @@ const count = make('span', 'n');
 const bar = document.body.appendChild(make('div', 'selbar float'));
 bar.setAttribute('role', 'toolbar');
 bar.setAttribute('aria-label', 'Selected items');
-const del = button('Delete', '', () => {
+/** One of the bar's buttons: its icon, then its label (a phone shows the icon only, so the label also names it). */
+function barButton(label: string, icon: string, onClick: () => void) {
+  const action = make('button', 'btn');
+  action.innerHTML = icon;
+  action.append(make('span', 'label', label));
+  action.setAttribute('aria-label', label);
+  action.onclick = onClick;
+  return action;
+}
+const del = barButton('Delete', LUCIDE.trash, () => {
   removeSelected();
 });
-bar.append(count, del, iconButton(ICON.x, 'Clear selection (Esc)', clearSelection));
+del.classList.add('del');
+const clear = iconButton(LUCIDE.x, 'Clear selection (Esc)', clearSelection, 'selclear');
+bar.append(count, del, clear);
 bar.hidden = true;
 const actions: { b: HTMLButtonElement; when: (els: HTMLElement[]) => boolean }[] = [];
 let shownFor = -1; // the selection the actions were last shown for (its `picks`)
-/** A button on the bar by the selection, before Delete (items/group/group.ts: Group, Ungroup). `when`: shown only for
- *  selections it applies to. */
+/** A button on the bar by the selection, before Delete (items/group/group.ts: Group, Ungroup). `icon`: a LUCIDE icon
+ *  before its label. `when`: shown only for selections it applies to. */
 export function selectionAction(
   label: string,
   tip: string,
+  icon: string,
   fn: () => void,
   when: (els: HTMLElement[]) => boolean = () => true,
 ) {
-  const b = button(label, '', fn);
+  const b = barButton(label, icon, fn);
   b.title = tip;
   bar.insertBefore(b, del);
   actions.push({ b, when });

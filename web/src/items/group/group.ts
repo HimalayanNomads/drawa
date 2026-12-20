@@ -10,6 +10,7 @@ import {
   byIds,
   items,
   liveRect,
+  nested,
   onCanvas,
   onGone,
   parked,
@@ -19,6 +20,7 @@ import {
   savedRect,
 } from '../../canvas/core/items';
 import { handDrag } from '../../canvas/core/mode';
+import { laneSlot } from '../../canvas/core/placegeom';
 import { nearestFree, spawnIn } from '../../canvas/core/placement';
 import { referable } from '../../canvas/core/refs';
 import { lockedHint, onSelect, removable, removeItem } from '../../canvas/core/select';
@@ -293,6 +295,8 @@ function hide(g: HTMLElement, on: boolean) {
   // group is collapsed shows until the group opens again
   for (const m of members(g)) {
     if (on && !onCanvas(m)) continue;
+    // a window hidden by something else stays as that left it
+    if (m.dataset.hiddenIn && m.dataset.hiddenIn !== g.dataset.id) continue;
     if (on) m.dataset.hiddenIn = g.dataset.id!;
     else delete m.dataset.hiddenIn;
     m.inert = on;
@@ -384,12 +388,13 @@ onChange(viewOnly => {
   const gs = groups();
   if (!gs.length) return;
   const found = byIds();
+  for (const g of gs) for (const m of members(g, found)) if (nested(m)) pulledIn(g, m);
   gs.forEach(g => adopt(g, found));
   const fits = gs
     .filter(g => onCanvas(g) && !g.classList.contains('min'))
     .map(g => {
       // pinned windows (sidebar, floating) count too: rect() gives their spot on the canvas, kept for their return
-      const ms = members(g, found).map(el => ({ el, r: rect(el) }));
+      const ms = members(g, found).map(el => ({ el, r: onCanvas(el) ? liveRect(el) : rect(el) })); // a collapsed window: just its tab
       const r = frameAround([...ms.map(m => m.r), ...inkRects(g)], PAD, tabH());
       return { g, r, pinned: ms.filter(m => !onCanvas(m.el)) };
     });
@@ -592,9 +597,17 @@ spawnIn((from, w, h) => {
           ].some(([x, y]) => inside(styleRect(g), x, y)),
       ));
   if (!g || !open(g)) return null;
-  const f = item ? rect(from) : from,
-    want = item ? { x: f.x + f.w + GAP, y: f.y, w, h } : from;
-  const r = placeIn(members(g).map(sizeOf), want, inner(styleRect(g), PAD, tabH()), GAP);
+  // made by an item: the same lane rule as off a group (the frame grows to fit); at a spot: the nearest room inside
+  const r = item
+    ? laneSlot(
+        rect(from),
+        members(g)
+          .filter(m => m !== from)
+          .map(sizeOf),
+        w,
+        h,
+      )
+    : placeIn(members(g).map(sizeOf), from, inner(styleRect(g), PAD, tabH()), GAP);
   const x = Math.round(r.x),
     y = Math.round(r.y);
   if (pending) {
@@ -624,6 +637,22 @@ function release(g: HTMLElement) {
     }
   }
   hideInk(g, false);
+}
+
+/** A window pulled into its card (canvas/core/windows.ts) leaves its group: the frame has nothing of it to wrap, and
+ *  would hold a placeholder where it was. The last one out takes the frame. ponytail: no Undo for that frame (pop the
+ *  window out and group it again); one pulled in while its group is collapsed shows again inside the card. */
+function pulledIn(g: HTMLElement, el: HTMLElement) {
+  if (el.dataset.hiddenIn === g.dataset.id) {
+    delete el.dataset.hiddenIn;
+    el.inert = false;
+  }
+  if (lastOne(g, el)) ungroup(g);
+  else
+    setIds(
+      g,
+      memberIds(g).filter(id => id !== el.dataset.id),
+    );
 }
 
 /** A window removed from the canvas leaves its group; the last one out takes the frame with it. */

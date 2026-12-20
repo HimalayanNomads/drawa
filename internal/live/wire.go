@@ -3,6 +3,8 @@ package live
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 // The wire format: what every backend emits through its Sink, whatever its own protocol, so the page and the
@@ -25,7 +27,8 @@ import (
 //   - {"type":"control_cancel_request","request_id"}: the agent took an ask back without an answer (its turn was
 //     stopped, say); the page closes that ask.
 //   - {"type":"result","subtype","is_error","result","total_cost_usd","usage","modelUsage":{m:{contextWindow}}}:
-//     ends every turn; subtype error_during_execution reads as "Stopped".
+//     ends every turn; subtype error_during_execution reads as "Stopped". A provider-confirmed usage limit
+//     adds "usage_limit":true and, when available, "resets_at" in Unix seconds.
 //   - Lines of a sub-agent carry "parent_tool_use_id" (its Agent call's tool_use id); only assistant and user
 //     lines are read for them.
 //   - {"type":"error","text"}: something to show that isn't the agent's output.
@@ -34,6 +37,16 @@ import (
 // old_string, new_string, content), Bash (command), Glob, Grep (pattern), WebFetch (url), Agent (description,
 // prompt, subagent_type), TodoWrite (todos), AskUserQuestion, ExitPlanMode (plan). Anything else shows as a
 // generic tool row. Live adds its own lines (exit, canvas_call, _gap, attach); backends don't emit those.
+
+// MarkUsageLimit adds fields to a validated result without re-encoding its provider payload.
+func MarkUsageLimit(result string, resetsAt int64) string {
+	result = strings.TrimSpace(result)
+	result = result[:len(result)-1] + `,"usage_limit":true`
+	if resetsAt > 0 {
+		result += `,"resets_at":` + strconv.FormatInt(resetsAt, 10)
+	}
+	return result + "}"
+}
 
 // CheckWire checks a translated stream against the rules the page depends on: blocks open and close in order
 // within a message, tool results answer an earlier tool call, asks carry an id (and a cancel names one), and a

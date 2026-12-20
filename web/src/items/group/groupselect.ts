@@ -6,6 +6,7 @@ import { clearSelection, refreshActions, selected, selectedInk, selectionAction 
 import { changed } from '../../canvas/core/view';
 import { expand } from '../../canvas/core/window';
 import { groupStrokes, oneGroup, ungroupStrokes } from '../../canvas/ink/inksel';
+import { LUCIDE } from '../../lib/dom';
 import { command } from '../../lib/keys';
 import { flash, group, groupable, groupOf, groups, isGroup, join, members, settleFrom, ungroup } from './group';
 import { groupableInk, groupInk, inkGroupOf, joinInk } from './groupink';
@@ -83,12 +84,14 @@ command({
 selectionAction(
   'Group',
   'Group the selection (Ctrl+G): drawings alone without a frame; groups in it merge',
+  LUCIDE.group,
   groupSelection,
   els => changes(touched(els)),
 );
 selectionAction(
   'Ungroup',
   'Remove the selected groups, keep what they held (Ctrl+Shift+G)',
+  LUCIDE.ungroup,
   ungroupSelection,
   els => els.some(isGroup) || selectedInk().some(s => !!s.g),
 );

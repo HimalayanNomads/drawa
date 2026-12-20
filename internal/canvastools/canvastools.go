@@ -65,7 +65,7 @@ var Tools = []map[string]any{
 				"title": map[string]any{"type": "string", "description": "Window title (doc, diagram, snippet, image; a doc defaults to its first heading)"},
 				"type":  map[string]any{"type": "string", "enum": []string{"code", "text", "output"}, "description": "Snippet only (default code)"},
 				"lang":  map[string]any{"type": "string", "description": "Snippet code language, e.g. ts, py"},
-				"near":  map[string]any{"type": "string", "description": "Place it beside this item id instead of your card"},
+				"near":  map[string]any{"type": "string", "description": "Put it in the group this item id is in (none: in no group); it still goes beside your card"},
 			},
 			"required": []string{"kind"},
 		},

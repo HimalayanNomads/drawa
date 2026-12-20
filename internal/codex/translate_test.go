@@ -207,6 +207,51 @@ func feed(tr *translator, frames ...string) []string {
 
 const turn1 = `{"method":"turn/started","params":{"turn":{"id":"t1"}}}`
 
+func TestCodexUsageLimitResults(t *testing.T) {
+	const limitError = `{"method":"error","params":{"turnId":"t1","willRetry":false,"error":{"message":"quota reached","codexErrorInfo":"usageLimitExceeded"}}}`
+	for _, tc := range []struct {
+		name, notification, result string
+		limited                    bool
+	}{
+		{"usage quota", "", `{"status":"failed","error":{"message":"quota reached","codexErrorInfo":"usageLimitExceeded"}}`, true},
+		{"transient rate limit", "", `{"status":"failed","error":{"message":"rate limit exceeded","codexErrorInfo":"rateLimitExceeded"}}`, false},
+		{"account spend cap", "", `{"status":"failed","error":{"message":"spend cap reached","codexErrorInfo":"apiKeySpendLimitExceeded"}}`, true},
+		{"nonretrying notification", limitError, `{"status":"failed"}`, true},
+		{"retrying notification", strings.Replace(limitError, `"willRetry":false`, `"willRetry":true`, 1), `{"status":"failed"}`, false},
+		{"interruption", limitError, `{"status":"interrupted"}`, false},
+		{"different terminal error", limitError, `{"status":"failed","error":{"message":"quota reached","codexErrorInfo":"serverOverloaded"}}`, false},
+		{"unknown code and message", "", `{"status":"failed","error":{"message":"quota reached","codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":429}}}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := newTranslator("t", "m")
+			lines := feed(tr, turn1, tc.notification, `{"method":"turn/completed","params":{"turn":`+tc.result+`}}`)
+			result := lines[len(lines)-1]
+			if got := strings.Contains(result, `"usage_limit":true`); got != tc.limited || !strings.Contains(result, `"is_error":true`) {
+				t.Errorf("unexpected result: %s", result)
+			}
+			lines = feed(tr, turn1, `{"method":"turn/completed","params":{"turn":{"status":"failed"}}}`)
+			if strings.Contains(lines[len(lines)-1], `"usage_limit"`) {
+				t.Errorf("limit carried into next turn: %q", lines)
+			}
+		})
+	}
+}
+
+func TestCodexUsageLimitReset(t *testing.T) {
+	tr := newTranslator("t", "m")
+	const quota = `{"method":"turn/completed","params":{"turn":{"status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}}}`
+	const windows = `"primary":{"usedPercent":100,"resetsAt":2000000000},"secondary":{"usedPercent":99,"resetsAt":2000000100}`
+	lines := feed(tr, turn1,
+		`{"method":"account/rateLimits/updated","params":{"rateLimits":{"rateLimitReachedType":"rate_limit_reached",`+windows+`}}}`, quota)
+	if !strings.Contains(lines[len(lines)-1], `"resets_at":2000000000`) {
+		t.Fatalf("reset for exhausted bucket missing: %q", lines)
+	}
+	lines = feed(tr, turn1, `{"method":"account/rateLimits/updated","params":{"rateLimits":{`+windows+`}}}`, quota)
+	if strings.Contains(lines[len(lines)-1], `"resets_at"`) {
+		t.Fatalf("reused an earlier reset or inferred one from percentages: %q", lines)
+	}
+}
+
 // Codex's plan is drawn as Claude's to-do list, finished at once.
 func TestPlanAsTodos(t *testing.T) {
 	out := strings.Join(feed(newTranslator("s", "m"), turn1,

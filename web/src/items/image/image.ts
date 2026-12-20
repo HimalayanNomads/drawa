@@ -10,6 +10,7 @@ import { persist, each } from '../../lib/store';
 import { getBlob, putBlob, dropBlob, base64 } from '../../lib/blobs';
 import { items, rect, savedRect, type Rect } from '../../canvas/core/items';
 import { toWorld, viewCenter, changed } from '../../canvas/core/view';
+import { W } from '../../canvas/core/placegeom';
 import { spotAt } from '../../canvas/core/placement';
 import { makeWindow, winTitle, removeButton } from '../../canvas/core/window';
 import { onReconnect } from '../../lib/connection';
@@ -203,10 +204,13 @@ export async function addImage(blob: Blob, title: string, at?: { x: number; y: n
   const [img] = await readImages([new File([blob], title, { type: blob.type })]); // scaled to what Claude can use
   if (!img) throw new Error("That file couldn't be read as an image.");
   URL.revokeObjectURL(img.url); // shown from the server (or IndexedDB) instead
+  // a GIF keeps its own bytes, or scaling would flatten it to one still frame; Claude gets a scaled copy (content)
+  const gif = blob.type === 'image/gif' && blob.size <= 15_000_000, // the server's limit
+    kept = gif ? blob : img.blob!;
   const size = fit(img.w!, img.h!),
     id = uuid();
-  const src = (await upload(img.data)) ?? undefined;
-  if (!src) await putBlob(id, img.blob!); // the server is unreachable: keep it in this browser for now
+  const src = (await upload(gif ? await base64(blob) : img.data)) ?? undefined;
+  if (!src) await putBlob(id, kept); // the server is unreachable: keep it in this browser for now
   const c = viewCenter(),
     r = spotAt({ ...(at ?? { x: c.x - size.w / 2, y: c.y - size.h / 2 }), ...size });
   const el = imageWindow({ id, title, rect: r, src });
@@ -242,7 +246,7 @@ addEventListener('drop', e => {
 /* ---------- Claude, saving, sending ---------- */
 creatable('image', {
   needs: 'path',
-  size: () => ({ w: 480, h: 360 }),
+  size: () => ({ w: W.L, h: 352 }),
   create: async (a, r) => {
     // the server already stored Claude's file (a.image is its key); addImage scales it to what Claude can take back,
     // storing that copy (the same key when no scaling was needed)
@@ -272,6 +276,9 @@ referable('image', {
       ? fetch(`/api/images/${el.dataset.src}`).then(r => (r.ok ? r.blob() : undefined))
       : getBlob(el.dataset.id!)
     ).catch(() => undefined);
-    return b ? { text, image: await base64(b), imageType: b.type } : { text: `${text} (no longer stored)` };
+    if (!b) return { text: `${text} (no longer stored)` };
+    const [s] = await readImages([new File([b], label, { type: b.type })]); // a kept GIF may be too big to send as is
+    if (s) URL.revokeObjectURL(s.url);
+    return s ? { text, image: s.data, imageType: s.type } : { text, image: await base64(b), imageType: b.type };
   },
 });

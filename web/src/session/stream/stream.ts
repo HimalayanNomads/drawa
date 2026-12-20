@@ -2,7 +2,7 @@
 // Rendering Claude's stream-json output into a card: text, thinking, tool calls and their results, sub-agent
 // activity, background-agent notifications. Saved transcripts replay through the same path, so the graph rebuilds too.
 import type { ContentBlock, SavedMessage } from '../../lib/api';
-import { make, relPath, truncate, button } from '../../lib/dom';
+import { button, iconButton, LUCIDE, make, relPath, truncate } from '../../lib/dom';
 import { save } from '../../lib/store';
 import { md, enhance } from '../../lib/markdown';
 import { touchedFile, ranCommand, settle, requestEnded, type Act } from '../../canvas/graph/graph';
@@ -19,9 +19,13 @@ import {
   agentId,
   agentCall,
   agentMessaged,
+  agentResumed,
   relayed,
 } from '../../items/agent';
+import { endState, resultState, resumedId } from '../../items/agentstate';
+import { AgentState } from '../../types/windows';
 import { appendToLog, follow, renderCard } from '../card/render';
+import { promptBubble } from '../card/turns';
 import { clearSession } from '../card/session';
 import { SessionStopReason, type Session, type ToolRow, type Block } from '../../types/session';
 import { approval, withdrawAsk } from './asks';
@@ -32,8 +36,10 @@ import { setMode, modeRefused } from '../card/mode';
 import { TASK_TOOLS, taskCall, taskResult } from './tasks';
 import { loadSessions } from '../card/history';
 import { cliNotice, handoff, report } from './notices';
+import { groupArg, joinRun, settleGroup } from './toolgroups';
 import { who, modesOf } from '../../lib/agents';
 import { showItem } from '../../canvas/core/tools';
+import { hideHandover } from '../card/handoverPolicy';
 // what a refused tool call means in each mode, and what to do about it (shown under the turn)
 const REFUSED =
   'It was refused. Switch this card to Allow edits, Auto or Allow everything and ask again to let it run.';
@@ -80,7 +86,7 @@ const REFS = '\n\nReferenced from my canvas:\n\n'; // what refs.ts toContent put
 /** A message you sent, read back from a transcript: what you typed, with its references' contents folded away. */
 function sentBubble(text: string, uuid?: string) {
   const at = text.indexOf(REFS),
-    b = make('div', 'me', at < 0 ? text : text.slice(0, at));
+    b = promptBubble(at < 0 ? text : text.slice(0, at));
   if (uuid) b.dataset.uuid = uuid;
   if (at < 0) return b;
   const d = make('details', 'refdump');
@@ -97,7 +103,7 @@ const xmlTags = (xml: string, name: string) =>
 /** A tool call's effect on the graph (file nodes, terminal). Returns the diff block for edits. */
 function wire(S: Session, id: string, name: string, inp: Record<string, any>): Change | undefined {
   const act = ACTS[name];
-  if (act === 'run' && inp.command) ranCommand(S, id, inp.command);
+  if (act === 'run' && inp.command) ranCommand(S, id, inp.command, inp.description);
   else if (act && inp.file_path) {
     const file = relPath(inp.file_path);
     const c = act !== 'read' ? change(S, name, file, inp) : undefined;
@@ -109,8 +115,11 @@ function wire(S: Session, id: string, name: string, inp: Record<string, any>): C
 
 /** A content block starts streaming: text, thinking or a tool call gets its element in the log. */
 function startBlock(S: Session, i: number, b: ContentBlock) {
-  if (b.type === 'text') S.blocks[i] = { type: 'text', buf: '', el: appendToLog(S, make('div', 'md')) };
-  else if (b.type === 'thinking') {
+  if (b.type === 'text') {
+    const el = appendToLog(S, make('div', 'md'));
+    el.dataset.backend = S.backend;
+    S.blocks[i] = { type: 'text', buf: '', el };
+  } else if (b.type === 'thinking') {
     const d = appendToLog(S, toolRow('think run', 'Thinking'));
     d.open = true;
     S.blocks[i] = { type: 'thinking', buf: '', el: d.appendChild(make('div')), d };
@@ -124,6 +133,7 @@ function startBlock(S: Session, i: number, b: ContentBlock) {
         label,
       ),
     );
+    if (!d.classList.contains('agent')) joinRun(d, b.name ?? 'Tool', label); // agents keep a row each: each has a window
     S.tools[b.id!] = d;
     S.blocks[i] = { type: 'tool_use', buf: '', d, name: b.name, id: b.id };
   }
@@ -229,19 +239,26 @@ function endBlock(S: Session, i: number) {
     } else if (d.classList.contains('agent')) {
       // its work shows in its own window; the row stays compact and opens it
       agentWindow(S, k.id!, inp, !S.replaying);
-      const w = make('button', 'jump', 'Open window');
-      w.onclick = e => {
-        e.preventDefault();
-        showAgent(k.id!);
-      };
-      d.querySelector('.st')!.before(w); // (its window has a box for messaging the agent)
+      // (its window has a box for messaging the agent)
+      d.querySelector('summary')!.append(iconButton(LUCIDE.windows, 'Open window', () => showAgent(k.id!), 'winbtn'));
     } else {
       if (k.name === 'SendMessage' && inp.to) agentMessaged(k.id!, String(inp.to)); // the agent's reply goes to its window
       // edits skip this: their diff is the input
-      const pre = d.appendChild(make('div', 'io')).appendChild(make('pre', '', JSON.stringify(inp, null, 2)));
-      pre.dataset.l = 'Input';
+      const io = d.appendChild(make('div', 'io'));
+      if (ACTS[k.name ?? ''] === 'run' && inp.command) io.append(terminal(inp));
+      else io.appendChild(make('pre', '', JSON.stringify(inp, null, 2))).dataset.l = 'Input';
     }
+    groupArg(d, d.querySelector('.arg')!.textContent ?? '');
   }
+}
+
+/** A shell command's input as a terminal shows it: what it's for as a comment, then a prompt line (the output joins
+ *  it when it comes). */
+function terminal(input: Record<string, any>) {
+  const pre = make('pre', 'term');
+  if (input.description) pre.append(make('span', 'tcmd-note', `# ${input.description}\n`));
+  pre.append(make('span', 'tcmd-p', '$ '), make('span', 'tcmd-cmd', String(input.command)));
+  return pre;
 }
 
 /** A tool call's result: its row gets the output and its state, and the graph hears about it. */
@@ -254,11 +271,13 @@ function toolResult(S: Session, r: ContentBlock) {
     // background agent: its row keeps running until a task-notification reports back
     d.classList.add('bg');
     d.querySelector('.st')!.textContent = 'background';
-    agentDone(r.tool_use_id!, '', false, true);
+    agentDone(r.tool_use_id!, '', AgentState.Background);
     S.bg++;
     renderCard(S);
     return;
   }
+  const woke = !r.is_error && resumedId(t);
+  if (woke) rowResumed(S, agentResumed(woke));
   settle(r.tool_use_id!, !r.is_error, t);
   if (!r.is_error) taskResult(S, r.tool_use_id!, t);
   if (d?.querySelector('summary b')?.textContent === 'ExitPlanMode') planResult(S, !r.is_error);
@@ -268,11 +287,20 @@ function toolResult(S: Session, r: ContentBlock) {
     d.classList.add('bad');
     d.querySelector('.st')!.textContent = 'failed';
   }
+  settleGroup(d);
   const out = d.classList.contains('agent') ? report(t) : t;
-  if (d.classList.contains('agent')) agentDone(r.tool_use_id!, out, !!r.is_error); // its window shows it too, then leaves
+  if (d.classList.contains('agent')) agentDone(r.tool_use_id!, out, resultState(!!r.is_error, t)); // its window shows it too, then leaves
   const io = d.querySelector('.io') ?? d.appendChild(make('div', 'io'));
-  const pre = io.appendChild(make('pre', '', truncate(out, 20_000) || '(no output)'));
-  pre.dataset.l = r.is_error ? 'Error' : d.classList.contains('agent') ? 'Result' : 'Output';
+  const text = truncate(out, 20_000) || '(no output)',
+    shell = io.querySelector('pre.term');
+  if (shell)
+    shell.append('\n\n', r.is_error ? make('span', 'tcmd-err', text) : text); // under its prompt, as a terminal shows it
+  else
+    io.appendChild(make('pre', '', text)).dataset.l = r.is_error
+      ? 'Error'
+      : d.classList.contains('agent')
+        ? 'Result'
+        : 'Output';
   const made =
     !r.is_error && /^Canvas · (create|update)$/.test(d.querySelector('summary b')?.textContent ?? '') && idIn(t);
   if (made) {
@@ -308,6 +336,18 @@ export function rowStopped(S: Session, call: string, why: string) {
   io.appendChild(make('pre', '', why)).dataset.l = 'Result';
 }
 
+/** An Agent row whose agent a SendMessage woke (`call`, from agentResumed): running in the background again, so the
+ *  task notification it sends when it's done finds it waiting. */
+function rowResumed(S: Session, call: string | undefined) {
+  const row = call && S.tools[call];
+  if (!row) return;
+  row.classList.remove('bad');
+  row.classList.add('run', 'bg');
+  row.querySelector('.st')!.textContent = 'background';
+  S.bg++;
+  renderCard(S);
+}
+
 /** A background agent finished: a <task-notification> message (transcripts), or a task_notification line (live). */
 function notification(S: Session, xml: string) {
   const summary = xmlTag(xml, 'summary') ?? 'Background task finished';
@@ -329,7 +369,7 @@ function finished(S: Session, call: string, status: string, text: string, summar
   if (!d?.classList.contains('bg')) return false; // not ours, or already reported (live lines and the transcript both say so)
   d.classList.remove('run', 'bg');
   d.querySelector('.st')!.textContent = status === 'completed' ? '' : status;
-  agentDone(call, text, status !== 'completed');
+  agentDone(call, text, endState(status));
   const pre = (d.querySelector('.io') ?? d.appendChild(make('div', 'io'))).appendChild(make('pre', '', text));
   pre.dataset.l = 'Result';
   S.bg = Math.max(0, S.bg - 1);
@@ -412,11 +452,11 @@ export function handleMessage(S: Session, m: Msg) {
     const c = m.message?.content;
     const text =
       typeof c === 'string'
-        ? c
+        ? hideHandover(c)
         : Array.isArray(c)
           ? c
               .filter((b: ContentBlock) => b.type === 'text')
-              .map((b: ContentBlock) => b.text)
+              .map((b: ContentBlock) => hideHandover(b.text ?? ''))
               .join('\n')
           : '';
     // a background task's report starts a turn of its own: its result mustn't un-queue a message Claude hasn't read
@@ -427,8 +467,8 @@ export function handleMessage(S: Session, m: Msg) {
     // text the CLI adds itself (an agent's report, a skill's instructions): not something you typed. The live stream
     // flags it isSynthetic in newer CLIs (the transcript still says isMeta)
     else if ((m.isMeta || m.isSynthetic) && text) {
-      if (!handoff(S, text, true)) cliNotice(S, text);
-    } else if (text && handoff(S, text, true, false)) {
+      if (!handoff(S, text)) cliNotice(S, text);
+    } else if (text && handoff(S, text, false)) {
       /* an agent's report echoed from the queue, without isMeta */
     } else if (text) {
       // Claude picked up a message: ours (queued here), or one this page didn't send (restored card, another tab)
@@ -438,7 +478,7 @@ export function handleMessage(S: Session, m: Msg) {
       // transcript writes it when queued but the stream echoes it only once Claude starts)
       else if (!shown(S, relayed(text) ?? text, m.uuid)) {
         S.log.querySelector('.empty')?.remove();
-        appendToLog(S, make('div', 'me', relayed(text) ?? text)).dataset.uuid = m.uuid ?? '';
+        appendToLog(S, promptBubble(relayed(text) ?? text)).dataset.uuid = m.uuid ?? '';
       }
       S.picked = true;
     }
@@ -451,6 +491,7 @@ export function handleMessage(S: Session, m: Msg) {
       .join('\n');
     if (text) {
       const el = appendToLog(S, make('div', 'md'));
+      el.dataset.backend = S.backend;
       el.innerHTML = md(text);
       enhance(el);
     }
@@ -505,7 +546,8 @@ export function handleMessage(S: Session, m: Msg) {
     if (!S.picked) S.queued.shift()?.classList.remove('queued');
     S.picked = false;
     S.pending = S.queued.length;
-    if (!S.pending) notify(S, SessionStopReason.Done);
+    // with a fallback set, quotaReached (live.ts) notifies unless the fallback retries the turn
+    if (!S.pending && !(m.usage_limit === true && S.fallback)) notify(S, SessionStopReason.Done);
     if (!S.pending) {
       S.log.querySelectorAll('details.run:not(.bg)').forEach(d => d.classList.remove('run'));
       if (!S.bg) requestEnded(S);
@@ -529,22 +571,23 @@ export function replay(
   const blocks: ContentBlock[] =
     typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : (m.content ?? []);
   if (m.role === 'user') {
-    let bubble: HTMLElement | undefined;
-    for (const b of blocks) {
+    let sent: HTMLElement | undefined;
+    for (const block of blocks) {
+      const b = block.type === 'text' && block.text ? { ...block, text: hideHandover(block.text) } : block;
       if (b.type === 'tool_result') toolResult(S, b);
       else if (b.type === 'text' && b.text!.startsWith('<task-notification>')) notification(S, b.text!);
       else if (b.type === 'text' && m.isMeta) {
-        if (!handoff(S, b.text!, false)) cliNotice(S, b.text!);
+        if (!handoff(S, b.text!)) cliNotice(S, b.text!);
       } // as live: an agent's report or a skill's instructions, not something you typed
       else if (b.type === 'text' && b.text!.startsWith('<bash-input>')) {
         const rest = replayShell(S, b.text!);
-        if (rest) bubble = appendToLog(S, make('div', 'me', rest));
+        if (rest) sent = appendToLog(S, promptBubble(rest));
       } else if (b.type === 'text' && !b.text!.startsWith('<'))
-        bubble = appendToLog(S, sentBubble(relayed(b.text!) ?? b.text!, m.uuid));
+        sent = appendToLog(S, sentBubble(relayed(b.text!) ?? b.text!, m.uuid));
       else if (b.type === 'image' && ((b as any).source?.data || (b as any).source?.url)) {
         // images you sent: thumbnails
-        bubble ??= appendToLog(S, make('div', 'me'));
-        const row = bubble.querySelector('.refs.sent') ?? bubble.appendChild(make('div', 'refs sent'));
+        sent ??= appendToLog(S, promptBubble(''));
+        const row = sent.querySelector('.refs.sent') ?? sent.appendChild(make('div', 'refs sent'));
         const src = (b as any).source; // the server sends a stored image's address instead of its base64
         row.append(
           thumbnail({
@@ -554,8 +597,8 @@ export function replay(
           }),
         );
       } else if (b.type === 'document') {
-        bubble ??= appendToLog(S, make('div', 'me'));
-        const row = bubble.querySelector('.refs.sent') ?? bubble.appendChild(make('div', 'refs sent'));
+        sent ??= appendToLog(S, promptBubble(''));
+        const row = sent.querySelector('.refs.sent') ?? sent.appendChild(make('div', 'refs sent'));
         const title = (b as any).title ?? 'document.pdf';
         const chip = make('span', 'chip');
         chip.dataset.kind = 'upload';

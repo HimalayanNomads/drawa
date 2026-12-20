@@ -4,7 +4,7 @@
 import { watched } from '../../canvas/core/items';
 import { centerOn } from '../../canvas/core/placement';
 import { who } from '../../lib/agents';
-import { button, make, notice, project } from '../../lib/dom';
+import { button, iconButton, LUCIDE, make, notice, project } from '../../lib/dom';
 import { prefs } from '../../lib/prefs';
 import { CompletionMode } from '../../types/prefs';
 import { type Session, SessionStopReason } from '../../types/session';
@@ -68,15 +68,21 @@ export function notify(session: Session, sessionStopReason: SessionStopReason, q
     if (prefs().completion === CompletionMode.None) return;
     if (!away) {
       if (!session.card.isConnected || (cur === session && watched(session.card))) return;
-      const show = button('Show', '', () => {
+      const reveal = () => {
         completion.remove();
         if (!session.card.isConnected) return;
         focus(session);
         centerOn(session.card);
-      });
+      };
+      const show = button('Show', 'link', reveal);
       show.setAttribute('aria-label', `Show ${session.title}`);
-      const completion = notice(message, show);
+      const close = iconButton(LUCIDE.x, 'Dismiss', () => completion.remove(), 'close');
+      const completion = notice('', show, close);
       completion.classList.add('completion');
+      const text = completion.firstElementChild as HTMLElement;
+      text.innerHTML = LUCIDE.check;
+      text.append(make('b', '', heading), make('span', 'title', session.title));
+      text.onclick = reveal;
       setTimeout(() => completion.remove(), COMPLETION_NOTICE_TIMEOUT_MS);
       return;
     }

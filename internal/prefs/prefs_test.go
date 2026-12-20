@@ -87,8 +87,15 @@ func TestSet(t *testing.T) {
 	if got, err := Set(map[string]any{"theme": "dark", "darkScheme": "rose-pine-moon"}); err != nil || got["theme"] != "dark" || got["darkScheme"] != "rose-pine-moon" || got["ui"] != "minimal" {
 		t.Fatalf("Set theme = %v, %v", got, err)
 	}
+	if got, err := Set(map[string]any{"canvasBg": "grid"}); err != nil || got["canvasBg"] != "grid" {
+		t.Fatalf("Set canvasBg = %v, %v", got, err)
+	}
+	if got, err := Set(map[string]any{"canvasTint": "sage"}); err != nil || got["canvasTint"] != "sage" {
+		t.Fatalf("Set canvasTint = %v, %v", got, err)
+	}
 	for _, bad := range []map[string]any{{"ui": "tiny"}, {"ui": 1}, {"nope": "full"}, {"ui": "full", "nope": "x"},
-		{"theme": "auto"}, {"lightScheme": "../x"}, {"darkScheme": "Rose Pine"}, {"darkScheme": ""}} {
+		{"theme": "auto"}, {"lightScheme": "../x"}, {"darkScheme": "Rose Pine"}, {"darkScheme": ""},
+		{"canvasBg": "lines"}, {"canvasBg": ""}, {"canvasTint": "#ff0000"}, {"canvasTint": ""}} {
 		if _, err := Set(bad); !errors.Is(err, ErrInvalid) {
 			t.Errorf("Set(%v) = %v, want ErrInvalid", bad, err)
 		}
@@ -186,5 +193,31 @@ func TestCompletionMigration(t *testing.T) {
 				t.Fatalf("unrelated setting changed completion: %v, %v", got, err)
 			}
 		})
+	}
+}
+
+// Terminal settings: a shell must be one /etc/shells lists, and a font list can't carry anything that ends the
+// CSS property it lands in.
+func TestTerminalSettings(t *testing.T) {
+	home(t)
+	shells := Shells()
+	if len(shells) > 0 {
+		if _, err := Set(map[string]any{"terminalShell": shells[0]}); err != nil {
+			t.Fatalf("listed shell refused: %v", err)
+		}
+	}
+	for k, v := range map[string]string{
+		"terminalShell":     "/usr/bin/python3",
+		"terminalFont":      `x; } body { display: none`,
+		"terminalFontSize":  "900",
+		"terminalCursor":    "blink",
+		"terminalClipboard": "yes",
+	} {
+		if _, err := Set(map[string]any{k: v}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s=%q accepted", k, v)
+		}
+	}
+	if _, err := Set(map[string]any{"terminalFont": `"Fira Code", monospace`, "terminalFontSize": "15", "terminalCursor": "bar"}); err != nil {
+		t.Fatal(err)
 	}
 }

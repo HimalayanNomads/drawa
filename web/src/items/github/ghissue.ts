@@ -4,50 +4,53 @@
 import { changed } from '../../canvas/core/view';
 import { ago, button, make, pressed, toast } from '../../lib/dom';
 import { enhanceMarked } from '../../lib/markdown';
-import { getIssue, ghGet, type Issue, type Label, publish, sendLabel, sendToClaude, shownRepo } from './gh';
-import { commentOn, conversation, ghLink, goTo, header, loadItem, showView, topBar, win, writeBox } from './github';
+import { StateAction } from '../../types/github';
+import { getIssue, ghGet, type Issue, type Label, publish, sendToClaude, shownRepo } from './gh';
+import { footer, linkItems, moreButton, sendButton } from './ghbar';
+import { commentOn, conversation, goTo, header, loadItem, showView, topBar, win, writeBox } from './github';
 
 /** One issue in the GitHub window: its conversation, a comment box, close or reopen, labels and assignees. */
-export async function issueDetail(n: number) {
-  const i = await loadItem(`issue #${n}`, () => getIssue(n));
-  if (!i) return;
-  const w = win!,
-    acts = make('div', 'ghacts'),
-    open = i.state === 'OPEN';
-  const what = `issue #${n} "${i.title}"`;
+export async function issueDetail(number: number) {
+  const issue = await loadItem(`issue #${number}`, () => getIssue(number));
+  if (!issue) return;
+  const open = issue.state === 'OPEN',
+    pane = make('div', 'ghpane');
   /** Close or reopen the issue, after a confirm that says what gets published. */
-  const setState = (action: string) => async () => {
+  const setState = async (action: StateAction) => {
+    const closing = action === StateAction.Close;
     if (
       await publish(
-        `${action === 'close' ? 'Close' : 'Reopen'} this issue?`,
-        `${action === 'close' ? 'Closes' : 'Reopens'} ${what}.`,
-        action === 'close' ? 'Close' : 'Reopen',
-        { op: 'state', kind: 'issue', n, action },
-        `${action === 'close' ? 'Closed' : 'Reopened'} #${n}.`,
+        `${closing ? 'Close' : 'Reopen'} this issue?`,
+        `${closing ? 'Closes' : 'Reopens'} issue #${number} "${issue.title}".`,
+        closing ? 'Close' : 'Reopen',
+        { op: 'state', kind: 'issue', n: number, action },
+        `${closing ? 'Closed' : 'Reopened'} #${number}.`,
       )
     )
       showView();
   };
-  acts.append(
-    make('span', 'ghsend', `${sendLabel()}:`),
-    button('This issue', 'ai', () => sendToClaude('issue', n, i.title)),
-    make('span', 'spacer'),
-    button('Labels and assignees', '', () => editor(i, pane)),
-    button(open ? 'Close' : 'Reopen', '', setState(open ? 'close' : 'reopen')),
-    ...ghLink(i.url),
-  );
-  const pane = make('div', 'ghpane');
+  const more = moreButton(() => [
+    { label: 'Labels and assignees', run: () => editor(issue, pane) },
+    ...linkItems(issue.url),
+    open
+      ? { label: 'Close issue', run: () => setState(StateAction.Close) }
+      : { label: 'Reopen', run: () => setState(StateAction.Reopen) },
+  ]);
   pane.append(
-    ...conversation(i.body, i.comments),
-    writeBox('Comment on this issue', [['Comment', 'primary', commentOn('issue', n)]]),
+    ...conversation(issue.body, issue.comments),
+    writeBox('Comment on this issue', [['Comment', 'primary', commentOn('issue', number)]]),
   );
   const facts = [
-    `@${i.author}`,
-    ago(i.created),
-    ...i.labels,
-    ...(i.assignees.length ? [`assigned: ${i.assignees.map(a => `@${a}`).join(', ')}`] : []),
+    `@${issue.author}`,
+    ago(issue.created),
+    ...issue.labels,
+    ...(issue.assignees.length ? [`assigned: ${issue.assignees.map(login => `@${login}`).join(', ')}`] : []),
   ];
-  w.body.replaceChildren(header(i.title, n, 'All issues', i.state.toLowerCase(), facts), acts, pane);
+  win!.body.replaceChildren(
+    header(issue.title, number, 'All issues', issue.state.toLowerCase(), facts, more),
+    pane,
+    footer(sendButton([{ label: 'This issue', run: () => sendToClaude('issue', number, issue.title) }])),
+  );
   enhanceMarked(pane);
 }
 

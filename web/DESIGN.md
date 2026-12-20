@@ -18,7 +18,7 @@ How the frontend looks and why. `PRODUCT.md` at the repo root is the design brie
   - A scheme is 13 base colors (`--c-*`) in `styles/schemes.css`. `tokens.css` derives every UI color from them.
   - To add a scheme: one block in `schemes.css` plus one line in `SCHEMES` in `theme.ts`. Keep `--c-muted` at 4.5:1 or better against `--c-bg`, `--sel`, `--hover` and `--code`. `cd web && pnpm run contrast` checks every scheme's text, button, focus-ring and field-border pairs, and fails if one is under its minimum.
   - Feature CSS uses only the derived tokens, never `--c-*` and never a `prefers-color-scheme` query.
-  - Anything drawn with colors baked in (Mermaid, Excalidraw previews) reads `isDark()` and redraws in `onTheme()`.
+  - Anything drawn with colors baked in (Mermaid) reads `isDark()` and redraws in `onTheme()`.
 - **All values come from `styles/tokens.css`:**
   - Colors: derived from the active scheme, including the code highlighting colors (`--syn-*`).
   - Radius scale: `--r-tab`, `--r-box`, `--r-ctl`, and `--r-tag` for small labels (inline code, badges, swatches).
@@ -31,6 +31,7 @@ How the frontend looks and why. `PRODUCT.md` at the repo root is the design brie
   - Windows are folders. A tab on the top-left carries the title and buttons, and a concave shoulder joins it to a nearly square body.
   - Surfaces are square-cut (`--r-box`). The tab curve is the only prominent round corner.
   - Don't bring back 8–14px rounded cards, rounded boxes nested in rounded boxes, or pills. The user has rejected these repeatedly.
+  - Icons are one family, drawn here (nothing traced off Lucide): a 24px viewBox, outline only in `currentColor`, round caps and joins, box corners of radius 2 to 3, with the 2.25 stroke coming from `base.css`. They live in `ICON` and `LUCIDE` in `lib/dom.ts` and inline in `index.html`. Only Scratchpad uses the folder-window shape; Terminal is a plain screen with a prompt, and Windows & Agents is two separate windows with the agent's eyes on the front one.
 - **Window states change `--edge` only;** `window.css` draws the outline from it (no blurred shadows on windows). Don't restyle `.win-h` or `.win-b` per feature beyond what's in the kind's own section.
 - **In the minimal interface (`ui` in the settings file, `lib/uimode.ts`), a window's tab shows only when you reach for it** (hovered, focused, selected, dragged; always when collapsed, pinned, floating or in full view). A state that waits on the user keeps its tab up, in the kind's own section, as `.card[data-state=asking]` does in `session.css`; don't show tabs for states that don't need the user.
 - **Color carries meaning:** read, edit, write and run are the action colors, and everything else is neutral. Mix tints with `color-mix(in oklab, …)`; oklch mixing shifts hues.

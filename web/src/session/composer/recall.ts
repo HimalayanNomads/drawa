@@ -2,6 +2,8 @@
 // ponytail: the history is what the page shows (the last 300 entries until "Show earlier" is clicked);
 // read the transcript instead if that turns out too short.
 
+import { bubbleText } from '../card/turns';
+
 /** What you typed, oldest first, read back from the card's log (bubble text is what the card shows, not always what you typed). */
 function sent(log: ParentNode): string[] {
   const out: string[] = [];
@@ -19,7 +21,7 @@ const shellLine = (b: Element) => {
 /** What you typed in a sent bubble, without the references' contents added to it; '' for messages that weren't typed
  *  here. */
 function sentText(b: Element) {
-  let t = b.firstChild?.nodeType === Node.TEXT_NODE ? b.firstChild.textContent! : '';
+  let t = bubbleText(b);
   t = t.split('\n\nReferenced from my canvas:\n\n')[0].trim(); // a reloaded message carries its references' contents (refs.ts toContent)
   if (/^To the ".+?" agent: /.test(t)) return ''; // a message to a sub-agent (items/agent.ts): not for this box
   if (b.querySelector('.refs') && /^Take a look at th(is|ese)\.$/.test(t)) return ''; // stand-in text for attachments alone

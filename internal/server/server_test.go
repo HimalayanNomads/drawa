@@ -177,6 +177,7 @@ func TestMcpBadRequests(t *testing.T) {
 func TestTwoCardsOneStream(t *testing.T) {
 	a := live.NewForTest("", "g1")
 	b := live.NewForTest("", "g1")
+	a.Kind, b.Kind = "claude", "codex"
 	a.Push(`{"type": "x", "i": 0}` + "\n")
 	a.Push(`{"type": "x", "i": 1}` + "\n")
 	b.Push(`{"type": "y", "i": 0}` + "\n")
@@ -248,6 +249,9 @@ func TestTwoCardsOneStream(t *testing.T) {
 	check(2, "aaaaaaaa-0000-0000-0000-000000000000", "x", 1)
 	check(3, "bbbbbbbb-0000-0000-0000-000000000000", "attach", 1)
 	check(4, "bbbbbbbb-0000-0000-0000-000000000000", "y", 1)
+	if got[0]["backend"] != "claude" || got[3]["backend"] != "codex" {
+		t.Fatalf("attach did not name its provider: %v, %v", got[0], got[3])
+	}
 	if r := a.Readers(); len(r) != 1 || r[0] != "abcd1234" {
 		t.Fatalf("readers %v, want [abcd1234]", r)
 	}

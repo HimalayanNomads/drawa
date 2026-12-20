@@ -11,40 +11,115 @@ export function make<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string
   return e;
 }
 
-/** An inline 16×16 SVG icon from its path markup. */
-const svg = (d: string) => `<svg viewBox="0 0 16 16">${d}</svg>`;
+/** Drawa's one icon family, "Rounded": a 24px grid, round caps and joins, corners of radius 3; the stroke
+ *  (2.25) comes from base.css. */
+const icon = (d: string) => `<svg viewBox="0 0 24 24">${d}</svg>`;
+/** Small icons for window and card buttons. */
 export const ICON = {
-  x: svg('<path d="M4 4l8 8M12 4l-8 8"/>'),
-  trash: svg('<path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9M6.8 7v4M9.2 7v4"/>'), // a bin: removes something for good
-  ungroup: svg('<path d="M2.5 2.5h5v5h-5zM8.5 8.5h5v5h-5z"/>'), // two boxes apart
-  plus: svg('<path d="M8 3v10M3 8h10"/>'),
-  up: svg('<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>'),
-  stop: svg('<rect x="4" y="4" width="8" height="8" rx="1" fill="currentColor" stroke="none"/>'),
-  expand: svg('<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/>'),
-  pencil: svg('<path d="M10.5 2.5l3 3-8 8H2.5v-3z"/>'),
-  pin: svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/>'),
-  copy: svg('<rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 5.5v-3h-8v8h3"/>'),
-  check: svg('<path d="M3.5 8.5l3 3 6-7"/>'),
-  download: svg('<path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/>'),
-  crop: svg('<path d="M4.5 1.5v10h10M1.5 4.5h10v10"/>'),
-  float: svg(
-    '<rect x="2" y="3" width="12" height="10" rx="1"/><rect x="7.5" y="7.5" width="5" height="4" fill="currentColor" stroke="none"/>',
+  x: icon('<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>'),
+  trash: icon(
+    '<path d="M4 6.5h16"/><path d="M9 6.5V5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5v1.5"/><path d="M6 6.5l.85 11.2a3 3 0 0 0 2.99 2.8h4.32a3 3 0 0 0 2.99-2.8L18 6.5"/>',
+  ), // a bin: removes something for good
+  ungroup: icon(
+    '<rect x="3.5" y="3.5" width="9.5" height="8" rx="2.5"/><rect x="11" y="12.5" width="9.5" height="8" rx="2.5"/>',
+  ), // two boxes apart
+  plus: icon('<path d="M12 4.75v14.5M4.75 12h14.5"/>'),
+  up: icon('<path d="M12 19.5V5M6 11l6-6 6 6"/>'),
+  stop: icon('<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/>'),
+  expand: icon('<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>'),
+  pencil: icon(
+    '<path d="M4.5 19.5L6.27 14.19L16.16 4.3A2.5 2.5 0 0 1 19.7 7.84L9.81 17.73Z"/><path d="M6.27 14.19L9.81 17.73M13.34 7.12L16.88 10.66"/>',
   ),
-  full: svg('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>'),
-  collapse: svg('<path d="M3.5 8h9"/>'),
-  more: svg('<circle cx="3.5" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="12.5" cy="8" r=".9"/>'),
-  reload: svg('<path d="M13 8a5 5 0 1 1-1.46-3.54M13.5 2.5v3h-3"/>'),
-  open: svg('<path d="M4 6.5 8 10.5l4-4"/>'),
-  file: svg('<path d="M9 2.5H4.5v11h7V5zM9 2.5V5h2.5M6.5 8.5h3M6.5 10.5h3"/>'), // open a file in its window
-  sun: svg(
-    '<circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M3.6 12.4l1-1M11.4 4.6l1-1"/>',
+  pin: icon('<path d="M9 3.5h6M10 3.5V9l-3.5 4h11L14 9V3.5M12 13v7.5"/>'),
+  copy: icon(
+    '<rect x="8" y="8" width="12.5" height="12.5" rx="3"/><path d="M16 8V6.5A3 3 0 0 0 13 3.5H6.5a3 3 0 0 0-3 3V13a3 3 0 0 0 3 3H8"/>',
   ),
-  moon: svg('<path d="M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5z"/>'),
-  sparkle: svg(
-    '<path d="M8 1.5c.4 3.3 1.8 5.4 5.5 6.5-3.7 1.1-5.1 3.2-5.5 6.5-.4-3.3-1.8-5.4-5.5-6.5 3.7-1.1 5.1-3.2 5.5-6.5z"/><path d="M13 1.8v2.4M11.8 3h2.4"/>',
+  check: icon('<path d="M5 12.5l4.25 4.25L19 7"/>'),
+  download: icon('<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>'),
+  crop: icon('<path d="M7 3.5V15a2 2 0 0 0 2 2h11.5M3.5 7H15a2 2 0 0 1 2 2v11.5"/>'),
+  float: icon(
+    '<rect x="3.5" y="5" width="17" height="14" rx="3"/><rect x="11.5" y="11" width="6" height="5" rx="1.25" fill="currentColor" stroke="none"/>',
   ),
-  grip: svg(
-    '<circle cx="6" cy="4" r=".9"/><circle cx="10" cy="4" r=".9"/><circle cx="6" cy="8" r=".9"/><circle cx="10" cy="8" r=".9"/><circle cx="6" cy="12" r=".9"/><circle cx="10" cy="12" r=".9"/>',
+  full: icon(
+    '<path d="M4 9V7a3 3 0 0 1 3-3h2M15 4h2a3 3 0 0 1 3 3v2M20 15v2a3 3 0 0 1-3 3h-2M9 20H7a3 3 0 0 1-3-3v-2"/>',
+  ),
+  collapse: icon('<path d="M6 12h12"/>'),
+  reload: icon('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M18.25 3.5v4h-4"/>'),
+  open: icon('<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>'),
+  file: icon(
+    '<path d="M13.5 3.5H8a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V9Z"/><path d="M13.5 3.5V7.5A1.5 1.5 0 0 0 15 9h4"/><path d="M8.5 13h7M8.5 16.5h4"/>',
+  ), // open a file in its window
+  grip: icon(
+    '<g fill="currentColor" stroke="none"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></g>',
+  ),
+};
+
+/** The toolbar's icons, for controls that name the same things its buttons do; the islands' own buttons and the
+ *  drawing bar carry theirs in index.html. */
+export const LUCIDE = {
+  canvasDots: icon(
+    '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M8 8h.01M12 8h.01M16 8h.01M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/>',
+  ),
+  canvasGrid: icon(
+    '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 9.25h17M3.5 14.75h17M9.25 3.5v17M14.75 3.5v17"/>',
+  ),
+  canvasPlain: icon('<rect x="3.5" y="3.5" width="17" height="17" rx="3"/>'),
+  windows: icon(
+    '<path d="M8.5 6.5a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3"/><rect x="3.5" y="10" width="10.5" height="10.5" rx="3"/>',
+  ), // two windows; the toolbar's Windows & Agents adds the agent's eyes
+  bot: icon('<rect x="4" y="8" width="16" height="12" rx="3.5"/><path d="M12 8V4.5M9 13.25v1.5M15 13.25v1.5"/>'),
+  tip: icon(
+    '<path d="M9.25 17v-1.4c0-1.1-.6-2-1.4-2.8a6.25 6.25 0 1 1 8.3 0c-.8.8-1.4 1.7-1.4 2.8V17Z"/><path d="M10.25 20.5h3.5"/>',
+  ), // a lightbulb: the launch tip
+  next: icon('<path d="M9.5 6l6 6-6 6"/>'),
+  history: icon(
+    '<path d="M5 13a7.25 7.25 0 1 0 1.55-5.5"/><path d="M5.25 4.25V8.5H9.5"/><path d="M12 8.5v4l2.75 1.5"/>',
+  ),
+  files: icon(
+    '<path d="M13.5 3.5H8a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V9Z"/><path d="M13.5 3.5V7.5A1.5 1.5 0 0 0 15 9h4"/><path d="M8.5 13h7M8.5 16.5h4"/>',
+  ),
+  sun: icon(
+    '<circle cx="12" cy="12" r="3.75"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M6 18l1.4-1.4M16.6 7.4L18 6"/>',
+  ),
+  moon: icon('<path d="M19.5 14.25A7.75 7.75 0 1 1 9.75 4.5a6.25 6.25 0 0 0 9.75 9.75Z"/>'),
+  settings: icon(
+    '<path d="M4 7.5h8.75M17.25 7.5H20M4 16.5h2.75M11.25 16.5H20"/><circle cx="15" cy="7.5" r="2.25"/><circle cx="9" cy="16.5" r="2.25"/>',
+  ),
+  help: icon(
+    '<circle cx="12" cy="12" r="8.5"/><path d="M9.5 9.75a2.5 2.5 0 1 1 3.6 2.25c-.65.3-1.1.9-1.1 1.6v.4M12 16.75v.01"/>',
+  ),
+  note: icon(
+    '<path d="M4 7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v6.5L13.5 20H7a3 3 0 0 1-3-3Z"/><path d="M20 13.5h-4a2.5 2.5 0 0 0-2.5 2.5v4"/>',
+  ),
+  check: icon('<path d="M5 12.5l4.25 4.25L19 7"/>'),
+  pencil: icon(
+    '<path d="M4.5 19.5L6.27 14.19L16.16 4.3A2.5 2.5 0 0 1 19.7 7.84L9.81 17.73Z"/><path d="M6.27 14.19L9.81 17.73M13.34 7.12L16.88 10.66"/>',
+  ),
+  x: icon('<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>'),
+  tidy: icon(
+    '<rect x="3.5" y="3.5" width="6" height="17" rx="2.5"/><rect x="13" y="3.5" width="7.5" height="6.5" rx="2"/><rect x="13" y="14" width="7.5" height="6.5" rx="2"/>',
+  ), // a lane: one tall window beside two small ones
+  group: icon(
+    '<path d="M4 8V7a3 3 0 0 1 3-3h1M16 4h1a3 3 0 0 1 3 3v1M20 16v1a3 3 0 0 1-3 3h-1M8 20H7a3 3 0 0 1-3-3v-1"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.75"/>',
+  ),
+  ungroup: icon(
+    '<rect x="3.5" y="3.5" width="9.5" height="8" rx="2.5"/><rect x="11" y="12.5" width="9.5" height="8" rx="2.5"/>',
+  ), // two boxes apart
+  layers: icon(
+    '<path d="M12 3.75L20.25 8 12 12.25 3.75 8Z"/><path d="M3.75 12.25L12 16.5l8.25-4.25M3.75 16.25L12 20.5l8.25-4.25"/>',
+  ),
+  trash: icon(
+    '<path d="M4 6.5h16"/><path d="M9 6.5V5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5v1.5"/><path d="M6 6.5l.85 11.2a3 3 0 0 0 2.99 2.8h4.32a3 3 0 0 0 2.99-2.8L18 6.5"/>',
+  ), // a bin: removes something for good
+  pullIn: icon('<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M16 8l-7 7M9 10v5h5"/>'), // into its card
+  popOut: icon(
+    '<path d="M10.5 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3.5"/><path d="M12 12l8-8M14.5 4H20v5.5"/>',
+  ), // onto the canvas
+  arrowUp: icon('<path d="M12 19.5V5M6 11l6-6 6 6"/>'),
+  ban: icon('<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>'), // stopped, not failed
+  circleX: icon('<circle cx="12" cy="12" r="8.5"/><path d="M9 9l6 6M15 9l-6 6"/>'),
+  pr: icon(
+    '<circle cx="6.5" cy="6" r="2.5"/><circle cx="17.5" cy="18" r="2.5"/><path d="M6.5 8.5v12"/><path d="M17.5 15.5v-6a3 3 0 0 0-3-3H12"/><path d="M14 4.5l-2 2 2 2"/>',
   ),
 };
 
@@ -70,6 +145,13 @@ export function uuid() {
 /** At most `max` characters, saying so at the end. The result stays within `max`, so clipping it again changes nothing. */
 export const truncate = (text: string, max: number, note = '\n… (truncated)') =>
   text.length > max ? text.slice(0, max - note.length) + note : text;
+
+/** What a Markdown text is called where only a line fits (a list row, Ctrl+K): its first heading without the #s,
+ *  else its first line, cut to `max` characters. */
+export function headline(text: string, max = 60) {
+  const line = (/^#{1,6}\s+(.+)$/m.exec(text)?.[1] ?? text.split('\n').find(row => row.trim()) ?? '').trim();
+  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+}
 
 /** Elements you type into: keys there aren't shortcuts, and pasting there isn't the canvas's. */
 export const EDITABLE = 'input, textarea, select, [contenteditable="plaintext-only"], [contenteditable="true"]';

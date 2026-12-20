@@ -7,11 +7,22 @@ import { agentMeta, getPref, metaNow, noEffort, setPref, title } from '../../lib
 import { make } from '../../lib/dom';
 import { saveSoon } from '../../lib/store';
 import type { Session } from '../../types/session';
+import { refreshFallbackPicker } from './backendpicker';
+import { claudeName } from './modelname';
+import { renderCard } from './render';
 import { cards, meta } from './session';
 
 /** The models a card's agent offers. */
 // Claude Code's models come with its other account-wide info (meta, main.ts); another agent's from lib/agents.ts
 const modelsOf = (S: Session) => (S.backend === 'claude' ? meta.models : metaNow(S.backend).models);
+
+/** The model the card's process reports, by its agent's name for it when the model list has it, else its id. */
+// Claude's list names aliases only ("Opus"), so its models read from their id or the version the list describes
+export const modelName = (S: Session) =>
+  S.backend === 'claude'
+    ? claudeName(S.reportedModel, meta.models)
+    : modelsOf(S).find(model => model.value === S.reportedModel)?.displayName ||
+      S.reportedModel.replace(/^claude-/, '').replace(/^[\w.-]+\//, ''); // opencode reports provider/model
 
 /** Fill a card's model picker from its agent's models, keeping the card's choice. */
 function fillModel(S: Session, sel: HTMLSelectElement) {
@@ -19,13 +30,15 @@ function fillModel(S: Session, sel: HTMLSelectElement) {
   if (!models.length) return; // not in yet: keep the placeholder (and the card's choice, if restored)
   sel.replaceChildren(
     ...models.map(o => {
-      const opt = make('option', '', o.value === 'default' ? 'Default model' : o.displayName); // beside the effort picker's "Default effort"
+      const name = S.backend === 'claude' ? claudeName(o.value, models) : o.displayName;
+      const opt = make('option', '', o.value === 'default' ? 'Default model' : name); // beside the effort picker's "Default effort"
       opt.value = o.value === 'default' ? '' : o.value;
       opt.title = o.description;
       return opt;
     }),
   );
-  if (!models.some(o => o.value === S.model)) S.model = ''; // e.g. a remembered model the agent no longer offers
+  // refreshGeneration's placeholder keeps the fallback's model while its catalog loads; a loaded list without it retired it
+  if (!models.some(o => o.value === S.model)) S.model = '';
   sel.value = S.model; // the card's choice, restored or picked before the list arrived
   if (S.effortSel) fillEffort(S, S.effortSel);
 }
@@ -51,32 +64,51 @@ export function modelPicker(S: Session) {
   const sel = make('select', 'modelsel');
   sel.setAttribute('aria-label', 'Model for this session');
   sel.append(Object.assign(make('option', '', 'Default model'), { value: '' }));
-  fillModel(S, sel);
-  if (S.backend !== 'claude' && !modelsOf(S).length) {
-    sel.disabled = true;
-    sel.dataset.loading = '';
-    sel.title = `Fetching ${title(S.backend)}'s models — this can take a few seconds the first time…`;
-    agentMeta(S.backend).then(() => {
-      fillModel(S, sel);
-      sel.disabled = false;
-      delete sel.dataset.loading;
-      sel.removeAttribute('title');
-    });
-  }
-  sel.value = S.model;
+  S.modelSel = sel;
+  refreshGeneration(S);
   sel.onchange = () => {
     S.model = sel.value;
     setPref(`drawa:model:${S.backend}`, S.model);
     if (S.effortSel) fillEffort(S, S.effortSel);
     saveSoon();
   };
-  S.modelSel = sel;
   return sel;
+}
+
+/** Refill the existing controls after the card moves to another CLI. */
+export function refreshGeneration(S: Session) {
+  const sel = S.modelSel;
+  if (!sel) return;
+  const backend = S.backend;
+  sel.disabled = false;
+  delete sel.dataset.loading;
+  sel.removeAttribute('title');
+  sel.replaceChildren(Object.assign(make('option', '', S.model || 'Default model'), { value: S.model }));
+  sel.value = S.model;
+  fillModel(S, sel);
+  if (S.effortSel) fillEffort(S, S.effortSel);
+  if (backend !== 'claude' && !modelsOf(S).length) {
+    sel.disabled = true;
+    sel.dataset.loading = '';
+    sel.title = `Fetching ${title(backend)}'s models — this can take a few seconds the first time…`;
+    agentMeta(backend).then(() => {
+      if (S.backend !== backend) return;
+      fillModel(S, sel);
+      sel.disabled = false;
+      delete sel.dataset.loading;
+      sel.removeAttribute('title');
+      renderCard(S); // the picker's Default names the reported model by the list's name for it
+    });
+  }
 }
 
 /** Claude's own model list just arrived (or changed): refill every open card's picker without losing its choice. */
 export function refreshModels() {
-  for (const S of cards) if (S.modelSel) fillModel(S, S.modelSel);
+  for (const S of cards) {
+    if (S.modelSel) fillModel(S, S.modelSel);
+    renderCard(S); // the picker's Default names the reported model by the list's name for it
+    refreshFallbackPicker(S);
+  }
 }
 
 /** Sets a card's model without an onchange round-trip (restoring a saved card). */
@@ -185,14 +217,22 @@ function ringWrap(label: string) {
   return { wrap, el, pct };
 }
 
-/** "N tools loaded · M/T MCP servers · P% context" plus the two usage rings, all in one row: a full-width flex
- *  item forces it below the model/effort dropdowns, right-aligned under the effort one. */
+/** "N tools loaded · M/T MCP servers · P% context" plus the two usage rings, all in one row: it shares the
+ *  model/effort row, right-aligned, and wraps below them only when the card is too narrow. */
 export function infoBadge(S: Session) {
   const el = make('div', 'status'),
-    text = make('span', 'stext');
+    text = make('span', 'stext'),
+    // the context meter, beside the usage it belongs with (render.ts fills it); a nudge, not an action: you still send it
+    ctx = make('button', 'ctx');
+  ctx.type = 'button';
+  ctx.hidden = true;
+  ctx.onclick = () => {
+    S.ta.value = '/compact ';
+    S.ta.focus();
+  };
   const r5 = ringWrap('5h'),
     r7 = ringWrap('7d');
-  el.append(text, r5.wrap, r7.wrap);
+  el.append(text, ctx, r5.wrap, r7.wrap);
   el.hidden = true;
   Object.assign(S, { infoEl: el, infoText: text, ring5h: r5.el, ring5hPct: r5.pct, ring7d: r7.el, ring7dPct: r7.pct });
   return el;
@@ -234,7 +274,7 @@ function drawRing(
   if (wrap) wrap.hidden = false;
   const pct = Math.round(util * 100);
   el.style.setProperty('--p', String(pct));
-  pctEl.textContent = `${pct}%`;
+  pctEl.textContent = `${el.dataset.label} ${pct}%`;
   const title = `${label}: ${pct}% used, resets in ${countdown(resetAt)} (${clockTime(resetAt)}).`;
   el.title = pctEl.title = title;
 }
@@ -243,10 +283,11 @@ function drawRing(
  *  already reported fresher ones. Called for a brand-new card, and again for every open card once /api/meta
  *  answers (it can take a while the first time: it spins up its own throwaway `claude` process). */
 export function seedInfo(S: Session) {
-  if (S.backend !== 'claude')
-    return void agentMeta(S.backend).then(m => {
+  const backend = S.backend;
+  if (backend !== 'claude')
+    return void agentMeta(backend).then(m => {
       // Codex's usage windows come with its model list
-      if (S.usageResetAt == null && S.weeklyResetAt == null)
+      if (S.backend === backend && S.usageResetAt == null && S.weeklyResetAt == null)
         renderInfo(
           Object.assign(S, {
             usageUtil: m.usageUtil,
@@ -256,14 +297,20 @@ export function seedInfo(S: Session) {
           }),
         );
     });
-  if (S.toolCount || meta.tools == null) return; // Claude Code's account and usage windows
-  S.toolCount = meta.tools;
-  S.mcpTotal = meta.mcpTotal ?? 0;
-  S.mcpConnected = meta.mcpConnected ?? 0;
-  S.usageUtil = meta.usageUtil;
-  S.usageResetAt = meta.usageResetAt;
-  S.weeklyUtil = meta.weeklyUtil;
-  S.weeklyResetAt = meta.weeklyResetAt;
+  if (meta.tools == null) return; // Claude Code's account and usage windows
+  if (!S.toolCount) {
+    S.toolCount = meta.tools;
+    S.mcpTotal = meta.mcpTotal ?? 0;
+    S.mcpConnected = meta.mcpConnected ?? 0;
+  }
+  // separately: a reloaded card's replayed init line sets its tools, but the usage windows come only with a
+  // rate_limit_event, which the CLI doesn't send every turn, so its rings stayed hidden until one did
+  if (S.usageResetAt == null && S.weeklyResetAt == null) {
+    S.usageUtil = meta.usageUtil;
+    S.usageResetAt = meta.usageResetAt;
+    S.weeklyUtil = meta.weeklyUtil;
+    S.weeklyResetAt = meta.weeklyResetAt;
+  }
   renderInfo(S);
 }
 
@@ -271,25 +318,22 @@ export function seedInfo(S: Session) {
 export function renderInfo(S: Session) {
   const el = S.infoEl;
   if (!el) return;
-  el.hidden = !S.toolCount && S.usageResetAt == null && S.weeklyResetAt == null;
+  el.hidden = !S.toolCount && !S.ctx.used && S.usageResetAt == null && S.weeklyResetAt == null;
   if (el.hidden) return;
-  const pct = S.ctx.max ? Math.min(100, Math.round((S.ctx.used / S.ctx.max) * 100)) : 0;
   const parts = S.toolCount ? [`${S.toolCount} tools loaded`] : [];
   if (S.mcpTotal) parts.push(`${S.mcpConnected}/${S.mcpTotal} MCP servers`);
-  if (S.ctx.used) parts.push(`${pct}% context`);
   S.infoText!.textContent = parts.join(' · ');
-  S.infoText!.title =
-    (S.toolCount
-      ? `${S.toolCount} tools available${S.mcpTotal ? ` (${S.mcpConnected} of ${S.mcpTotal} MCP servers connected)` : ''}. `
-      : '') +
-    (S.ctx.used
-      ? `Context: ${S.ctx.used.toLocaleString()} of ${S.ctx.max.toLocaleString()} tokens used (${pct}%).`
-      : '');
+  S.infoText!.title = S.toolCount
+    ? `${S.toolCount} tools available${S.mcpTotal ? ` (${S.mcpConnected} of ${S.mcpTotal} MCP servers connected)` : ''}. `
+    : '';
   drawRing(S.ring5h, S.ring5hPct, S.usageUtil, S.usageResetAt, '5-hour usage limit');
   drawRing(S.ring7d, S.ring7dPct, S.weeklyUtil, S.weeklyResetAt, 'Weekly usage limit');
 }
 
 // the countdowns go stale between turns: nudge them back into shape once a minute, for any card showing one
 setInterval(() => {
-  for (const S of cards) if (S.usageResetAt || S.weeklyResetAt) renderInfo(S);
+  for (const S of cards) {
+    if (S.usageResetAt || S.weeklyResetAt) renderInfo(S);
+    if (S.standbyUntil || S.limitedUntil) refreshFallbackPicker(S);
+  }
 }, 60_000);

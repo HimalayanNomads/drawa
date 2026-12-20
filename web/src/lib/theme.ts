@@ -1,8 +1,8 @@
-// Light / dark mode (the toolbar button, or System to follow the computer's) and a color scheme for each, picked in
+// Light / dark mode (the ☰ menu's row, or System to follow the computer's) and a color scheme for each, picked in
 // the Settings panel and saved in your settings file (lib/prefs.ts). The palettes are in styles/schemes.css; this
 // module puts the choice on <html data-theme data-scheme>. The inline script in index.html applies the last one seen
 // before first paint; keep its defaults in sync.
-import { $, ICON } from './dom';
+import { $ } from './dom';
 import { command } from './keys';
 import { onPrefs, type Prefs, prefs, setPrefs } from './prefs';
 import { enhance, segmented } from './select';
@@ -55,28 +55,25 @@ const listeners: (() => void)[] = [];
 /** Called after the mode or scheme changes (for things drawn with theme colors baked in). */
 export const onTheme = (f: () => void) => listeners.push(f);
 
-const btn = $('#btn-theme'),
-  pick = $<HTMLSelectElement>('#theme-mode');
+const pick = $<HTMLSelectElement>('#theme-mode');
 const pickers: Record<Mode, HTMLSelectElement> = { light: $('#scheme-light'), dark: $('#scheme-dark') };
 let shown = ''; // the mode and scheme on the page: only a real change redraws what has colors baked in
 
-/** Put the mode and scheme on <html> and the toolbar button, and tell the listeners. */
+/** Put the mode and scheme on <html>, and tell the listeners. */
 function apply() {
   const m = mode(),
     s = scheme(m),
     root = document.documentElement;
   root.dataset.theme = m;
   root.dataset.scheme = s;
-  btn.innerHTML = m === 'dark' ? ICON.moon : ICON.sun;
-  btn.title = `Switch to ${m === 'dark' ? 'light' : 'dark'} mode`;
-  btn.setAttribute('aria-label', btn.title);
   pick.value = prefs().theme;
   for (const k of ['light', 'dark'] as Mode[]) pickers[k].value = scheme(k);
   if (shown && shown !== `${m} ${s}`) listeners.forEach(f => f());
   shown = `${m} ${s}`;
 }
-btn.onclick = () => setPrefs({ theme: isDark() ? 'light' : 'dark' });
-command({ label: 'Switch light / dark mode', group: 'Canvas', run: () => btn.click() });
+/** Switch between light and dark mode (leaving System, if it was on). */
+export const toggleTheme = () => setPrefs({ theme: isDark() ? 'light' : 'dark' });
+command({ label: 'Switch light / dark mode', group: 'Canvas', run: toggleTheme });
 
 pick.replaceChildren(option('system', 'System'), option('light', 'Light'), option('dark', 'Dark'));
 pick.onchange = () => setPrefs({ theme: pick.value as Prefs['theme'] });

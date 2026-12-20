@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -22,8 +23,19 @@ import (
 // the computer's light or dark mode; each mode has its color scheme (the ids in web/src/lib/theme.ts). "symbols":
 // "auto" reads code symbols with universal-ctags when it's installed (internal/symbols), "off" never runs it.
 // "vim": "on" gives the file editor and scratchpads Vim motions. "completion": "toast" shows a notice while
-// present and a system notification while away; "none" skips completion alerts.
-var Defaults = map[string]any{"ui": "full", "theme": "system", "lightScheme": "claude-light", "darkScheme": "claude-dark", "symbols": "auto", "vim": "off", "completion": "toast"}
+// present and a system notification while away; "none" skips completion alerts. The terminal* settings are the
+// terminal windows' (internal/term, web/src/items/terminal): a font list ("" = an installed Nerd Font, else the code
+// font), a size in px, the cursor's shape, the shell new ones start ("" = $SHELL; else one listed in /etc/shells),
+// and whether what runs in one may set the clipboard (OSC 52: any output can carry it, a file you cat included, so
+// it's "off" until you turn it on). "scratchpadDblclick": "edit" opens a scratchpad's editor on a double-click of
+// its text, "off" leaves that to the pencil button. "sessionActivity": "show" draws a session's Files and commands
+// windows and its arrows for edits, reads, commands and canvas items it made; "hide" leaves only the card.
+// "canvasBg" is the canvas's background: "dots" or "grid" lines on the 16px placement grid, or "plain".
+// "canvasTint" colors the canvas behind it: "default" (the scheme's own), "paper", "cool", "sage" or "slate"
+// (web/src/styles/tokens.css).
+var Defaults = map[string]any{"ui": "full", "theme": "system", "lightScheme": "claude-light", "darkScheme": "claude-dark", "symbols": "auto", "vim": "off", "completion": "toast",
+	"terminalFont": "", "terminalFontSize": "13", "terminalCursor": "block", "terminalShell": "", "terminalClipboard": "off",
+	"scratchpadDblclick": "edit", "sessionActivity": "show", "canvasBg": "dots", "canvasTint": "default"}
 
 // checks say which values each setting may take. A scheme is only checked for shape: the page falls back to the
 // first scheme when the file names one it doesn't have, so the list of schemes lives in one place.
@@ -35,6 +47,34 @@ var checks = map[string]func(string) bool{
 	"symbols":     oneOf("auto", "off"),
 	"vim":         oneOf("off", "on"),
 	"completion":  oneOf("browser", "toast", "none"), // browser is a legacy alias, migrated by withDefaults
+
+	"terminalFont": fontRe.MatchString,
+	// the same sizes as SIZES in web/src/items/terminal/termprefs.ts
+	"terminalFontSize":  oneOf("10", "11", "12", "13", "14", "15", "16", "18", "20", "24"),
+	"terminalCursor":    oneOf("block", "bar", "underline"),
+	"terminalClipboard": oneOf("off", "on"),
+	"terminalShell":     func(s string) bool { return s == "" || slices.Contains(Shells(), s) },
+
+	"scratchpadDblclick": oneOf("edit", "off"),
+	"sessionActivity":    oneOf("show", "hide"),
+	"canvasBg":           oneOf("dots", "grid", "plain"),
+	"canvasTint":         oneOf("default", "paper", "cool", "sage", "slate"),
+}
+
+// fontRe is a CSS font list as people write one: names, quotes and commas (nothing that could end the property).
+var fontRe = regexp.MustCompile(`^[\p{L}\p{N} ,"'._-]{0,160}$`)
+
+// Shells are the login shells this machine lists in /etc/shells: the only ones a terminal may be set to start, so a
+// changed setting can't make Drawa run some other program.
+func Shells() []string {
+	data, _ := os.ReadFile("/etc/shells")
+	var out []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "/") && !slices.Contains(out, line) {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 var schemeRe = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)

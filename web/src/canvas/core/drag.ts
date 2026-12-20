@@ -5,16 +5,21 @@ import { asOneUndoStep } from '../../lib/actions';
 import { EDITABLE, make, perFrame } from '../../lib/dom';
 import { positionAndSizeStyles, recordItemMoves, recordItemResize } from './itemactions';
 import { bringToFront, onCanvas, place, rect } from './items';
+import { snap } from './placegeom';
 import { changed, toWorld, view } from './view';
 
 /** Asked while an item is dragged (final=false, to highlight a target) and when it's released (final=true).
  *  Return true if the pointer is over something that takes the item: on release it then snaps back to where it was. */
 type DropHandler = (el: HTMLElement, x: number, y: number, final: boolean) => boolean;
-let dropHandler: DropHandler | undefined;
-/** Register the one drop handler (a session card's message box takes items dropped on it). */
+const dropHandlers: DropHandler[] = [];
+/** Register a drop handler (a session card's message box takes items dropped on it as references; a card's log takes
+ *  its own windows in as tabs). Every one is asked, so each can clear its own highlight; their targets don't overlap. */
 export const onDrop = (f: DropHandler) => {
-  dropHandler = f;
+  dropHandlers.push(f);
 };
+/** Ask every drop handler about this spot: true when one takes the item. */
+const dropAt = (el: HTMLElement, x: number, y: number, final: boolean) =>
+  dropHandlers.map(handler => handler(el, x, y, final)).some(Boolean);
 
 /** What else moves when an item is dragged. Each registered function answers for one item: canvas/core/select.ts (the
  *  selection it's in), items/group/group.ts (a group's windows). */
@@ -70,7 +75,9 @@ export function draggable(
       along = moveAlong(el);
     const alone = !group.length && !along; // a group isn't dropped onto a card
     let moved = false,
-      done = false;
+      done = false,
+      offsetX = 0,
+      offsetY = 0; // how far it's moved, in canvas units
     /** One pointer move during a drag: places the dragged items and asks the drop handler about the spot. */
     // the pointer is captured only once it really drags: capturing on press would re-target a double-click to the
     // handle, and the tab's title couldn't be double-clicked to rename it. Until then the window follows the pointer.
@@ -85,12 +92,18 @@ export function draggable(
       } // a drag, not a text selection
       moved = true;
       el.classList.add('dragging');
-      place(el, o.x + dx / view.k, o.y + dy / view.k);
-      group.forEach((g, i) => place(g, starts[i].x + dx / view.k, starts[i].y + dy / view.k));
-      along?.(dx / view.k, dy / view.k);
-      if (alone) dropHandler?.(el, ev.clientX, ev.clientY, false);
+      offsetX = dx / view.k;
+      offsetY = dy / view.k;
+      shift(0, 0);
+      if (alone) dropAt(el, ev.clientX, ev.clientY, false);
       onMove();
       if (!alone) changed(); // other items' arrows follow too
+    };
+    /** Place everything dragged at the drag's offset plus (extraX, extraY): the extra puts it on the grid. */
+    const shift = (extraX: number, extraY: number) => {
+      place(el, o.x + offsetX + extraX, o.y + offsetY + extraY);
+      group.forEach((g, i) => place(g, starts[i].x + offsetX + extraX, starts[i].y + offsetY + extraY));
+      along?.(offsetX + extraX, offsetY + extraY);
     };
     /** Place the dragged items once a frame. */
     const move = perFrame(step); // high-rate mice send several moves a frame: place and hit-test once
@@ -103,8 +116,20 @@ export function draggable(
       removeEventListener('pointerup', up);
       removeEventListener('pointercancel', up);
       el.classList.remove('dragging');
-      if (moved && alone && dropHandler?.(el, ev.clientX, ev.clientY, true)) {
+      // a lone item is back where it started before a drop handler sees it: one that takes it (its card pulling it
+      // in) records that spot, which undo puts it back at. The handlers hit-test the pointer, not the item.
+      let taken = false;
+      if (moved && alone) {
         place(el, o.x, o.y);
+        taken = dropAt(el, ev.clientX, ev.clientY, true);
+        if (!taken) shift(0, 0);
+      }
+      if (taken) onMove();
+      // lands on the grid (what comes along keeps its distance); Alt drops it exactly where the pointer let go
+      else if (moved && !ev.altKey && !el.dataset.locked) {
+        const x = o.x + offsetX,
+          y = o.y + offsetY;
+        shift(snap(x) - x, snap(y) - y);
         onMove();
       }
       if (moved)
@@ -241,6 +266,30 @@ export function swallowNext(type: string, ms: number) {
   setTimeout(() => removeEventListener(type, eat, { capture: true }), ms);
 }
 
+/** Put the dragged edges of a window on the grid, keeping the others where they are. */
+function snapEdges(
+  el: HTMLElement,
+  edges: { left: boolean; right: boolean; down: boolean; up: boolean },
+  minW: number,
+  minH: number,
+) {
+  const r = rect(el),
+    x1 = r.x + r.w,
+    y1 = r.y + r.h;
+  if (edges.right) el.style.width = `${Math.max(minW, snap(x1) - r.x)}px`;
+  if (edges.left) {
+    const x = Math.min(snap(r.x), x1 - minW);
+    place(el, x, r.y);
+    el.style.width = `${x1 - x}px`;
+  }
+  if (edges.down) el.style.height = `${Math.max(minH, snap(y1) - r.y)}px`;
+  if (edges.up) {
+    const y = Math.min(snap(r.y), y1 - minH);
+    place(el, parseFloat(el.style.left) || 0, y);
+    el.style.height = `${y1 - y}px`;
+  }
+}
+
 /** Resize grips on the left, right and bottom edges and all four corners (the top edge is the tab, which drags), in
  *  world units so they track the pointer at any zoom. The left and top sides move the window too, so the opposite
  *  edge stays put. `widthOnly`: the height follows the content (text notes): only the sides and the bottom corners,
@@ -265,7 +314,7 @@ export function resizable(
       bringToFront(el);
       const w = el.offsetWidth,
         h = el.offsetHeight,
-        k = onCanvas(el) ? view.k : 1; // floating: not scaled
+        k = onCanvas(el) ? view.k : parseFloat(el.style.getPropertyValue('--fk')) || 1; // floating: at the zoom it was stuck at
       const x = parseFloat(el.style.left) || 0,
         fx = parseFloat(el.style.getPropertyValue('--fx')) || 0;
       const y = parseFloat(el.style.top) || 0,
@@ -298,19 +347,24 @@ export function resizable(
           const floating = el.classList.contains('floating');
           if (left || right || ar) el.style.width = `${nw}px`;
           if (left) {
-            if (floating) el.style.setProperty('--fx', `${Math.round(fx + w - nw)}px`);
+            if (floating) el.style.setProperty('--fx', `${Math.round(fx + (w - nw) * k)}px`);
             else el.style.left = `${Math.round(x + w - nw)}px`;
           }
           if (down || up || ar) el.style.height = `${nh}px`;
           if (up) {
-            if (floating) el.style.setProperty('--fy', `${Math.round(fy + h - nh)}px`);
+            if (floating) el.style.setProperty('--fy', `${Math.round(fy + (h - nh) * k)}px`);
             else el.style.top = `${Math.round(y + h - nh)}px`;
           }
           onResize();
         },
-        () => {
+        ev => {
           el.classList.remove('resizing');
           el.style.removeProperty('--resize-cursor');
+          // the edges you dragged land on the grid (not a picture's: it keeps its shape); Alt leaves them where they are
+          if (!ev.altKey && !ar && !el.dataset.locked && onCanvas(el)) {
+            snapEdges(el, { left, right, down, up }, minW, minH);
+            onResize();
+          }
           recordItemResize(el, from);
           changed();
         },

@@ -2,11 +2,13 @@
 // Files a session touches are rows in one Files window per session (grouped by folder), not one node each:
 // a session that reads 100 files is still one window and one edge. A file becomes its own canvas node only when
 // you open it from the file tree. The windows themselves are canvas/graph/sessionwins.ts's; this module draws the arrows.
-import { make, ping, truncate } from '../../lib/dom';
+import { make, perFrame, ping, truncate } from '../../lib/dom';
+import { onPrefs, prefs } from '../../lib/prefs';
 import { each, persist } from '../../lib/store';
 import type { Change } from '../../panels/diff';
 import type { Session } from '../../types/session';
-import { byIds, hidden, items, liveRect, onCanvas, place, rect } from '../core/items';
+import { byIds, hidden, items, liveRect, nested, onCanvas, place, rect } from '../core/items';
+import { anchor, anchored } from '../core/placement';
 import { changed, onChange, view, world } from '../core/view';
 import {
   addRow,
@@ -66,7 +68,7 @@ function edge(S: Session, target: HTMLElement): Edge {
 function paintEdge(e: Edge) {
   const act = RANK.find(a => e.counts[a]) ?? 'read';
   e.path.setAttribute('class', `edge ${act}${e.live ? ' live' : ''}`);
-  e.label.className = `elabel ${act}`;
+  e.label.className = `elabel ${act}${e.live ? ' live' : ''}`;
   e.label.textContent = RANK.filter(a => e.counts[a])
     .map(a => (e.counts[a]! > 1 ? `${a} ×${e.counts[a]}` : a))
     .join(' · ');
@@ -75,6 +77,7 @@ function paintEdge(e: Edge) {
 /** Does this edge move when the view pans or zooms (one end pinned or floating)? */
 // a pan or zoom moves only edges with a pinned or floating end (the rest are in world coordinates)
 const loose = (e: Edge) => !onCanvas(e.S.card) || !onCanvas(e.target);
+onPrefs(() => schedule(false)); // the edits-and-commands setting shows or hides arrows
 onChange(viewOnly => {
   if (viewOnly && [...edges.values()].some(m => [...m.values()].some(loose))) schedule(true);
 });
@@ -116,7 +119,9 @@ function measure(e: Edge): () => void {
     e.target.classList.contains('full') ||
     !!e.target.dataset.home ||
     hidden(e.S.card) ||
-    hidden(e.target); // inside a collapsed group
+    hidden(e.target) || // inside a collapsed group, or turned off (a Files or commands window)
+    nested(e.target) || // a tab inside its card: the card is right there
+    (prefs().sessionActivity === 'hide' && !(e.counts.plan || e.counts.agent || e.counts.ref)); // edits, reads, runs, made
   if (hide)
     return () => {
       e.path.style.display = e.label.style.display = 'none';
@@ -136,7 +141,7 @@ function measure(e: Edge): () => void {
     ty = b.y;
     sx = Math.min(Math.max(tx, a.x + 40), a.x + a.w - 40);
     sy = a.y + a.h;
-    const d = Math.max(40, (ty - sy) / 2);
+    const d = Math.max(16, (ty - sy) / 2);
     c1x = sx;
     c1y = sy + d;
     c2x = tx;
@@ -148,7 +153,7 @@ function measure(e: Edge): () => void {
     tx = right ? hx - 4 : hx + hw + 4;
     ty = b.y + (head ? (head.offsetTop + head.offsetHeight / 2) * s : b.h / 2);
     sy = Math.min(Math.max(ty, a.y + Math.min(60, a.h / 2)), a.y + a.h - Math.min(40, a.h / 2)); // a collapsed card: its tab's middle
-    const d = Math.max(60, Math.abs(tx - sx) / 2) * (right ? 1 : -1);
+    const d = Math.max(16, Math.abs(tx - sx) / 2) * (right ? 1 : -1); // a gentle bend: a short lane arrow stays nearly straight
     c1x = sx + d;
     c1y = sy;
     c2x = tx - d;
@@ -189,27 +194,72 @@ export function touchedFile(S: Session, toolId: string, act: Act, path: string, 
   refreshInspector(path);
 }
 
-/** Claude ran a shell command. */
-export function ranCommand(S: Session, toolId: string, cmd: string) {
+type RunCount = { list: HTMLElement; count: HTMLElement; n: number };
+const dirty = new Set<RunCount>();
+const countSoon = perFrame(() => {
+  dirty.forEach(countRuns);
+  dirty.clear();
+});
+/** Recount once a frame: a replayed transcript runs and settles thousands of commands in one go. */
+function recount(node: RunCount) {
+  dirty.add(node);
+  countSoon();
+}
+/** The commands window's tab count: how many ran, and how many are running or failed (in words, not just color). */
+function countRuns(node: RunCount) {
+  const running = node.list.querySelectorAll('.tcmd.live').length,
+    failed = node.list.querySelectorAll('.tcmd.bad').length;
+  node.count.textContent = [
+    `${node.n} run${node.n === 1 ? '' : 's'}`,
+    running && `${running} live`, // short: the tab also holds the title
+    failed && `${failed} failed`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** How long a command took, as a terminal prompt would say it. */
+function took(ms: number) {
+  if (ms < 999.5) return `${Math.round(ms)}ms`; // not 1000ms
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`; // below what toFixed rounds up to 60.0
+  const s = Math.round(ms / 1000); // whole seconds first, so 119.7s is 2m 0s, not 1m 60s
+  return `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+/** Claude ran a shell command (`description`: what it says the command does, when it says). */
+export function ranCommand(S: Session, toolId: string, cmd: string, description?: string) {
   const t = termNode(S),
     e = edge(S, t.el);
-  // one expandable row per command: summary = first line, body = full command + output (filled in by settle)
+  // one expandable row per command: summary = what it's for and its first line, body = a prompt line with the full
+  // command, then its output (filled in by settle)
   const row = make('details', 'tcmd live'),
-    sum = make('summary', '', cmd.split('\n')[0]),
+    sum = make('summary'),
     out = make('pre');
-  out.textContent = `$ ${cmd}`;
+  if (description) sum.append(make('span', 'tcmd-d', description));
+  sum.append(make('span', 'tcmd-c', cmd.split('\n')[0]));
+  out.append(make('span', 'tcmd-p', '$ '), make('span', 'tcmd-cmd', cmd)); // its text stays "$ cmd" for copies and snippets
   row.append(sum, out);
   row.title = cmd;
+  // no duration for a replayed transcript or the backlog read on (re)attach: those lines arrive at once.
+  // ponytail: such rows show none at all; the transcript's message timestamps could time them
+  if (!S.replaying && S.n > (S.backlog ?? -1)) row.dataset.start = String(performance.now());
   t.list.prepend(row);
   while (t.list.children.length > 200) t.list.lastElementChild!.remove(); // ponytail: newest 200 kept
   t.n++;
-  t.count.textContent = `${t.n} run${t.n === 1 ? '' : 's'}`;
+  recount(t);
   e.counts.run = (e.counts.run ?? 0) + 1;
   e.live++;
   paintEdge(e);
   ping(t.el);
   pending.set(toolId, { edge: e, cmd: row, act: 'run' });
   redraw();
+}
+
+/** A command waited for your OK: its time starts now, not when Claude asked. ponytail: one still queued behind
+ *  another tool call in the same message also counts that wait */
+export function allowed(toolId: string) {
+  const row = pending.get(toolId)?.cmd;
+  if (row?.dataset.start) row.dataset.start = String(performance.now());
 }
 
 /** A tool finished: stop the edge flowing, mark failures. */
@@ -226,7 +276,13 @@ export function settle(toolId: string, ok: boolean, output?: string) {
   paintEdge(p.edge);
   if (p.cmd) {
     status(p.cmd, ok ? 'ok' : 'bad');
-    if (output) p.cmd.querySelector('pre')!.append(`\n\n${truncate(output, 20_000)}`);
+    if (output) {
+      const text = truncate(output, 20_000);
+      p.cmd.querySelector('pre')!.append('\n\n', ok ? text : make('span', 'tcmd-err', text));
+    }
+    const start = Number(p.cmd.dataset.start);
+    if (start) p.cmd.querySelector('summary')!.append(make('span', 'tcmd-t', took(performance.now() - start)));
+    recount(termNode(p.edge.S));
   }
   p.row?.classList.remove('live');
   if (p.file && !ok && p.act !== 'read') {
@@ -242,7 +298,10 @@ export function requestEnded(S: Session) {
     pending.delete(id);
     p.edge.live = 0;
     paintEdge(p.edge);
-    if (p.cmd) status(p.cmd, 'stopped');
+    if (p.cmd) {
+      status(p.cmd, 'stopped');
+      recount(termNode(S));
+    }
     p.row?.classList.remove('live');
   }
 }
@@ -260,17 +319,39 @@ export function dropSession(S: Session) {
   redraw();
 }
 
+const owning: Act[] = ['made', 'plan', 'agent'],
+  ownedFns: ((card: HTMLElement, el: HTMLElement) => void)[] = [];
+/** Run `fn(card, el)` when a card first owns a window it made, planned or ran an agent in (canvas/core/windows.ts
+ *  lists it among the card's windows). */
+export const onOwned = (fn: (card: HTMLElement, el: HTMLElement) => void) => {
+  ownedFns.push(fn);
+};
 /** Wire any other node to its session (plan documents). */
 export function link(S: Session, el: HTMLElement, act: Act) {
-  const e = edge(S, el);
+  const e = edge(S, el),
+    was = owning.some(a => e.counts[a]);
   e.counts[act] = Math.max(1, e.counts[act] ?? 0);
   paintEdge(e);
   redraw();
+  if (!was && owning.includes(act)) for (const fn of ownedFns) fn(S.card, el);
 }
 
 /* ---------- a session's own windows (Files, commands, plans, what its Claude made) fold with it ---------- */
 const owned = (e: Edge) =>
   !!(e.counts.made || e.counts.plan || e.counts.agent) || ['files', 'run'].includes(e.target.dataset.kind ?? '');
+/** A card's lane: the windows it owns that are laid out on the canvas (not gathered under its tab). For Tidy. */
+export const lane = (card: HTMLElement) =>
+  [...edges]
+    .filter(([S]) => S.card === card)
+    .flatMap(([, m]) => [...m.values()])
+    .filter(e => owned(e) && onCanvas(e.target) && !hidden(e.target) && !e.target.dataset.home)
+    .map(e => e.target);
+/** The card whose lane `el` is in, if any. */
+export const ownerOf = (el: HTMLElement) =>
+  [...edges].find(([, m]) => {
+    const e = m.get(el);
+    return !!e && owned(e);
+  })?.[0].card;
 /** A window's collapse button. */
 const minBtn = (el: HTMLElement) => el.querySelector<HTMLElement>(':scope > .win-h .minbtn');
 document.addEventListener('collapse', ev => {
@@ -285,7 +366,7 @@ document.addEventListener('collapse', ev => {
   let y = a.y + a.h + 10;
   for (const e of edges.get(S)!.values()) {
     const t = e.target;
-    if (!owned(e) || t.classList.contains('full')) continue;
+    if (!owned(e) || t.classList.contains('full') || hidden(t) || nested(t)) continue; // (a collapsed group's, or a tab in the card)
     if (min) {
       if (!t.classList.contains('min')) {
         t.dataset.folded = '1';
@@ -315,7 +396,9 @@ document.addEventListener('collapse', ev => {
 
 // a window you drag out of the pile is yours again: it stays where you put it (and its arrow shows again)
 document.addEventListener('moved', ev => {
-  const t = ev.target as HTMLElement;
+  const t = ev.target as HTMLElement,
+    card = anchored(t) && ownerOf(t);
+  if (card) anchor(t, card, true); // where you put it, beside where its card is now (placement.ts comeBack)
   if (!t.dataset.home) return;
   delete t.dataset.home;
   redraw();

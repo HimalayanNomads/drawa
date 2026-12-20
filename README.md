@@ -175,6 +175,9 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
   <img src="docs/readme/github-light.png" alt="The GitHub window pinned to the sidebar beside a session card, showing a pull request with Send to Claude, Merge and its conversation">
 </picture>
 
+- **Terminals on the canvas.** A real shell in a window: the **Terminal** button, ``Ctrl+` `` or the right-click menu opens one in your project folder, as your own user with your aliases; its tab follows the shell's title (the folder you're in) until you rename it. Run vim, htop, tmux or a dev server; a reload replays its output and picks up the same shell. While you type in it, every key goes to the shell (the window lights up); `Ctrl+\` hands the keys back to the canvas, and `i` returns. Font, size, cursor and shell are in Settings → Terminal.
+  - **Ctrl+W, Ctrl+T and Ctrl+N** never reach a web page, so in a normal tab they act on the browser (Drawa asks before the tab closes). The ⤢ button on a terminal's tab goes fullscreen with the keyboard locked (Chrome, Edge), where they reach the shell.
+  - **Stuck in fullscreen?** Press and hold **Esc** until the browser leaves fullscreen (about two seconds), or click the **×** that appears at the top of the screen. `Ctrl+\`, the shell exiting and the server stopping also leave it.
 - **Picks up where you left off.** Resume past sessions from history. The whole layout survives a reload, and a reload re-attaches to sessions that are still running.
 - **Find finished work.** Settings → Notifications → **Upon completion** defaults to **Show alerts**: a three-second toast with **Show** to focus and center the session while you're in Drawa, or a system notification while you're away (if allowed). Toasts skip a card already visible and focused. **Do nothing** turns completion alerts off; the unread tab count and question, approval and plan alerts stay on.
 - **Works on your phone.** Start with `--net` and open the printed link or QR code: the same canvas, starting in Hand mode so a drag pans.
@@ -185,6 +188,38 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 </picture>
 
 - **Themes.** Light and dark, with Rosé Pine, Catppuccin, Tokyo Night, Gruvbox, Nord, Kanagawa, Everforest, Solarized and GitHub color schemes.
+
+## Continue on a host
+
+Use a second machine to finish a session or queue a one-off run for later. Drawa sends the conversation and your next instruction to a host running Claude Code or Codex. Both machines need a trusted Git checkout of the same repository and commit. Commit and sync any changes the host will need before you hand off. The host works in its checkout.
+
+1. Put the same random key in a private file on both machines. For a new key, run `mkdir -p ~/.drawa && (umask 077 && openssl rand -hex 32 > ~/.drawa/remote.key)` on one machine and copy the file securely to the other.
+2. On the host, open its checkout and start Drawa with a worker port. Use `--headless` to skip opening a browser tab. List in `DRAWA_REMOTE_HOST_NAMES` (comma-separated) every name the other machine reaches the host by, such as its Tailscale Serve name: the worker refuses requests for any other name, besides its own loopback address.
+
+   ```sh
+   DRAWA_REMOTE_KEY_FILE="$HOME/.drawa/remote.key" \
+     DRAWA_REMOTE_HOST_PORT=8766 \
+     DRAWA_REMOTE_HOST_NAMES="your-host.your-tailnet.ts.net" \
+     drawa --headless /path/to/checkout
+   ```
+
+3. Publish the worker port privately with `tailscale serve --bg http://127.0.0.1:8766`. Copy the HTTPS URL it prints. The worker port serves the authenticated job API and the Drawa UI stays on its own port. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) Plain `http://` works too when the host's address is a Tailscale one (or a name that resolves to it, such as your own DNS record pointing at the host's tailnet IP behind a reverse proxy): WireGuard already encrypts that traffic. Drawa checks the address it actually connects to and refuses plain HTTP to anything else.
+4. Start Drawa on your other machine with that URL and the key file.
+
+   ```sh
+   DRAWA_REMOTE_KEY_FILE="$HOME/.drawa/remote.key" \
+     DRAWA_REMOTE_URL="https://your-host.your-tailnet.ts.net" \
+     DRAWA_REMOTE_DESKTOP_NOTIFY=1 \
+     drawa /path/to/checkout
+   ```
+
+5. With an idle Claude or Codex session selected, use **Continue on host** from `Ctrl+K`. Enter the next instruction and, optionally, a date and time. Find the completed run, including its output, under **Host runs**.
+
+For a screenshot after a run, set `DRAWA_REMOTE_BROWSER` to a Chromium-compatible executable on the host and enter a host-local preview URL such as `http://127.0.0.1:5173` in the handoff. The preview must be reachable on the host when the agent finishes.
+
+Drawa saves handoffs locally until the host accepts them. Accepted runs, including delayed runs, can finish with your laptop off. When your local Drawa runs again, it picks up any results it missed. With `DRAWA_REMOTE_DESKTOP_NOTIFY=1`, the local Drawa process also sends an OS alert using `osascript` on macOS or `notify-send` in a Linux desktop session. A running local Drawa can do this with its browser tab closed. Browser notifications are available when the local tab is open and has notification permission.
+
+Run history and queued handoffs live under `~/.drawa/remote`. Set `DRAWA_REMOTE_STATE_DIR` to move that data to a different private directory.
 
 ## Configuration
 
@@ -202,7 +237,7 @@ DRAWA_PORT=8766 CLAUDE_CONFIG_DIR=$HOME/.claude-work drawa ~/other/project
 
 ### Settings file
 
-Settings that follow you to every project and browser live in `~/.drawa/config.json`. Drawa writes it with the defaults the first time it starts, and the Settings panel (the gear in the toolbar) changes it. You can also edit it by hand: the change applies the next time you reload the page. A file that isn't valid JSON is left alone, and the defaults apply until it's fixed.
+Settings that follow you to every project and browser live in `~/.drawa/config.json`. Drawa writes it with the defaults the first time it starts, and the Settings panel (in the toolbar's ☰ menu) changes it. You can also edit it by hand: the change applies the next time you reload the page. A file that isn't valid JSON is left alone, and the defaults apply until it's fixed.
 
 ```json
 {
@@ -224,6 +259,13 @@ Settings that follow you to every project and browser live in `~/.drawa/config.j
 | `lightScheme`, `darkScheme` | `claude-light`, `claude-dark` | The color scheme for each mode: the ids in `web/src/lib/theme.ts`, such as `rose-pine-dawn`, `catppuccin-mocha` or `nord`. |
 | `symbols` | `auto` | `auto` reads code symbols with universal-ctags when it's installed; `off` never runs it. |
 | `vim` | `off` | `on` gives the file editor and scratchpads Vim motions (`:w` saves, `:q` stops editing, `:q!` drops unsaved changes). Yanked text flashes so you see what was taken. Yanks and deletes go to the system clipboard, and `p` pastes what you copied elsewhere (once the browser lets the page read the clipboard). |
+| `terminalFont` | `""` | A font list for terminals, such as `"Fira Code"`; empty uses an installed Nerd Font, else the code font. Nerd Font icons show with any choice. |
+| `terminalFontSize` | `13` | Terminal text size in px: `10`–`24`. |
+| `terminalCursor` | `block` | `block`, `bar` or `underline`. |
+| `terminalShell` | `""` | The shell new terminals start; empty uses your login shell (`$SHELL`). Only shells listed in `/etc/shells` are accepted. |
+| `terminalClipboard` | `off` | `on` lets programs in a terminal copy to your clipboard (OSC 52, as vim and tmux do). Off by default: anything a terminal prints can carry it, a file you `cat` included. |
+| `canvasBg` | `dots` | The canvas's pattern: `dots`, `grid` or `plain`. Also in Settings → Appearance and Ctrl+K. |
+| `canvasTint` | `default` | The canvas's color: `default` (your color scheme's own), `paper` (warm), `cool` (blue-grey), `sage` (soft green) or `slate` (a step darker, so windows stand out more). Each follows light and dark mode. Also in Settings → Appearance and Ctrl+K. |
 
 Fonts and which key sends a message are kept per browser.
 
@@ -234,12 +276,13 @@ Shortcuts follow Excalidraw's where the tool exists, and don't fire while you're
 | Area | Keys |
 |---|---|
 | **Canvas** | `V`/`1` select · `H` hand (hold `Space` to pan) · `Shift+1` fit all · `Shift+2` zoom to selection · `Shift+0` zoom 100% · `F` fit · `+`/`-` zoom in/out · arrows pan (`Shift`: bigger steps; with a selection they nudge it instead) |
-| **Items** | `N` new session · `C`/`Shift+C` next/previous session (`Enter` to type) · `T` sticky note · `S` scratchpad · `9` insert picture · `G` Git · `Shift+G` GitHub · `Ctrl/Cmd+Shift+H` history (search past sessions, or continue one by its ID) · `Ctrl/Cmd+Shift+E` files (search by name or code symbol) · `Ctrl+K` find a window, file, code symbol or command · `?` all shortcuts |
+| **Items** | `N` new session · `C`/`Shift+C` next/previous session (`Enter` to type) · `T` sticky note · `S` scratchpad · `9` insert picture · `G` Git (again to close it) · `Shift+G` GitHub · `Ctrl/Cmd+Shift+H` history (search past sessions, or continue one by its ID) · `Ctrl/Cmd+Shift+E` files (search by name or code symbol) · `Ctrl+K` find a window, file, code symbol or command · `Ctrl/Cmd+,` settings · `?` all shortcuts |
 | **Windows** | `W`/`Shift+W` next/previous window (selects it, so `Delete`, arrows and `Ctrl+G` act on it) · `M` collapse/expand · `Shift+F` full view · `F2` rename · `Shift+P` pin to the sidebar · `Shift+S` stick to the screen. They act on the selected window, else the one in front |
+| **Terminal** | ``Ctrl+` `` new terminal · typing in one sends every key to the shell · `Ctrl+\` back to the canvas (normal mode: `j`/`k`, `Ctrl+D`/`Ctrl+U`, `gg`/`G` scroll) · `i`, `a` or `Enter` back to the shell · stuck in fullscreen: hold `Esc` |
 | **File editor** | the pencil on a file window, a double-click on its text, or **Edit** at the top of the file inspector edits it · `Ctrl/Cmd+S` save · the pencil again stops editing (asks first if there are unsaved changes) · with Vim motions on (Settings): `:w` save · `:q` stop · `:q!` drop changes · `:wq` or `:x` save and stop · `gd` / `gD` the name's first use in the function / file (where it's declared), `Ctrl+O` back · `Esc` then `Tab` leaves the editor |
-| **Draw** | `D` toggle Draw mode · `P`/`7` pen · `A`/`5` arrow between items · `E`/`0` eraser · `T`/`8` text · `R`/`2` rectangle · `3` diamond · `O`/`4` ellipse · `L`/`6` line (`Shift` for square, circle, 45°) · `Ctrl+Z` undo · `Ctrl+Shift+Z`/`Ctrl+Y` redo · `Esc` stop |
+| **Draw** | `D` toggle Draw mode · `P`/`7` pen · `A`/`5` arrow between items · `E`/`0` eraser · `T`/`8` text · `R`/`2` rectangle · `3` diamond · `O`/`4` ellipse · `L`/`6` line (`Shift` for square, circle, 45°) · after one shape, text or arrow you're back to selecting it, `Q` keeps the tool on · double-click a shape to label it · `Ctrl+Z` undo · `Ctrl+Shift+Z`/`Ctrl+Y` redo · `Esc` stop |
 | **Selection** | `Ctrl/Cmd+A` select all · arrows nudge (`Shift`: 10px) · `Delete` remove · `Esc` clear · `Ctrl/Cmd+G` group the selected windows (groups in it merge; nothing selected: an empty group) · `Ctrl/Cmd+Shift+G` ungroup the selected groups |
-| **Message box** | `Enter` send · `Shift+Enter` new line (or `Ctrl+Enter` send and `Enter` new line: pick in Settings, the gear) · `Esc` leave the box · `↑` at the start / `↓` at the end: previous/next message or `!` command you sent in this session (past the newest: your draft) |
+| **Message box** | `Enter` send · `Shift+Enter` new line (or `Ctrl+Enter` send and `Enter` new line: pick in Settings, in the ☰ menu) · `Esc` leave the box · `↑` at the start / `↓` at the end: previous/next message or `!` command you sent in this session (past the newest: your draft) |
 
 **Mouse:** drag the background to select (Select mode) or pan (Hand mode). The middle button and the wheel always pan. `Ctrl/Cmd+scroll` or pinch zooms; `Shift+scroll` scrolls sideways. The zoom is saved with the canvas. Jumping to a window (`Ctrl+K`, `C`, a notification) keeps the zoom unless the window would be under 50% or wouldn't fit, then it zooms to fit that window (at most 100%). Click a picture or diagram for full view, and click it again to zoom and pan it. Phones start in Hand mode.
 
@@ -254,6 +297,7 @@ Drawa is built to run locally for one user:
 - Don't put Drawa behind a tunnel or proxy (ngrok, cloudflared, an SSH forward for someone else): whoever reaches it gets what you'd get, commands included.
 - File access is confined to the project folder you opened.
 - Claude's canvas tools use a per-process token, so only that session's own `claude` process can call them.
+- Terminals run as you, in the project folder, with no extra rights. With `--net` they open only on the machine running Drawa, and a shell never sees the `--net` token.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md): please open a [private security advisory](https://github.com/HimalayanNomads/drawa/security/advisories/new) rather than a public issue.
 
