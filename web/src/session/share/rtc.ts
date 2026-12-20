@@ -322,8 +322,7 @@ export async function answerInvite(offer: string, token: string, callbacks: Gues
         void post('share', { op: 'event', event: frame.event }).catch(() => {});
         // the host ended this guest's access: the channel closing next is no failure to fall back to Tailscale over
         if ((frame.event as { type?: string }).type === 'kicked') closeGuestPeer();
-      }
-      else if (frame.answer) {
+      } else if (frame.answer) {
         const whole = take(frame.answer, frame);
         if (whole !== null) void answered(frame.answer, whole);
       }
