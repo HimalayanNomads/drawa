@@ -1,5 +1,5 @@
 // biome-ignore-all assist/source/organizeImports: import order here is evaluation order, which sets registration order (see CLAUDE.md)
-// Windows on the canvas (session cards, terminals, diagrams, sketches, plans) share one shape: a folder.
+// Windows on the canvas (session cards, terminals, diagrams, plans) share one shape: a folder.
 // The header is a tab on the top-left that carries the title and the window's buttons; the body sits under it.
 // Drag by the tab, double-click it (or its – button) to collapse the window down to the tab, resize from the corner.
 import { make, ICON, iconButton, button, notice, copyButton } from '../../lib/dom';
