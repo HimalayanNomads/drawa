@@ -1,42 +1,26 @@
 // One pull request in the GitHub window: its conversation (comment, review), its files (with the review comments
-// under their lines, and a comment on any line), its checks; merge, close, reopen, mark ready, check out.
+// under their lines, and a comment on any line), its checks. Its actions (merge, close, check out...) are in ghbar.ts.
 
 import { changed } from '../../canvas/core/view';
 import { api, q } from '../../lib/api';
-import { button, confirmBox, make, toast } from '../../lib/dom';
+import { button, make, toast } from '../../lib/dom';
 import { enhanceMarked } from '../../lib/markdown';
-import { enhance as enhanceSelect } from '../../lib/select';
 import { diffPath, openable, openFileButton, unified } from '../../panels/diff';
 import { expandable, textOf } from '../../panels/expand';
 import {
   getChecks,
   getPr,
-  ghPost,
   shownRepo as ghRepo,
   type Inline,
   type Pr,
   publish,
-  REVIEW,
-  sendLabel,
-  sendToClaude,
   stateOf,
   tallyChecks,
-  type What,
   whoami,
 } from './gh';
+import { prFooter, prMore } from './ghbar';
 import { checkList, whilePending } from './ghruns';
-import {
-  commentBox,
-  commentOn,
-  conversation,
-  ghLink,
-  header,
-  loadItem,
-  showView,
-  stillShown,
-  win,
-  writeBox,
-} from './github';
+import { commentBox, commentOn, conversation, header, loadItem, showView, stillShown, win, writeBox } from './github';
 
 /** One pull request in the GitHub window: its conversation, files and checks tabs, and the actions you can take on
  *  it. */
@@ -47,21 +31,27 @@ export async function prDetail(n: number) {
     v = w.view;
   const tabs = make('div', 'ghtabs'),
     pane = make('div', 'ghpane');
-  /** A tab's label, with its count. */
-  const label = (k: string) =>
-    k === 'conv'
-      ? `Conversation${p.comments.length + p.reviews.length ? ` (${p.comments.length + p.reviews.length})` : ''}`
-      : k === 'files'
-        ? `Files (${p.files})`
-        : `Checks${p.checks.length ? ` (${tallyChecks(p.checks).pass}/${p.checks.length})` : ''}`;
+  /** A tab's label: its name, then a muted count, the diff's size (the only color here), or how the checks went. */
+  const label = (key: string): (string | Node)[] => {
+    const extra = (text: string, cls = '') => make('span', `ghtabn${cls ? ` ${cls}` : ''}`, text);
+    if (key === 'files') return ['Files', extra(`+${p.additions}`, 'a'), extra(`−${p.deletions}`, 'r')];
+    if (key === 'conv') {
+      const notes = p.comments.length + p.reviews.length;
+      return ['Conversation', ...(notes ? [extra(String(notes))] : [])];
+    }
+    const tally = tallyChecks(p.checks);
+    const mark = { fail: `✗ ${tally.fail}`, pending: '…', pass: '✓', '': '' }[tally.state];
+    return ['Checks', ...(mark ? [extra(mark)] : [])];
+  };
   for (const k of ['conv', 'files', 'checks'] as const) {
-    const b = button(label(k), (v.sub ?? 'conv') === k ? 'on' : '', () => {
+    const b = button('', (v.sub ?? 'conv') === k ? 'on' : '', () => {
       v.sub = k;
       tabs.querySelectorAll('.on').forEach(x => x.classList.remove('on'));
       b.classList.add('on');
       fill();
       changed();
     });
+    b.replaceChildren(...label(k));
     b.dataset.sub = k;
     tabs.append(b);
   }
@@ -78,16 +68,19 @@ export async function prDetail(n: number) {
     enhanceMarked(pane);
   };
   w.body.replaceChildren(
-    header(p.title, n, 'All pull requests', stateOf(p), [
-      `@${p.author}`,
-      `${p.head} → ${p.base}`,
-      `+${p.additions} −${p.deletions}`,
-      ...(REVIEW[p.review] ? [REVIEW[p.review]] : []),
-    ]),
-    sendBar(p, fill),
-    manage(p),
+    header(
+      p.title,
+      n,
+      'All pull requests',
+      stateOf(p),
+      [
+        `@${p.author} ${{ OPEN: 'wants to merge', MERGED: 'merged' }[p.state] ?? 'wanted to merge'} ${p.head} into ${p.base}`,
+      ],
+      prMore(p, fill),
+    ),
     tabs,
     pane,
+    prFooter(p),
   );
   fill();
   // running checks settle on their own: only the checks are asked again, and redrawn when they change
@@ -98,114 +91,10 @@ export async function prDetail(n: number) {
       const checks = await getChecks(n);
       if (!stillShown(w, v) || JSON.stringify(checks) === JSON.stringify(p.checks)) return;
       p.checks = checks;
-      tabs.querySelector<HTMLElement>('[data-sub=checks]')!.textContent = label('checks');
+      tabs.querySelector<HTMLElement>('[data-sub=checks]')!.replaceChildren(...label('checks'));
       if (v.sub === 'checks') fill();
     },
   );
-}
-
-/** The bar of Send to Claude buttons: the pull request, its failing checks, its review comments. */
-function sendBar(p: Pr, redraw: () => void) {
-  const acts = make('div', 'ghacts'),
-    t = tallyChecks(p.checks);
-  /** Send this part of the pull request to Claude as a reference. */
-  const send = (what: What) => () => sendToClaude(what, p.number, p.title);
-  const sendChecks = button(`Failing checks${t.fail ? ` (${t.fail})` : ''}`, '', send('checks'));
-  sendChecks.disabled = !t.fail;
-  const reviews = p.reviews.length + p.inline.length;
-  const sendReviews = button(`Review comments${reviews ? ` (${reviews})` : ''}`, '', send('reviews'));
-  sendReviews.disabled = !reviews && !p.comments.length;
-  acts.append(
-    make('span', 'ghsend', `${sendLabel()}:`),
-    button('This PR', 'ai', send('pr')),
-    sendChecks,
-    sendReviews,
-    make('span', 'spacer'),
-    button('Check out', '', () => checkout(p, redraw)),
-    ...ghLink(p.url),
-  );
-  return acts;
-}
-
-const METHODS: [string, string][] = [
-  ['squash', 'Squash and merge'],
-  ['merge', 'Create a merge commit'],
-  ['rebase', 'Rebase and merge'],
-];
-
-/** Merge (by the method picked), mark ready, close or reopen: what the pull request's state allows. */
-function manage(p: Pr) {
-  const bar = make('div', 'ghacts ghmanage'),
-    n = p.number,
-    what = `pull request #${n} "${p.title}"`;
-  /** A button's action: publish after a confirm, then redraw. */
-  const act = (title: string, text: string, action: string, body: object, done: string) => async () => {
-    if (await publish(title, text, action, { n, ...body }, done)) showView();
-  };
-  if (p.state === 'OPEN' && !p.draft) {
-    const sel = make('select');
-    sel.setAttribute('aria-label', 'Merge method');
-    for (const [m, l] of METHODS) sel.append(new Option(l, m));
-    const go = button('Merge', 'primary', () =>
-      act(
-        'Merge this pull request?',
-        `${METHODS.find(m => m[0] === sel.value)![1]}: ${what}, ${p.head} into ${p.base}.`,
-        'Merge',
-        { op: 'merge', method: sel.value },
-        `Merged #${n}.`,
-      )(),
-    );
-    if (p.mergeable === 'CONFLICTING') {
-      go.disabled = true;
-      go.title = 'This branch has conflicts with the base branch';
-    }
-    bar.append(sel, go);
-    queueMicrotask(() => enhanceSelect(sel)); // on the page first
-  }
-  if (p.state === 'OPEN' && p.draft)
-    bar.append(
-      button(
-        'Ready for review',
-        'primary',
-        act(
-          'Mark ready for review?',
-          `Takes ${what} out of draft and asks for reviews.`,
-          'Mark ready',
-          { op: 'state', kind: 'pr', action: 'ready' },
-          `#${n} is ready for review.`,
-        ),
-      ),
-    );
-  bar.append(make('span', 'spacer'));
-  if (p.state === 'OPEN')
-    bar.append(
-      button(
-        'Close',
-        '',
-        act(
-          'Close this pull request?',
-          `Closes ${what} without merging.`,
-          'Close',
-          { op: 'state', kind: 'pr', action: 'close' },
-          `Closed #${n}.`,
-        ),
-      ),
-    );
-  if (p.state === 'CLOSED')
-    bar.append(
-      button(
-        'Reopen',
-        '',
-        act(
-          'Reopen this pull request?',
-          `Reopens ${what}.`,
-          'Reopen',
-          { op: 'state', kind: 'pr', action: 'reopen' },
-          `Reopened #${n}.`,
-        ),
-      ),
-    );
-  return bar;
 }
 
 /** The comment box under the conversation: a comment, or a review (approve, request changes, comment). */
@@ -370,23 +259,4 @@ function lineForm(n: number, path: string, r: HTMLElement) {
   f.append(box);
   under(r, f);
   f.querySelector('textarea')!.focus();
-}
-
-/** Check out, then `redraw` the pull request: HEAD is now its newest commit, so its files open from disk. */
-async function checkout(p: Pr, redraw: () => void) {
-  if (
-    !(await confirmBox(
-      `Check out #${p.number}?`,
-      `Switches this folder to the branch ${p.head} (gh pr checkout). Uncommitted changes that conflict will stop it.`,
-      'Check out',
-    ))
-  )
-    return;
-  const r = await ghPost({ op: 'checkout', n: p.number });
-  if (r.ok) redraw();
-  await confirmBox(
-    r.ok ? 'Checked out' : 'Checkout failed',
-    r.out || (r.ok ? `On ${p.head} now.` : 'gh gave no reason.'),
-    'OK',
-  );
 }

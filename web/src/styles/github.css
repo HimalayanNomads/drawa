@@ -7,7 +7,7 @@
 .ghrepo{flex:1 0 100%;display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--muted)}
 .ghrepo .xsel{min-width:0;max-width:100%;font-family:var(--mono)}
 .ggroup>.ghstrip{padding-left:28px;border-bottom:0;background:none}
-.ghbar .spacer,.ghacts .spacer,.ghsub .spacer{flex:1}
+.ghbar .spacer,.ghacts .spacer,.ghsub .spacer,.ghnav .spacer,.ghfoot .spacer{flex:1}
 .ghrow{display:grid;gap:3px;width:100%;padding:8px 12px;border-bottom:1px solid var(--line);text-align:left}
 .ghrow:hover{background:var(--hover)}
 .ghrow-t{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:13px;color:var(--ink)}
@@ -17,19 +17,40 @@
 .ghlabel{padding:0 6px;border:1px solid var(--line);border-radius:var(--r-box);font-size:11px;color:var(--ink-2)}
 .ghdot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--muted)}
 .ghdot[data-state=pass]{background:var(--add-hue)}.ghdot[data-state=fail]{background:var(--del-hue)}.ghdot[data-state=pending]{background:var(--run-hue)}.ghdot[data-state=skip]{background:var(--line-2)}
-.ghhead{padding:10px 12px 8px;border-bottom:1px solid var(--line)}
+.ghhead{padding:8px 12px 12px}
 .ghback{height:24px;padding:0 8px;font-size:12px;margin-bottom:8px}
-.ghhead h3{margin:0 0 6px;font-size:15px;line-height:1.35;text-wrap:balance}
-.ghfacts{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0;font-size:12px;color:var(--muted)}
-.ghfacts span:not(.ghstate){font-family:var(--mono);font-size:11.5px;overflow-wrap:anywhere}
+/* quiet controls sit flush with the content edge: their padding hangs outside it */
+.ghnav{display:flex;align-items:center;margin-bottom:6px}
+.ghnav .ghback{margin:0 0 0 -9px;border-color:transparent;background:none;color:var(--muted);font-weight:400}
+.ghnav .ghback:hover{color:var(--ink)}
+.ghhead h3{margin:0;font-size:16px;line-height:1.4;text-wrap:balance}
+.ghhead h3 .ghn{font-size:inherit;font-weight:400}
+.ghfacts{margin:6px 0 0;font-size:12px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+.ghfacts .ghstate[data-state]{font-weight:600;color:var(--ink)} /* only the word, not a color: the Git strip keeps its colored states */
 .ghstate{font:500 12px var(--sans);text-transform:capitalize;color:var(--ink)}
 .ghstate[data-state=open]{color:var(--add)}.ghstate[data-state=merged]{color:var(--write)}.ghstate[data-state=closed]{color:var(--del)}
 .ghacts{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line)}
 .ghacts .btn{height:28px;padding:0 9px;font-size:12px}
 .ghsend{font-size:12px;color:var(--muted)}
-.ghtabs{display:flex;gap:4px;padding:8px 12px 0;border-bottom:1px solid var(--line)}
-.ghtabs .btn{height:28px;padding:0 10px;font-size:12px;border-bottom-left-radius:0;border-bottom-right-radius:0;margin-bottom:-1px}
-.ghtabs .btn.on{border-bottom-color:var(--bg);background:var(--bg)}
+.ghtabs{display:flex;gap:16px;padding:0 12px;border-bottom:1px solid var(--line);overflow-x:auto}
+.ghtabs .btn{height:auto;padding:0 0 8px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;margin-bottom:-1px;font-size:12px;font-weight:400;color:var(--muted)}
+.ghtabs .btn:hover{color:var(--ink);background:none}
+.ghtabs .btn.on{border-bottom-color:var(--accent);background:none;color:var(--ink)}
+.ghtabn{margin-left:6px;font-family:var(--mono);color:var(--muted)}.ghtabn+.ghtabn{margin-left:4px}
+.ghtabn.a{color:var(--add)}.ghtabn.r{color:var(--del)}
+/* a pull request's footer, pinned to the window's bottom edge however short the tab is */
+.ghbody:has(>.ghfoot){display:flex;flex-direction:column}.ghbody:has(>.ghfoot)>*{flex:none}
+.ghfoot{position:sticky;bottom:0;z-index:var(--z-sticky);display:flex;align-items:center;gap:10px;margin-top:auto;padding:10px 12px;border-top:1px solid var(--line);background:var(--bg)}
+.ghfoot .btn{height:28px;padding:0 10px;font-size:12px}
+.ghquiet{border-color:transparent;background:none;color:var(--ink-2)}
+.ghfoot>.ghquiet:first-child{margin-left:-11px}
+.ghmore-b{width:28px;height:24px;padding:0;justify-content:center;margin-right:-10px;color:var(--muted)}
+.ghreview{font-size:12px;color:var(--muted);white-space:nowrap}
+.ghsplit{display:inline-flex}
+.ghsplit .btn:first-child{border-top-right-radius:0;border-bottom-right-radius:0}
+.ghsplit .btn:last-child{border-top-left-radius:0;border-bottom-left-radius:0;border-left-color:color-mix(in oklab,var(--on-accent) 50%,var(--accent));padding:0 8px}
+.ghfoot{container-type:inline-size}
+@container (max-width:400px){.ghreview{display:none}}
 .ghpane{padding:4px 0 12px}
 .ghc{margin:10px 12px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-box);font-size:13px}
 .ghc[data-state=approved]{border-color:color-mix(in oklab,var(--add) 50%,var(--line))}
@@ -88,8 +109,7 @@ button.ghti:hover{text-decoration:underline}
 .ghrun .ghrow-t .ghdot{align-self:center}
 .ghrun a.ghti{color:var(--ink);text-decoration:none}.ghrun a.ghti:hover{text-decoration:underline}
 .ghrun .btn{flex:none;height:26px;padding:0 9px;font-size:12px}
-/* a pull request's merge / close / ready bar, and the review buttons under the conversation */
-.ghmanage .select{min-width:0}
+/* the review buttons under a pull request's conversation */
 .ghreply .row{justify-content:flex-end}
 .ghreply .ghsend{margin-right:auto}
 .ghreply .btn{height:28px;padding:0 10px;font-size:12px}

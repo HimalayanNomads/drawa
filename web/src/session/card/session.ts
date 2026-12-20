@@ -4,7 +4,8 @@
 // Its types are types.ts, drawing it render.ts, how the canvas saves and references it saved.ts.
 import { bringToFront, items, onCanvas, type Rect } from '../../canvas/core/items';
 import { W } from '../../canvas/core/placegeom';
-import { centerOn, spotBeside } from '../../canvas/core/placement';
+import { centerOn, spotAt, spotBeside } from '../../canvas/core/placement';
+import { viewCenter } from '../../canvas/core/view';
 import { expand, makeWindow } from '../../canvas/core/window';
 import { moveAllOut } from '../../canvas/core/windows';
 import { dropSession, redraw } from '../../canvas/graph/graph';
@@ -86,10 +87,11 @@ function emptyState(S: Session) {
   return e;
 }
 
-/** A new card goes in a free spot in the view (spotBeside with no source), so `here` (the card a reload makes when
- *  none was saved) needs nothing more: it's kept for its callers. */
+/** A new card goes in a free spot in the view (spotBeside with no source), panned to if it lands off screen. `here`
+ *  (the card a reload makes when none was saved) takes the free spot without panning: the reload must leave the view
+ *  where you saved it, or every reload of a canvas without a card would shift it and save the shift. */
 export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; here?: boolean } = {}) {
-  const r = opts.rect ?? spotBeside(null, W.L, 608); // W.L: clamped to a phone's screen
+  const r = opts.rect ?? (opts.here ? spotInView(W.L, 608) : spotBeside(null, W.L, 608)); // W.L: clamped to a phone's screen
   const close = iconButton(ICON.x, 'Close session', () => askClose(S), 'closebtn');
   // Claude Code's own resume list hides -p sessions, so this is how you open a card's session in a terminal
   const sidBtn = copyButton(() => S.sid ?? '', 'Copy session ID');
@@ -339,3 +341,10 @@ export async function clearSession(S: Session) {
 }
 
 onSendKey(() => cards.forEach(renderCard)); // the placeholder names the send key
+
+/** The free spot nearest the middle of the view, without moving the view. */
+function spotInView(width: number, height: number) {
+  const center = viewCenter(),
+    fitted = Math.min(width, innerWidth - 32);
+  return spotAt({ x: center.x - fitted / 2, y: center.y - height / 2, w: fitted, h: height });
+}
