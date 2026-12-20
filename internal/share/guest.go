@@ -282,9 +282,9 @@ func (l *Link) Event(event Event) {
 	l.mu.Unlock()
 	switch event.Type {
 	case "takeover":
-		l.feed.Push(map[string]any{"type": "takeover", "goal": cleanGoal(event.Goal), "auto": auto, "project": l.Project})
+		l.feed.Push(map[string]any{"type": "takeover", "id": event.Handoff, "auto": auto, "project": l.Project})
 	case "release":
-		l.feed.Push(map[string]any{"type": "release", "reason": cleanItem(event.Reason)})
+		l.feed.Push(map[string]any{"type": "release", "id": event.Handoff, "reason": cleanItem(event.Reason)})
 	case "kicked":
 		l.feed.Push(map[string]any{"type": "kicked", "reason": cleanItem(event.Reason)})
 		l.cancel()

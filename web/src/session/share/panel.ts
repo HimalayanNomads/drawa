@@ -217,38 +217,11 @@ function guestRow(guest: ShareGuest, index: number, list: ShareGuest[]) {
   if (index < list.length - 1)
     tools.append(iconButton(ICON.up, 'Later in the handoff order', () => move(1), 'share-down'));
   tools.append(approvalPicker(guest));
-  if (guest.transport && !holds) tools.append(button('Hand off', '', () => askGoal(guest)));
+  if (guest.transport && !holds)
+    tools.append(button('Hand off', '', () => void handOff(cur && !cur.shared ? cur : undefined, guest)));
   tools.append(button('Kick', '', () => void kick(guest.id)));
   row.append(about, tools);
   return row;
-}
-
-/** Hand off from the panel: the goal goes in the note's Goal section, which the guest's agent reads first. */
-function askGoal(guest: ShareGuest) {
-  const ask = hostDialog(`Hand off to ${guest.name}`, 'share-goal');
-  const goal = make('textarea', 'share-code');
-  goal.rows = 4;
-  goal.maxLength = 2000;
-  goal.value = cur?.title && cur.title !== 'New session' ? cur.title : '';
-  goal.placeholder = 'The task, and any rules for it (leave empty to keep the note’s goal)';
-  const actions = make('div', 'row');
-  actions.append(
-    button('Cancel', '', () => ask.close()),
-    button('Hand off', 'primary', () => {
-      ask.close();
-      void handOff(cur && !cur.shared ? cur : undefined, guest, goal.value);
-    }),
-  );
-  ask.append(
-    make(
-      'p',
-      '',
-      `${guest.name}’s agent runs on their machine and account, reads .drawa/handoff.md first and works through your approvals.`,
-    ),
-    goal,
-    actions,
-  );
-  ask.showModal();
 }
 
 /* ---------- joined ---------- */
@@ -279,7 +252,7 @@ function guestLive() {
     actions.append(
       button('New session on their project', 'primary', () => {
         dialog?.close(); // the new card is what they came for
-        void hostCard();
+        void hostCard().catch(error => toast((error as Error).message));
       }),
     );
   else if (guest.tailnet) actions.append(button('Try Tailscale now', '', () => void tryTailnet()));

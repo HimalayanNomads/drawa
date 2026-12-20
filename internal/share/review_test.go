@@ -363,14 +363,6 @@ func TestApplyPatchKeepsCRLF(t *testing.T) {
 	}
 }
 
-// A guest named to look like the host in the note's "Updated" line still reads as a guest.
-func TestNoteUpdatedByCantBeSpoofed(t *testing.T) {
-	n := ParseNote("# Drawa handoff\n\nUpdated: 2026-12-20T00:00:00Z by evil by host\n")
-	if n.UpdatedBy != "evil by host" {
-		t.Fatalf("UpdatedBy = %q", n.UpdatedBy)
-	}
-}
-
 // The tailnet listener answers only peers on Tailscale's ranges (and this machine).
 func TestTailnetListenerChecksThePeer(t *testing.T) {
 	for remote, want := range map[string]bool{"100.101.102.103:5000": true, "[fd7a:115c:a1e0::1]:5000": true,

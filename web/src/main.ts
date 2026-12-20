@@ -55,6 +55,7 @@ import { attach } from './session/card/live';
 import { refreshModels, seedInfo } from './session/card/gen';
 import { loadSessions } from './session/card/history';
 import { startHostRuns } from './session/card/remote';
+import { startHandoff } from './session/share/handoff';
 import { startShare } from './session/share/panel';
 import './session/share/sharedwin'; // shared windows: their kind, menu entries and saved layout
 import { DrawerPane } from './types/drawer';
@@ -405,6 +406,7 @@ api<typeof meta>('meta')
 
 await agentsReady; // which agents there are: cards restore with theirs, and the New session menu lists them
 newSessionMenu();
+startHandoff();
 await restore();
 apply();
 if (nothingToWorkIn()) newSession({ here: items().length > 0 }); // a canvas with windows on it: stay where you were looking

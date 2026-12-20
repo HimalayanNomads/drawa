@@ -34,6 +34,7 @@ export interface Session {
   sid: string | null; // the agent's session id (transcript), known after the first reply
   backend: string; // which CLI currently runs this card
   fallback?: SessionModel;
+  guestFallback?: boolean; // offer a multiplayer handoff when the active provider hits its limit
   segments?: SessionSegment[]; // previous CLI transcripts in this card, in conversation order
   standbyUntil?: number; // Unix seconds, or 0 when the previous CLI reported no reset time
   limitedUntil?: number; // the current CLI's confirmed quota block

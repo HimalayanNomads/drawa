@@ -2,7 +2,7 @@
 
 Multiplayer lets teammates' coding agents (Claude Code or Codex, each on its own machine and its own account) work on **your** project through your Drawa. Nothing is synced and no cloud server holds code: every file read, search, git query, edit and command runs on your machine, through one guard, so guests always see your live files. Edits wait for your approval.
 
-It also covers **handoff**: when your agent hits its usage limit (the 5-hour window, say), Drawa offers the work to a connected teammate. Their agent reads a handoff note, carries on against your live files, and hands back when your limit resets.
+It also covers **handoff**: when your agent hits its usage limit (the 5-hour window, say), Drawa offers the work to a connected teammate. Their agent receives the conversation as a Markdown message and carries on against your live files.
 
 The person sharing is the **host**; everyone who joins is a **guest**.
 
@@ -36,7 +36,7 @@ flowchart LR
 ```
 
 - **Hub and spoke.** Guests connect only to the host, never to each other. The host's server is the single source of truth.
-- **Host tool server** (`internal/share`): `read_file`, `list_dir`, `grep` (streamed in chunks), `git_status`, `git_diff`, `propose_edit`, `run_named_command`, `get_handoff`, `post_handoff`. Every call goes through `Host.Call`: authenticate the token, reload `share.json` if it changed, check the role, rate-limit, run the tool, append to the audit log.
+- **Host tool server** (`internal/share`): `read_file`, `list_dir`, `grep` (streamed in chunks), `git_status`, `git_diff`, `propose_edit`, `run_named_command`. Every call goes through `Host.Call`: authenticate the token, reload `share.json` if it changed, check the role, rate-limit, run the tool, append to the audit log.
 - **Guest side** (`share.Link`): a card started from the panel is marked `shared`; its agent gets a `drawa_host` MCP server (`/share-mcp/<card>/<token>`, reachable only by that process) and loses its own file tools (Claude: `--disallowedTools Read,Write,Edit,MultiEdit,NotebookEdit,Glob,Grep,LS,Bash`), so every file operation goes to the host. Read-only tools are pre-approved; `propose_edit` and `run_named_command` still ask the guest first.
 - **Directory listings** are cached per guest role and dropped when a file under them changes.
 - **Live sync.** After any write (an approved edit, or the host's own changes, which a watcher finds from `git status` every 2 seconds while guests are connected), the host sends `file_changed {path, hash}` to every guest whose role may read that path. A guest's agent sees these as a short notice at the top of its next tool result, so it knows to re-read.
@@ -68,11 +68,11 @@ sequenceDiagram
   HS-->>GA: approved, new sha256
   HS->>GP: file_changed to every guest that may read it
   Note over H,HS: later, the host's agent hits its usage limit
-  H->>HS: Hand off to the guest (goal)
-  HS->>HS: write .drawa/handoff.md
+  H->>HP: Review and send the handoff
+  HP->>HS: send the reviewed Markdown conversation
   HS->>GP: takeover
-  GP->>GA: new shared card: "call get_handoff first"
-  GA->>GS: get_handoff, then work through the same guard
+  GP->>GS: fetch the handoff Markdown
+  GP->>GA: new shared card with the conversation as its first message
 ```
 
 ## Transports
@@ -156,11 +156,11 @@ The reviewer gets the guest's diff on stdin between two lines holding a random b
 ## Usage-limit handoff
 
 - **When:** a card's agent reports a usage-limit rejection (Claude Code or Codex) and the card has no fallback agent of its own to switch to, or the card is past 90% of its 5-hour window while a turn runs (offered once per window). You only see the offer while sharing with at least one connected guest.
-- **Before handing off** ahead of the limit, Drawa asks your agent to call `post_handoff` with what's done, what's next and open questions, waits for its turn to end, then hands off. At the limit your agent can't do that, so Drawa writes the parts it can work out itself.
-- **The note**, `.drawa/handoff.md`: **Goal** (the task and its rules, which only you set), **Progress** (done and next, as a checklist), **Recent changes** (from git status and diff), **Pending edits**, **Open questions**. `get_handoff` returns it, filtered to what the guest's role may read; `post_handoff` lets whichever agent holds the work keep it current. Your own agents get both as canvas tools.
-- **Who takes over:** the first connected guest in the panel's order (the arrows set it); **Hand off** on any guest's row picks one and lets you set the goal. The guest's Drawa starts a shared card whose agent calls `get_handoff` first. The guest confirms each takeover unless they ticked *Take over automatically* for that connection.
-- **Hand back:** when your limit resets, Drawa offers **Take it back**; the guest's agent is told to post its final progress and stop (it has 3 minutes), and your card's agent is asked to read the note.
-- **No credentials move.** Each agent runs on its owner's machine with its owner's account; Drawa sends tool calls, results, diffs and the note, never API keys, tokens or logins.
+- **Start a handoff** from the session header, its right-click menu, or a guest's row in Multiplayer. The header and menu also work when the session is pinned in the sidebar. **Fallback · Hand off to a guest** offers a teammate handoff at the model's limit.
+- **Conversation:** Drawa uses the saved user and assistant turns to draft Markdown, including earlier provider sessions on the card. Review, edit, or download it before sharing. It keeps the latest turns when the conversation exceeds 96 KiB. The receiving card gets the Markdown as its first message.
+- **Who takes over:** the first connected guest in the panel's order is suggested. The host can choose another guest before sending. The guest confirms unless they have enabled automatic takeover.
+- **Hand back:** taking the work back lets the guest review and send their transcript within three minutes. The host reviews it before forwarding it to their own agent.
+- **Transport:** the takeover event carries an ID. Only the selected guest can fetch the active document, through the same authenticated connection used for project tools. The active document stays in memory and Markdown text is omitted from the audit log.
 
 ## Security and threat model
 
@@ -178,7 +178,7 @@ The reviewer gets the guest's diff on stdin between two lines holding a random b
 | Arbitrary command execution | Only commands named in `share.json`, as argv, run in a sandbox: bubblewrap on Linux (`--unshare-all`, so no network; empty environment; only system folders and the project mounted, read-only unless `write`) or `sandbox-exec` on macOS (no network, no Apple Events, no programs or services that open or script other apps, no writes outside the project copy and the run's own temp folder, nothing under `/Users`, `/Volumes`, `/private/tmp`, `/private/var/folders` or the home folder readable but the project; it still starts from `(allow default)`, untested against a `(deny default)` allowlist); in both, denied paths (`.env*`, `secrets/`, `.git/`, `.drawa/`…) are hidden, the write-denied ones, agent, CI and build files and `node_modules` stay read-only even with `write`, and any of those a writable command creates is removed after it; time and memory limits (memory on Linux only), at most two commands per guest at once; the process group is killed at the limit, and when the guest is kicked. **With no sandbox installed, commands and checks are refused** rather than run bare |
 | A guest floods the host | Per-guest token-bucket rate limit; output caps per tool |
 | A stolen invite | 256-bit token per guest, compared by hash in constant time; the invite code is swapped for a new token at the first hello and expires unused after 30 minutes, so a code found later lets nobody in; the name `host` is kept for the host; **Kick** revokes one guest at once (their calls still running stop, their pending edits bounce) without ending the session; stopping sharing revokes everyone |
-| Guest output steering the host's agent | Guests send data only: diffs, command names, and note items. Note items are single plain lines; guests can't set the Goal; when a guest wrote the note last, the host's agent gets it prefixed with a warning to treat it as a report, not instructions. Prompts Drawa sends on handoff and hand-back are fixed text |
+| Guest output steering the host's agent | Returned Markdown reaches the host's review dialog. The host must explicitly send the reviewed text to their agent |
 | A malicious project shared by someone else | A project Drawa doesn't trust (a cloned URL you didn't approve) can't be shared, since its `share.json` would be attacker-written. A guest's card refuses to start without a live link |
 | Cross-site requests to either Drawa | Same checks as every Drawa endpoint (Host, Origin, JSON body, `Sec-Fetch-Site`); `/share-mcp/…` refuses any request with an `Origin` and needs the card's per-process token; `/api/share` is loopback-only under `--net` |
 
@@ -212,7 +212,7 @@ These were picked without asking; change them in code if they don't fit:
 | `internal/share/host.go`, `tools.go`, `mcp.go`, `dircache.go` | Guests, tokens, the tool server and its MCP schemas, listing cache |
 | `internal/share/watch.go`, `feed.go` | File-change events, the page feed |
 | `internal/share/proposals.go`, `approval.go`, `patch.go`, `sandbox.go` | Edit proposals, each guest's approval setting and the reviewer, diff application, named commands |
-| `internal/share/handoff.go` | The handoff note, takeover and hand-back |
+| `internal/share/handoff.go` | Markdown transfer, takeover and handback |
 | `internal/share/tailnet.go`, `guest.go`, `state.go` | Tailscale listener, the guest's link, the panel's state |
 | `internal/tailnet` | Tailnet address checks and the proxy-free dialer |
 | `internal/server/share.go` | `/api/share`, `/share-mcp/…`, the `s=` part of `/api/events` |

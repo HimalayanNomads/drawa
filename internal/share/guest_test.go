@@ -60,6 +60,7 @@ func TestGuestOverTailnet(t *testing.T) {
 	if !strings.Contains(text, "src/a.go changed on the host") {
 		t.Fatalf("no change notice: %q", text)
 	}
+	checkHandoffTransport(t, h, guest.ID, link)
 	// kicked: the next call fails and says why
 	h.Kick(guest.ID)
 	if text, failed := link.Call(context.Background(), "read_file", map[string]any{"path": "src/a.go"}); !failed {
@@ -99,7 +100,7 @@ func TestGuestOverWebRTCRelay(t *testing.T) {
 	}
 	defer link.Leave()
 	// the pages: the guest's sends hello down the data channel, the host's checks it with its server
-	_, token, err = h.Connected(link.Token(), "webrtc") // the host's page relays calls with the token this returns
+	guest, token, err := h.Connected(link.Token(), "webrtc") // the host's page relays calls with the token this returns
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +136,9 @@ func TestGuestOverWebRTCRelay(t *testing.T) {
 	}
 	// a takeover from the host reaches the guest's page, with the auto-accept choice
 	link.SetAutoAccept(true)
-	link.Event(Event{Seq: 9, Type: "takeover", Goal: "Fix it"})
+	checkHandoffTransport(t, h, guest.ID, link)
+	events, _ := h.Events(context.Background(), token, 0, 0)
+	link.Event(events[len(events)-1])
 	lines, _ := feed.Since(0)
 	var sawTakeover bool
 	for _, line := range lines {
@@ -174,5 +177,17 @@ func TestReloadedPageDropsWebRTC(t *testing.T) {
 	h.mu.Unlock()
 	if transport != "" {
 		t.Fatalf("host still lists the guest as connected over %q", transport)
+	}
+}
+
+func checkHandoffTransport(t *testing.T, h *Host, guest string, link *Link) {
+	t.Helper()
+	document := "# Continue\n\n" + strings.Repeat("Preserve existing URLs and verify the redirect.\n", 1500)
+	id, err := h.Handoff(guest, document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, failed := link.CallRaw(context.Background(), "handoff_context", map[string]any{"id": id}); failed || got != document {
+		t.Fatalf("context transfer failed: %v, got %d bytes, want %d", failed, len(got), len(document))
 	}
 }

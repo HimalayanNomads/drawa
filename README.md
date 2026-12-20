@@ -204,10 +204,8 @@ A guest's session card on your project loses its own file tools and gets a `draw
 | `git_diff` | The uncommitted diff of one `path` or every file the guest may see; `staged` for the staged diff. |
 | `propose_edit` | Proposes a unified diff of one file against the `baseHash` it was read at. Nothing is written until the edit is approved; a stale hash is refused at once. |
 | `run_named_command` | Runs a command named in `.drawa/share.json` (such as `test`, `lint` or `build`) in a sandbox and returns its exit code and output. |
-| `get_handoff` | Returns the handoff note: goal, progress, recent changes, pending edits and open questions. |
-| `post_handoff` | Updates the note's `done`, `next` and `questions` lists while the guest holds the work. |
 
-Read-only tools run without asking; `propose_edit`, `run_named_command` and `post_handoff` ask the guest first.
+Read-only tools run without asking; `propose_edit` and `run_named_command` ask the guest first.
 
 ### Multiplayer controls
 
@@ -219,10 +217,11 @@ Open the Multiplayer panel with Ctrl+K → *Multiplayer: share or join a project
 - Each guest's row shows their role, connection (WebRTC or Tailscale), call count and when they were last seen, with:
   - **Edits**: how their edits are approved. **Ask me** (the default) waits for you, **Auto review** has your own Claude Code review each one with no tools (the ones it doesn't call safe still wait for you), and **Allow everything** writes each edit once its checks pass. Agent, CI and build files always wait for you.
   - **↑ / ↓**: their place in the handoff order. The first connected guest gets the work when your agent hits its usage limit.
-  - **Hand off**: give them the work now, with an optional goal for the handoff note.
+  - **Hand off**: review the conversation as Markdown and send it to their shared card. You can also open this from the session header, including when pinned in the sidebar, or from its right-click menu.
   - **Kick**: revoke their access at once. Their running calls stop and their pending edits bounce.
+- Choose **Fallback · Hand off to a guest** in the model picker to use a teammate handoff when your model hits its usage limit. Drawa opens the handoff for review before sharing the conversation.
 - **Proposed edits** lists each edit with its diff and check results, and your agent's verdict under Auto review. Press **Approve and write** or **Reject**.
-- **Take the work back** (or **Take it back** when your limit resets) ends a guest's turn with the work. **Stop sharing** revokes everyone.
+- **Take the work back** (or **Take it back** when your limit resets) ends a guest's turn. They can review and send their conversation back, and you can review it before resuming your agent. **Stop sharing** revokes everyone.
 
 **As a guest:**
 

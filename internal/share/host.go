@@ -69,7 +69,7 @@ type Event struct {
 	Proposal string `json:"proposal,omitempty"`
 	State    string `json:"state,omitempty"`
 	Reason   string `json:"reason,omitempty"`
-	Goal     string `json:"goal,omitempty"` // takeover: the task, as the host set it
+	Handoff  string `json:"handoff,omitempty"` // identifies the conversation being transferred
 
 	Win   string `json:"win,omitempty"` // a shared window's id
 	N     int    `json:"n,omitempty"`   // its update number
@@ -484,6 +484,9 @@ func (h *Host) Call(ctx context.Context, token, tool string, args map[string]any
 	bucket, perMinute := guest.ID, role.PerMinute
 	if tool == "shared" {
 		bucket, perMinute, entry.Args = guest.ID+"/shared", sharedPerMinute, nil
+	}
+	if tool == "handback_context" {
+		entry.Args = nil // conversation text is private
 	}
 	fail := func(err error) {
 		entry.Result = err.Error()

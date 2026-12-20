@@ -88,7 +88,7 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		Guests   []string         `json:"guests"`
 		Proposal string           `json:"proposal"`
 		Approve  bool             `json:"approve"`
-		Goal     string           `json:"goal"`
+		Markdown string           `json:"markdown"`
 		Token    string           `json:"token"`
 		Tool     string           `json:"tool"`
 		Args     map[string]any   `json:"args"`
@@ -213,12 +213,28 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		if !needHost() {
 			return
 		}
-		note, err := host.Handoff(body.Guest, body.Goal)
+		id, err := host.Handoff(body.Guest, body.Markdown)
 		if err != nil {
 			fail(409, err)
 			return
 		}
-		okay(map[string]any{"note": note.Render()})
+		okay(map[string]any{"id": id})
+	case "handoff-context", "handback-context":
+		if !needLink() {
+			return
+		}
+		tool := "handoff_context"
+		args := map[string]any{"id": body.ID}
+		if body.Op == "handback-context" {
+			tool = "handback_context"
+			args["markdown"] = body.Markdown
+		}
+		text, failed := link.CallRaw(r.Context(), tool, args)
+		if failed {
+			fail(409, errors.New(text))
+			return
+		}
+		okay(map[string]any{"markdown": text})
 	case "handback":
 		if needHost() {
 			if err := host.Handback(); err != nil {
@@ -392,7 +408,9 @@ func handleShareMCP(w http.ResponseWriter, r *http.Request, cid, token string) {
 		name, _ := params["name"].(string)
 		args, _ := params["arguments"].(map[string]any)
 		text, isError := "This card isn't joined to a host any more.", true
-		if link != nil && link.IsCard(cid) {
+		if name == "handoff_context" || name == "handback_context" {
+			text = "handoff transfers are available from the Multiplayer interface"
+		} else if link != nil && link.IsCard(cid) {
 			text, isError = link.Call(r.Context(), name, args)
 		}
 		result = map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": isError}
@@ -422,21 +440,4 @@ func shareOffset(q url.Values) int {
 		return shareFeed.End()
 	}
 	return n
-}
-
-// hostAgentHandoff answers the host's own agents' get_handoff and post_handoff (beside their canvas tools).
-func hostAgentHandoff(name string, args map[string]any) map[string]any {
-	text, isError := "", false
-	switch name {
-	case "get_handoff":
-		text = share.HostNote(config.Root, currentHost())
-	case "post_handoff":
-		note, err := share.HostPost(config.Root, currentHost(), args)
-		if err != nil {
-			text, isError = err.Error(), true
-		} else {
-			text = "Handoff note updated: " + strconv.Itoa(len(note.Done)) + " done, " + strconv.Itoa(len(note.Next)) + " next."
-		}
-	}
-	return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": isError}
 }

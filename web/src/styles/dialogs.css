@@ -70,6 +70,8 @@ dialog .bar{display:flex;align-items:center;gap:8px;padding:8px;border-bottom:1p
 .share-dialog p.share-empty{margin:0;color:var(--muted);font-size:12.5px}
 .share-dialog .share-error{margin:0 0 10px;color:var(--del);font-size:12.5px;overflow-wrap:anywhere}
 ul.share-error{padding-left:18px}
+.share-handoff{width:min(760px,calc(100vw - 32px))}
+.share-handoff .xsel{margin-bottom:8px}
 .share-code{display:block;width:100%;min-width:0;margin:0 0 8px;padding:7px 9px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink);font:11.5px/1.45 var(--mono);resize:vertical;overflow-wrap:anywhere}
 .share-code:focus-visible,.share-invite input:focus-visible{outline:none;border-color:var(--focus)}
 .share-flow:not(:empty){margin-top:10px}

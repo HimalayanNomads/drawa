@@ -404,7 +404,7 @@ func writeAtomic(abs string, data []byte) error {
 	return os.Rename(tmp.Name(), abs)
 }
 
-// Pending is the open proposals, oldest first (the handoff note lists them).
+// Pending is the open proposals, oldest first.
 func (h *Host) Pending() []Proposal {
 	h.mu.Lock()
 	defer h.mu.Unlock()

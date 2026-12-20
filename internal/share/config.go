@@ -54,8 +54,7 @@ const (
 )
 
 // BuiltinDeny always wins, for reads and writes, whatever share.json says: secrets (keys, credential files),
-// git internals (hooks run code) and Drawa's own folder (share.json itself, the audit log; the handoff note goes
-// through get_handoff/post_handoff).
+// git internals (hooks run code) and Drawa's own folder (including share.json and the audit log).
 var BuiltinDeny = []string{
 	".env*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
 	".netrc", "_netrc", ".git-credentials", ".pgpass", "credentials.json", ".ssh/", ".aws/", "secrets/", ".git/", ".drawa/",

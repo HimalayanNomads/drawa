@@ -24,7 +24,10 @@ import { cards, closeSession, cur, focus, newSession } from './session';
 // A card still waiting for its first reply has no transcript id yet: it's saved by its process (cid) alone and, after a
 // reload, rebuilt from the process's output from the start (live.ts reads from line 0 when n is 0). So is a new card
 // with a draft in its box (drafts.ts): it has no process, and reads as such.
-type Routing = Pick<Session, 'fallback' | 'segments' | 'standbyUntil' | 'limitedUntil' | 'switching' | 'shared'>;
+type Routing = Pick<
+  Session,
+  'fallback' | 'guestFallback' | 'segments' | 'standbyUntil' | 'limitedUntil' | 'switching' | 'shared'
+>;
 type SavedCard = Rect &
   Routing & {
     id?: string;
@@ -39,7 +42,17 @@ persist(
   'cards',
   () =>
     cards
-      .filter(S => S.sid || S.pending || S.fallback || S.switching || S.shared || S.segments?.length || hasDraft(S))
+      .filter(
+        S =>
+          S.sid ||
+          S.pending ||
+          S.fallback ||
+          S.guestFallback ||
+          S.switching ||
+          S.shared ||
+          S.segments?.length ||
+          hasDraft(S),
+      )
       .map(
         (S): SavedCard => ({
           id: S.sid ?? undefined,
@@ -50,6 +63,7 @@ persist(
           effort: S.effort,
           backend: S.backend === 'claude' ? undefined : S.backend,
           fallback: S.fallback,
+          guestFallback: S.guestFallback,
           segments: S.segments,
           standbyUntil: S.standbyUntil,
           limitedUntil: S.limitedUntil,
@@ -114,6 +128,7 @@ persist('focus', () => cur?.cid ?? undefined);
 function setRouting(S: Session, routing: Routing) {
   Object.assign(S, {
     fallback: routing.fallback,
+    guestFallback: routing.guestFallback,
     segments: routing.segments,
     standbyUntil: routing.standbyUntil,
     limitedUntil: routing.limitedUntil,

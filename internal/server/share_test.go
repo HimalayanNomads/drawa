@@ -126,9 +126,9 @@ func TestShareOverRelay(t *testing.T) {
 	if status != 200 || !strings.Contains(string(raw), "live text") {
 		t.Fatalf("guest agent's read: %d %s", status, raw)
 	}
-	// the guest card's canvas server doesn't offer this machine's handoff tools: they'd be the wrong project's
+	// The canvas tool list doesn't expose the page's private handoff transfer.
 	_, raw = mcpPost(t, srv, "/mcp/"+cid+"/"+lv.Token, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-	if strings.Contains(string(raw), "post_handoff") {
-		t.Fatal("a guest card's canvas tools include the local handoff note")
+	if strings.Contains(string(raw), "handoff_context") {
+		t.Fatal("a guest card's canvas tools include the private handoff transfer")
 	}
 }
