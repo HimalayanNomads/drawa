@@ -45,6 +45,10 @@
   /* what each kind of canvas item is colored by (Ctrl+K glyph, minimap) */
   --k-session:var(--accent);--k-run:var(--run);--k-diagram:var(--write);--k-plan:var(--accent);--k-note:var(--ink-2);--k-file:var(--read);--k-git:var(--write);--k-snippet:var(--run);--k-image:var(--read);--k-github:var(--accent);--k-agent:var(--write);--k-doc:var(--ink-2);--k-group:var(--ink-2);--k-preview:var(--read);--k-terminal:var(--run);
 
+  --k-shared:var(--edit);
+  /* shared windows' members (session/share/sharedwin.ts): a colour each, always beside their name, never alone */
+  --p-1:var(--accent);--p-2:var(--read-hue);--p-3:var(--edit-hue);--p-4:var(--write-hue);--p-5:var(--run-hue);--p-6:var(--add-hue);--p-7:var(--del-hue);--p-8:color-mix(in oklab,var(--c-yellow) 80%,var(--c-text));
+
   /* z scale: canvas items stack inside #world's own context; these are the overlays above it */
   --z-frame:1; /* a group's frame: under every canvas item (they stack from 10 up, canvas/core/items.ts bringToFront()) */
   --z-float:20;--z-panel:30;--z-menu:40;

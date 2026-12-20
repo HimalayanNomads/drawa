@@ -286,6 +286,18 @@
 .mdoc-empty .mdoc-empty-go{margin-top:16px;height:32px;padding:0 14px;border:0;border-radius:var(--r-ctl);background:var(--accent);color:var(--on-accent);font:500 13px var(--sans);cursor:pointer}
 .mdoc-empty .mdoc-empty-go:hover{background:color-mix(in oklab,var(--accent) 88%,var(--ink))}
 .mdoc-empty-tip{margin-top:12px!important;font:11.5px var(--sans);color:var(--muted)} /* quieter by size: a fainter color would drop under 4.5:1 */
+/* A shared window (session/share/sharedwin.ts): a scratchpad written together. Its strip says whether it's current,
+   who changed it last and how, and who is in it now; an out-of-date copy is read-only until it catches up. */
+.sdoc-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:5px 18px;border-bottom:1px solid var(--line);font:11.5px var(--sans);color:var(--muted)}
+.sdoc-bar:has(.sdoc-status:empty):not(:has(.sdoc-who)){display:none}
+.sdoc-status{flex:1 1 auto;min-width:0}
+.sdoc-who{display:inline-flex;align-items:center;gap:5px;color:var(--ink)}
+.sdoc-who::before{content:"";width:8px;height:8px;border-radius:var(--r-tag);background:var(--who)}
+.sdoc-who[data-p="1"]{--who:var(--p-1)}.sdoc-who[data-p="2"]{--who:var(--p-2)}.sdoc-who[data-p="3"]{--who:var(--p-3)}.sdoc-who[data-p="4"]{--who:var(--p-4)}
+.sdoc-who[data-p="5"]{--who:var(--p-5)}.sdoc-who[data-p="6"]{--who:var(--p-6)}.sdoc-who[data-p="7"]{--who:var(--p-7)}.sdoc-who[data-p="8"]{--who:var(--p-8)}
+.sdoc[data-state=stale]{--edge:var(--warn)}
+.sdoc[data-state=stale] .sdoc-status{color:var(--warn)}
+.sdoc .cm-editor .cm-ySelectionInfo{font:600 10.5px var(--sans);padding:1px 4px;border-radius:0;opacity:1;transition:none} /* others' names on their cursors: square-cut, always shown */
 .mdoc-empty-starters{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:8px}
 .mdoc-empty .mdoc-empty-chip{height:26px;padding:0 10px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink-2);font:12px var(--sans);cursor:pointer}
 .mdoc-empty .mdoc-empty-chip:hover{border-color:var(--line-2);background:var(--hover);color:var(--ink)}

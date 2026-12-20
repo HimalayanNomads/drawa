@@ -59,16 +59,26 @@ type Guest struct {
 }
 
 // Event is something a guest should know about, delivered in order with a sequence number. Its text fields are
-// what the host's Drawa wrote, never another guest's words.
+// what the host's Drawa wrote, never another guest's words: except the shared-window events (su, sp, sh, sm, sx),
+// whose Data is another member's opaque update or presence. Those go to the page only, never to an agent.
 type Event struct {
 	Seq      int    `json:"seq"`
-	Type     string `json:"type"` // file_changed, proposal, takeover, release, kicked
+	Type     string `json:"type"` // file_changed, proposal, takeover, release, kicked; su, sp, sh, sm, sx (shared.go)
 	Path     string `json:"path,omitempty"`
-	Hash     string `json:"hash,omitempty"` // file_changed: the new sha256 ("" when the file was deleted)
+	Hash     string `json:"hash,omitempty"` // file_changed: the new sha256 ("" when the file was deleted); sh: a content hash
 	Proposal string `json:"proposal,omitempty"`
 	State    string `json:"state,omitempty"`
 	Reason   string `json:"reason,omitempty"`
 	Goal     string `json:"goal,omitempty"` // takeover: the task, as the host set it
+
+	Win   string `json:"win,omitempty"` // a shared window's id
+	N     int    `json:"n,omitempty"`   // its update number
+	By    string `json:"by,omitempty"`  // who made it (a guest's name from their invite, or "host")
+	Via   string `json:"via,omitempty"` // "hand" or "agent": what the sender's page said, a label and not proof
+	Data  string `json:"data,omitempty"`
+	Right string `json:"right,omitempty"`
+	Title string `json:"title,omitempty"`
+	Owner string `json:"owner,omitempty"`
 }
 
 // Host is a sharing session: started when the host starts sharing, stopped (every guest revoked) when they stop.
@@ -93,6 +103,7 @@ type Host struct {
 	commandState  // sandbox.go
 	handoffState  // handoff.go
 	listenState   // tailnet.go
+	sharedState   // shared.go
 }
 
 // Each part of a sharing session hooks in from its own file: what it sets up on a new Host, and what it does when a
@@ -203,7 +214,7 @@ func (h *Host) Invite(name, role string) (Guest, string, error) {
 	if name == "" {
 		return Guest{}, "", errors.New("give the guest a name")
 	}
-	if strings.EqualFold(name, "host") {
+	if strings.EqualFold(name, hostName) {
 		return Guest{}, "", errors.New(`"host" is kept for you: give the guest another name`)
 	}
 	h.mu.Lock()
@@ -211,6 +222,11 @@ func (h *Host) Invite(name, role string) (Guest, string, error) {
 	if len(h.guests) >= maxGuests {
 		return Guest{}, "", fmt.Errorf("at most %d guests", maxGuests)
 	}
+	// shared windows give rights by name, so two guests can't share one
+	if h.guestNamed(name) != nil {
+		return Guest{}, "", fmt.Errorf("a guest is already called %q: give this one another name", name)
+	}
+	h.sharedForget(name) // a name that was kicked earlier doesn't bring its old rights back
 	token := randomHex(maxTokenBytes)
 	ctx, cancel := context.WithCancel(context.Background())
 	guest := &Guest{
@@ -463,6 +479,12 @@ func (h *Host) Call(ctx context.Context, token, tool string, args map[string]any
 	cfg := h.guard.config()
 	role, ok := cfg.role(guest.Role)
 	entry := AuditEntry{Guest: guest.ID, Name: guest.Name, Tool: tool, Args: args}
+	// the shared-window tool is a stream of small batches (typing, cursors): its own bucket, and its frames are
+	// audited by what they do (shared.go), not one line a call
+	bucket, perMinute := guest.ID, role.PerMinute
+	if tool == "shared" {
+		bucket, perMinute, entry.Args = guest.ID+"/shared", sharedPerMinute, nil
+	}
 	fail := func(err error) {
 		entry.Result = err.Error()
 		h.guard.Record(entry)
@@ -472,7 +494,7 @@ func (h *Host) Call(ctx context.Context, token, tool string, args map[string]any
 		fail(fmt.Errorf("the role %q is no longer in %s", guest.Role, ConfigFile))
 		return
 	}
-	if !h.guard.Allow(guest.ID, role.PerMinute) {
+	if !h.guard.Allow(bucket, perMinute) {
 		fail(ErrRateLimited)
 		return
 	}
@@ -496,7 +518,9 @@ func (h *Host) Call(ctx context.Context, token, tool string, args map[string]any
 		return
 	}
 	entry.Bytes, entry.Result = c.bytes, "ok"
-	h.guard.Record(entry)
+	if tool != "shared" {
+		h.guard.Record(entry)
+	}
 	emit(Chunk{Done: true})
 }
 

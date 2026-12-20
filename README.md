@@ -193,6 +193,46 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 
 Teammates' coding agents (Claude Code or Codex, on their own machines and accounts) can work on your project through your Drawa: every read, search, edit and command runs on your machine through one guard, edits wait for your approval (or, per teammate, your own agent reviews them, or they're written straight away), and nothing is synced or stored in the cloud. When your agent hits its usage limit, Drawa can hand the work to a connected teammate's agent and take it back when your limit resets. Ctrl+K → *Multiplayer* to start; connections go over a direct WebRTC channel (copy-paste invite codes) or Tailscale. See [docs/multiplayer.md](docs/multiplayer.md) for setup, `.drawa/share.json` and the threat model.
 
+A guest's session card on your project loses its own file tools and gets a `drawa_host` MCP server instead. Every tool runs on your machine, within the guest's role:
+
+| Tool | What it does |
+|---|---|
+| `read_file` | Reads a file (`path`, optional `offset` and `limit` in lines) and returns its sha256 for `propose_edit`. |
+| `list_dir` | Lists a folder: subfolders end in `/`, files show their size. `""` is the root. |
+| `grep` | Searches git's file list with an RE2 `pattern`, optionally narrowed by `glob`, `path`, `ignoreCase` and `maxResults`. |
+| `git_status` | The checkout's branch and changed files. |
+| `git_diff` | The uncommitted diff of one `path` or every file the guest may see; `staged` for the staged diff. |
+| `propose_edit` | Proposes a unified diff of one file against the `baseHash` it was read at. Nothing is written until the edit is approved; a stale hash is refused at once. |
+| `run_named_command` | Runs a command named in `.drawa/share.json` (such as `test`, `lint` or `build`) in a sandbox and returns its exit code and output. |
+| `get_handoff` | Returns the handoff note: goal, progress, recent changes, pending edits and open questions. |
+| `post_handoff` | Updates the note's `done`, `next` and `questions` lists while the guest holds the work. |
+
+Read-only tools run without asking; `propose_edit`, `run_named_command` and `post_handoff` ask the guest first.
+
+### Multiplayer controls
+
+Open the Multiplayer panel with Ctrl+K → *Multiplayer: share or join a project*, or, while you share or have joined, with the people button in the toolbar. Its badge counts edits waiting for you.
+
+**As the host:**
+
+- **Start sharing** (only for a project you trust), then **Invite a teammate**: type their name, pick a role from `.drawa/share.json` and press **Make invite code**. Send them the code, paste the reply code they send back and press **Connect**.
+- Each guest's row shows their role, connection (WebRTC or Tailscale), call count and when they were last seen, with:
+  - **Edits**: how their edits are approved. **Ask me** (the default) waits for you, **Auto review** has your own Claude Code review each one with no tools (the ones it doesn't call safe still wait for you), and **Allow everything** writes each edit once its checks pass. Agent, CI and build files always wait for you.
+  - **↑ / ↓**: their place in the handoff order. The first connected guest gets the work when your agent hits its usage limit.
+  - **Hand off**: give them the work now, with an optional goal for the handoff note.
+  - **Kick**: revoke their access at once. Their running calls stop and their pending edits bounce.
+- **Proposed edits** lists each edit with its diff and check results, and your agent's verdict under Auto review. Press **Approve and write** or **Reject**.
+- **Take the work back** (or **Take it back** when your limit resets) ends a guest's turn with the work. **Stop sharing** revokes everyone.
+
+**As a guest:**
+
+- Paste the invite and press **Join**, then send back the reply code it shows.
+- **New session on their project** opens a card whose agent works through the host's tools.
+- **Take over automatically when the host hands work to me** skips the **Take it over** / **Decline** prompt on a handoff.
+- **Try Tailscale now** skips waiting on WebRTC when the host is on a tailnet. **Leave** ends your connection.
+
+**Shared windows:** while you share, right-click a scratchpad's tab (or Ctrl+K → *Share this window…*) to share it live, and give each guest **View** or **Edit**. Everyone sees the text change as it's typed, with each other's cursors and names, and each person puts the window wherever they like on their own canvas. Ctrl+Z undoes only your own changes. Sending a message that references a shared window others are editing asks first. See [docs/shared-canvas.md](docs/shared-canvas.md).
+
 ## Continue on a host
 
 Use a second machine to finish a session or queue a one-off run for later. Drawa sends the conversation and your next instruction to a host running Claude Code or Codex. Both machines need a trusted Git checkout of the same repository and commit. Commit and sync any changes the host will need before you hand off. The host works in its checkout.

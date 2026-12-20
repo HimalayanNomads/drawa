@@ -174,7 +174,9 @@ export async function offerFor(guest: string, token: string, events: PeerEvents)
     if (frame.call && peer.ready) {
       const id = frame.call;
       const whole = take(id, frame);
-      if (whole !== null) void inRelaySlot(() => relayCall(peer, id, whole));
+      // shared windows' batches are short (bounded on the server) and must not wait behind a long named command
+      if (whole !== null)
+        void (sharedBatch(whole) ? relayCall(peer, id, whole) : inRelaySlot(() => relayCall(peer, id, whole)));
     }
   };
   pc.onconnectionstatechange = () => {
@@ -194,6 +196,14 @@ export async function acceptReply(guest: string, sdp: string) {
   if (!peer) throw new Error('That invite is no longer open on this page: make a new one.');
   await peer.pc.setRemoteDescription({ type: 'answer', sdp });
 }
+
+const sharedBatch = (whole: string) => {
+  try {
+    return JSON.parse(whole)?.tool === 'shared';
+  } catch {
+    return false;
+  }
+};
 
 let relaying = 0;
 const relayQueue: (() => void)[] = [];

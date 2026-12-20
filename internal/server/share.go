@@ -81,27 +81,29 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		return
 	}
 	var body struct {
-		Op       string         `json:"op"`
-		Name     string         `json:"name"`
-		Role     string         `json:"role"`
-		Guest    string         `json:"guest"`
-		Guests   []string       `json:"guests"`
-		Proposal string         `json:"proposal"`
-		Approve  bool           `json:"approve"`
-		Goal     string         `json:"goal"`
-		Token    string         `json:"token"`
-		Tool     string         `json:"tool"`
-		Args     map[string]any `json:"args"`
-		Join     share.JoinInfo `json:"join"`
-		ID       string         `json:"id"`
-		Chunks   []share.Chunk  `json:"chunks"`
-		Event    share.Event    `json:"event"`
-		On       bool           `json:"on"`
-		Cid      string         `json:"cid"`
-		Kind     string         `json:"kind"`
-		Why      string         `json:"why"`
-		Mode     string         `json:"mode"`
-		Backend  string         `json:"backend"`
+		Op       string           `json:"op"`
+		Name     string           `json:"name"`
+		Role     string           `json:"role"`
+		Guest    string           `json:"guest"`
+		Guests   []string         `json:"guests"`
+		Proposal string           `json:"proposal"`
+		Approve  bool             `json:"approve"`
+		Goal     string           `json:"goal"`
+		Token    string           `json:"token"`
+		Tool     string           `json:"tool"`
+		Args     map[string]any   `json:"args"`
+		Join     share.JoinInfo   `json:"join"`
+		ID       string           `json:"id"`
+		Chunks   []share.Chunk    `json:"chunks"`
+		Event    share.Event      `json:"event"`
+		On       bool             `json:"on"`
+		Cid      string           `json:"cid"`
+		Kind     string           `json:"kind"`
+		Why      string           `json:"why"`
+		Mode     string           `json:"mode"`
+		Backend  string           `json:"backend"`
+		As       string           `json:"as"`     // shared: "host" when the page speaks for this Drawa's own host, else its guest link
+		Frames   []map[string]any `json:"frames"` // shared: a batch of frames (internal/share/shared.go)
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		sendJSON(w, map[string]any{"error": "bad request"}, 400)
@@ -246,6 +248,23 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			return
 		}
 		relayCall(w, r, host, body.Token, body.Tool, body.Args)
+	case "shared": // a batch of shared-window frames (internal/share/shared.go) for this Drawa's host, or its host's
+		if body.As == "host" {
+			if needHost() {
+				okay(map[string]any{"replies": host.SharedFrames("host", body.Frames)})
+			}
+			return
+		}
+		if !needLink() {
+			return
+		}
+		text, failed := link.CallRaw(r.Context(), "shared", map[string]any{"frames": body.Frames})
+		var answer map[string]any
+		if failed || json.Unmarshal([]byte(text), &answer) != nil {
+			fail(502, errors.New(text))
+			return
+		}
+		okay(answer)
 	/* ---- joining ---- */
 	case "join":
 		joined, err := share.Join(body.Join, shareFeed)

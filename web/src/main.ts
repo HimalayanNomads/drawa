@@ -56,6 +56,7 @@ import { refreshModels, seedInfo } from './session/card/gen';
 import { loadSessions } from './session/card/history';
 import { startHostRuns } from './session/card/remote';
 import { startShare } from './session/share/panel';
+import './session/share/sharedwin'; // shared windows: their kind, menu entries and saved layout
 import { DrawerPane } from './types/drawer';
 import { drawerPane, drawerOpen, toggleDrawer, closeDrawer } from './panels/drawer';
 import { agentsReady, installed, lastAgent, setLastAgent, title, blurb, chooser } from './lib/agents';

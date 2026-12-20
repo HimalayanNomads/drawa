@@ -26,7 +26,7 @@ export interface Editor {
  *  `path`: picks the language. `change(text)`: kept as you type (a scratchpad), so nothing is ever unsaved. `leave`:
  *  Esc (without Vim) and Ctrl/Cmd+Enter stop editing. `label`, `hint`: its accessible name and empty placeholder.
  *  `max`: characters it holds at most (an edit past it doesn't happen, rather than being cut off later). `wrap`: long
- *  lines wrap (prose, as a scratchpad holds; code keeps its lines and scrolls sideways). */
+ *  lines wrap (prose, as a scratchpad holds; code keeps its lines and scrolls sideways). `extensions`: added last. */
 interface Opts {
   path: string;
   text: string;
@@ -39,6 +39,7 @@ interface Opts {
   hint?: string;
   max?: number;
   wrap?: boolean;
+  extensions?: Extension[]; // more of the caller's own (a shared window's live text)
 }
 
 // the same token groups as highlight.js's colors in styles/markdown.css
@@ -381,6 +382,7 @@ export async function codeEditor(parent: HTMLElement, o: Opts): Promise<Editor> 
             }
           })
         : [],
+      o.extensions ?? [],
     ],
   });
   // eq() skips the parts an edit didn't touch, so asking is cheap even for a big file

@@ -1,13 +1,13 @@
 // biome-ignore-all assist/source/organizeImports: import order here is evaluation order, which sets registration order (see CLAUDE.md)
 // A card's message box: the textarea with send / stop, the "/" (skills, commands) and "@" (canvas items) menu,
 // and the chips for canvas items attached to the next message (typed with @ or dropped on the box).
-import { make, ICON, ping, project, toast } from '../../lib/dom';
+import { confirmBox, make, ICON, ping, project, toast } from '../../lib/dom';
 import { api, post, q as enc } from '../../lib/api';
 import { centerOn } from '../../canvas/core/placement';
 import { onDrop } from '../../canvas/core/drag';
 import { onCanvas } from '../../canvas/core/items';
 import { link, unlink, onForget } from '../../canvas/graph/graph';
-import { canvasRefs, refOf, refIcon, isPicture, type Ref } from '../../canvas/core/refs';
+import { canvasRefs, refOf, refIcon, isPicture, refWarnings, type Ref } from '../../canvas/core/refs';
 import { cards, focus, meta, clearSession } from '../card/session';
 import { renderCard } from '../card/render';
 import { canSendLocally } from '../card/remote';
@@ -110,7 +110,7 @@ export function composer(S: Session, body: HTMLElement) {
       toast(`Could not stop ${who(S.backend)}: ${(e as Error).message}`);
     });
   };
-  form.onsubmit = e => {
+  form.onsubmit = async e => {
     e.preventDefault();
     if (!canSendLocally(S)) return;
     const p = ta.value.trim();
@@ -135,6 +135,10 @@ export function composer(S: Session, body: HTMLElement) {
       toast('PDFs add up to over 3.5MB for one message: remove one');
       return;
     }
+    // a shared window others are editing: your agent reads it as it is now, and may write over what they type.
+    // Advice only; nothing has been taken from the message box yet, so waiting leaves it as it was
+    const warning = refWarnings(S.refs);
+    if (warning && !(await confirmBox('Others are editing', warning, 'Send anyway', 'Wait'))) return;
     ta.value = '';
     ta.style.height = '';
     const refs = S.refs.splice(0),

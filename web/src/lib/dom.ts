@@ -338,11 +338,12 @@ export const quietPings = (on: boolean) => {
 };
 
 /** In-app confirmation (instead of the browser's native confirm()). Resolves true when the action button is chosen. */
-export function confirmBox(title: string, body: string, action: string): Promise<boolean> {
+export function confirmBox(title: string, body: string, action: string, cancel = 'Cancel'): Promise<boolean> {
   const d = $<HTMLDialogElement>('#confirm');
   d.querySelector('h2')!.textContent = title;
   d.querySelector('p')!.textContent = body;
   d.querySelector<HTMLButtonElement>('button[value=ok]')!.textContent = action;
+  d.querySelector<HTMLButtonElement>('button[value=""]')!.textContent = cancel;
   d.returnValue = '';
   d.onclick = e => {
     if (e.target === d) d.close('');

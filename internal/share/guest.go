@@ -54,6 +54,7 @@ var tokenRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 const (
 	relayWait     = 90 * time.Second
+	sharedWait    = 15 * time.Second // typing waits for no one: a batch the host doesn't answer in time is lost, and refetched
 	proposeWait   = decisionWait + 30*time.Second
 	maxAnswer     = 1 << 20
 	maxNotices    = 40
@@ -243,6 +244,14 @@ func (l *Link) Event(event Event) {
 	if event.Seq > l.after {
 		l.after = event.Seq
 	}
+	if event.isShared() {
+		// another member's update or cursor: for the page, never a notice to the agent, and no state refresh each time
+		l.mu.Unlock()
+		line := event.line()
+		line["by"], line["title"], line["owner"] = cleanName(event.By), cleanTitle(event.Title), cleanName(event.Owner)
+		l.feed.Push(line)
+		return
+	}
 	note := ""
 	switch event.Type {
 	case "file_changed":
@@ -306,6 +315,13 @@ func (l *Link) IsCard(cid string) bool {
 // Call runs one host tool for this guest's agent and returns its text (and whether it's a tool error), with what
 // changed on the host since the last call put in front: the agent only hears of changes through its tool results.
 func (l *Link) Call(ctx context.Context, tool string, args map[string]any) (string, bool) {
+	text, failed := l.CallRaw(ctx, tool, args)
+	return l.withNotices(text), failed
+}
+
+// CallRaw is Call without the agent's notices: the page's own calls (shared windows) mustn't swallow what the agent
+// is owed.
+func (l *Link) CallRaw(ctx context.Context, tool string, args map[string]any) (string, bool) {
 	l.mu.Lock()
 	transport := l.transport
 	l.mu.Unlock()
@@ -332,7 +348,7 @@ func (l *Link) Call(ctx context.Context, tool string, args map[string]any) (stri
 		out.WriteString(chunk.Text)
 		failed = failed || chunk.Error
 	}
-	return l.withNotices(out.String()), failed
+	return out.String(), failed
 }
 
 func (l *Link) withNotices(text string) string {
@@ -374,6 +390,9 @@ func (l *Link) callTailnet(ctx context.Context, tool string, args map[string]any
 }
 
 func waitFor(tool string) time.Duration {
+	if tool == "shared" {
+		return sharedWait
+	}
 	if tool == "propose_edit" || tool == "run_named_command" {
 		return max(proposeWait, time.Duration(maxTimeout)*time.Second+30*time.Second)
 	}

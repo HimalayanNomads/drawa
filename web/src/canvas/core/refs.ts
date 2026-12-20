@@ -35,6 +35,8 @@ interface Referable {
   copy?: (el: HTMLElement) => string;
   /** Its content is a picture: an agent that takes text only can't be sent it. */
   picture?: boolean;
+  /** Why to wait before sending it now (others are editing a shared window), or '' when there's no reason. */
+  warn?: (el: HTMLElement) => string;
 }
 const kinds = new Map<string, Referable>();
 
@@ -52,6 +54,13 @@ export const copyOf = (kind: string) => kinds.get(kind)?.copy;
 export const isPicture = (kind: string) => !!kinds.get(kind)?.picture;
 /** What an item is doing now, in a word or two, if its kind says. */
 export const refStatus = (el: HTMLElement) => kinds.get(el.dataset.kind ?? '')?.status?.(el);
+
+/** What the references in a message warn about before it goes, one sentence each ('' when nothing). */
+export const refWarnings = (refs: Ref[]) =>
+  refs
+    .map(ref => kinds.get(ref.kind)?.warn?.(ref.el) ?? '')
+    .filter(Boolean)
+    .join(' ');
 
 /** An item as a reference to attach to a message, or null when its kind can't be referenced. */
 export function refOf(el: HTMLElement): Ref | null {

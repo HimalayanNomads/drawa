@@ -16,6 +16,8 @@ The person sharing is the **host**; everyone who joins is a **guest**.
 
 The toolbar's people button appears while you share or have joined; its badge counts edits waiting for you.
 
+Shared windows (a scratchpad written together, live) build on this: see [shared-canvas.md](shared-canvas.md).
+
 ## Architecture
 
 ```mermaid
