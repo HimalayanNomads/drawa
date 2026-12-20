@@ -9,21 +9,28 @@ import (
 // Match reports whether a slash-separated path relative to the root matches pattern, with gitignore-like rules:
 //   - a pattern with no slash but a trailing one (".env*", "*.pem", "secrets/") matches any path with a segment
 //     matching it, at any depth, and so everything inside that segment;
-//   - any other pattern is anchored at the root ("src/**", "web/*.ts"); "**" stands for any number of segments,
-//     and a trailing "/" or "/**" means everything inside;
+//   - any other pattern is anchored at the root ("src/**", "web/*.ts", and "/config.yml" or "/secrets/", whose
+//     leading slash only anchors them); "**" stands for any number of segments, and a trailing "/" or "/**" means
+//     everything inside;
 //   - "*", "?" and "[...]" work within one segment, as path.Match.
 //
 // fold matches case-insensitively, which deny patterns use: on a case-insensitive disk ".ENV" is the same file.
+// A pattern path.Match can't parse matches nothing, so checkPattern refuses one before it can reach a denylist.
 func Match(pattern, rel string, fold bool) bool {
 	if fold {
 		pattern, rel = strings.ToLower(pattern), strings.ToLower(rel)
+	}
+	anchored := strings.HasPrefix(pattern, "/")
+	pattern = strings.TrimPrefix(pattern, "/")
+	if pattern == "" {
+		return false
 	}
 	if rel == "" || rel == "." {
 		return pattern == "**" || pattern == "**/"
 	}
 	parts := strings.Split(rel, "/")
 	trimmed := strings.TrimSuffix(pattern, "/")
-	if !strings.Contains(trimmed, "/") && trimmed != "**" {
+	if !anchored && !strings.Contains(trimmed, "/") && trimmed != "**" {
 		for _, part := range parts {
 			if ok, _ := path.Match(trimmed, part); ok {
 				return true
@@ -38,26 +45,29 @@ func Match(pattern, rel string, fold bool) bool {
 	return matchSegments(want, parts)
 }
 
-// matchSegments matches pattern segments against path segments; "**" takes zero or more.
+// matchSegments matches pattern segments against path segments; "**" takes zero or more. It walks the pattern once,
+// keeping every path position reachable so far, so it takes len(want)*len(parts) steps however many "**" there are
+// (a backtracking matcher is exponential in them).
 func matchSegments(want, parts []string) bool {
-	for len(want) > 0 {
-		if want[0] == "**" {
-			for skip := 0; skip <= len(parts); skip++ {
-				if matchSegments(want[1:], parts[skip:]) {
-					return true
+	reach := make([]bool, len(parts)+1) // reach[j]: the pattern so far matches the first j segments
+	next := make([]bool, len(parts)+1)
+	reach[0] = true
+	for _, seg := range want {
+		clear(next)
+		if seg == "**" {
+			for j, ok := range reach {
+				next[j] = ok || (j > 0 && next[j-1])
+			}
+		} else {
+			for j := 1; j <= len(parts); j++ {
+				if reach[j-1] {
+					next[j], _ = path.Match(seg, parts[j-1])
 				}
 			}
-			return false
 		}
-		if len(parts) == 0 {
-			return false
-		}
-		if ok, _ := path.Match(want[0], parts[0]); !ok {
-			return false
-		}
-		want, parts = want[1:], parts[1:]
+		reach, next = next, reach
 	}
-	return len(parts) == 0
+	return reach[len(parts)]
 }
 
 func matchAny(patterns []string, rel string, fold bool) bool {

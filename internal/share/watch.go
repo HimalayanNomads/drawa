@@ -1,6 +1,7 @@
 package share
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -20,7 +21,7 @@ type fileStamp struct {
 const watchEvery = 2 * time.Second
 
 func init() {
-	onNewHost = append(onNewHost, func(h *Host) { go h.watch() })
+	onNewHost = append(onNewHost, func(h *Host) { h.spawn(h.watch) })
 }
 
 // watch tells guests about files that change on the host by any hand (the host's own agent, an editor, a build):
@@ -79,12 +80,28 @@ func (h *Host) scan() {
 	}
 }
 
-// fileChanged announces a file's new hash to every guest that may read it, and drops cached listings above it.
+// fileChanged announces a file's new hash to every guest that may read it, and drops cached listings above it. A
+// link is followed only inside the root, and its target must pass for the guest too: an untracked link to .env, or
+// to a key outside the project, announces nothing, so not even a hash of what it points at leaves the host.
 func (h *Host) fileChanged(rel string) {
 	h.dirs.invalidate(rel)
-	hash := ""
-	if data, err := os.ReadFile(filepath.Join(h.Root(), filepath.FromSlash(rel))); err == nil {
-		hash = HashBytes(data)
+	hash, realRel := "", rel
+	abs := filepath.Join(h.Root(), filepath.FromSlash(rel))
+	if real, err := resolve(abs); err != nil {
+		return // a dangling or looping link: nothing to say
+	} else if realRel, err = h.guard.relInside(real); err != nil {
+		return // leads out of the project
+	}
+	realAbs := filepath.Join(h.Root(), filepath.FromSlash(realRel))
+	if info, err := os.Stat(realAbs); err != nil || !info.Mode().IsRegular() {
+		// deleted (announced with no hash), a folder, or something opening would block on (a FIFO a command made)
+	} else if f, err := os.Open(realAbs); err == nil {
+		if opened, err := openedPath(f); err != nil || h.isInside(opened) {
+			if data, err := io.ReadAll(f); err == nil {
+				hash = HashBytes(data)
+			}
+		}
+		f.Close()
 	}
 	cfg := h.guard.config()
 	h.mu.Lock()
@@ -99,8 +116,15 @@ func (h *Host) fileChanged(rel string) {
 	h.announced[rel] = hash
 	for _, guest := range h.guests {
 		role, ok := cfg.role(guest.Role)
-		if ok && h.guard.allowed(cfg, role, rel, false) == nil { // a denied file's name and hash stay on the host
+		// a denied file's name and hash stay on the host, under either name
+		if ok && h.guard.allowed(cfg, role, rel, false) == nil && h.guard.allowed(cfg, role, realRel, false) == nil {
 			h.pushLocked(guest, Event{Type: "file_changed", Path: rel, Hash: hash})
 		}
 	}
+}
+
+// isInside: abs (a path the kernel reported) is inside the root.
+func (h *Host) isInside(abs string) bool {
+	_, err := h.guard.relInside(abs)
+	return err == nil
 }

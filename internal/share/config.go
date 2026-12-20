@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -52,21 +53,32 @@ const (
 	defaultMemoryMB  = 2048
 )
 
-// BuiltinDeny always wins, for reads and writes, whatever share.json says: secrets, git internals (hooks run code)
-// and Drawa's own folder (share.json itself, the audit log; the handoff note goes through get_handoff/post_handoff).
-var BuiltinDeny = []string{".env*", "*.pem", "*.key", "secrets/", ".git/", ".drawa/"}
+// BuiltinDeny always wins, for reads and writes, whatever share.json says: secrets (keys, credential files),
+// git internals (hooks run code) and Drawa's own folder (share.json itself, the audit log; the handoff note goes
+// through get_handoff/post_handoff).
+var BuiltinDeny = []string{
+	".env*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
+	".netrc", "_netrc", ".git-credentials", ".pgpass", "credentials.json", ".ssh/", ".aws/", "secrets/", ".git/", ".drawa/",
+}
 
-// BuiltinWriteDeny are files that make a tool run code on the host later (agent hooks, MCP servers, editor tasks,
-// git hooks, direnv): a guest may read them but never propose changing them.
-var BuiltinWriteDeny = []string{".claude/", ".codex/", ".mcp.json", ".githooks/", ".husky/", ".vscode/", ".idea/", ".envrc", ".gitmodules", ".gitattributes"}
+// BuiltinWriteDeny are files that make a tool run code on the host later (agent hooks, plugins and MCP servers,
+// editor tasks, git hooks and the hook managers that install them, dev containers, direnv): a guest may read them
+// but never propose changing them.
+var BuiltinWriteDeny = []string{
+	".claude/", ".codex/", ".mcp.json", "opencode.json", "opencode.jsonc", ".opencode/", ".gemini/", ".cursor/",
+	".githooks/", ".husky/", ".pre-commit-config.yaml", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml",
+	"lefthook-local.yml", ".vscode/", ".idea/", ".zed/", ".nvim.lua", ".exrc", ".devcontainer/", ".devcontainer.json",
+	".envrc", ".gitmodules", ".gitattributes",
+}
 
 // BuiltinAlwaysAsk are files a guest may propose changing, but only the host may approve: they steer every agent on
-// the project (CLAUDE.md, AGENTS.md), run in CI (.github/), or run code at install or build time. Auto review and
-// Allow everything leave edits to them waiting for the host.
+// the project (CLAUDE.md, AGENTS.md, GEMINI.md, at any depth), run in CI (.github/), or run code at install or
+// build time. Auto review and Allow everything leave edits to them waiting for the host, and a writable named
+// command can't change or create them (sandbox.go).
 var BuiltinAlwaysAsk = []string{
-	"CLAUDE.md", "AGENTS.md", ".github/", "package.json", ".npmrc", ".yarnrc", ".yarnrc.yml", "Makefile", "makefile",
-	"GNUmakefile", "go.mod", "pyproject.toml", "setup.py", "setup.cfg", "Cargo.toml", "build.rs", "justfile", "Justfile",
-	"Dockerfile", "docker-compose.yml", "compose.yaml",
+	"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".github/", "package.json", ".npmrc",
+	".yarnrc", ".yarnrc.yml", "Makefile", "makefile", "GNUmakefile", "go.mod", "pyproject.toml", "setup.py", "setup.cfg",
+	"Cargo.toml", "build.rs", "justfile", "Justfile", "Dockerfile", "docker-compose.yml", "compose.yaml",
 }
 
 var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
@@ -159,13 +171,25 @@ func (cfg *Config) check() error {
 	return nil
 }
 
+// checkPattern refuses a pattern that would match nothing by mistake: one path.Match can't parse (an unclosed
+// "["), an empty segment ("a//b", a lone "/"), or ".." (paths never climb out). A denylist that fails open says nothing.
 func checkPattern(pattern string) error {
 	if strings.TrimSpace(pattern) == "" || strings.ContainsRune(pattern, 0) {
 		return errors.New("empty path pattern")
 	}
-	for _, part := range strings.Split(strings.Trim(pattern, "/"), "/") {
-		if part == ".." {
+	body := strings.TrimSuffix(strings.TrimPrefix(pattern, "/"), "/") // a leading "/" anchors, a trailing one is a folder
+	if body == "" {
+		return fmt.Errorf("pattern %q names no path", pattern)
+	}
+	for _, part := range strings.Split(body, "/") {
+		switch {
+		case part == "":
+			return fmt.Errorf("pattern %q has an empty segment", pattern)
+		case part == "..":
 			return fmt.Errorf("pattern %q climbs out with ..", pattern)
+		}
+		if _, err := path.Match(part, ""); err != nil {
+			return fmt.Errorf("pattern %q: %q isn't a valid glob (an unclosed [ ?)", pattern, part)
 		}
 	}
 	return nil

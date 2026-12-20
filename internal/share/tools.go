@@ -3,6 +3,7 @@ package share
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -77,8 +78,11 @@ func str(args map[string]any, key string) string { s, _ := args[key].(string); r
 func num(args map[string]any, key string, fallback, most int) int {
 	switch v := args[key].(type) {
 	case float64:
+		if v >= float64(most) { // before the conversion: a float past int's range converts to anything
+			return most
+		}
 		if v >= 1 {
-			return min(int(v), most)
+			return int(v)
 		}
 	case string:
 		if n, err := strconv.Atoi(v); err == nil && n >= 1 {
@@ -95,17 +99,11 @@ func (c *call) readGuarded(p string) (data []byte, rel string, err error) {
 	if err != nil {
 		return nil, rel, err
 	}
-	f, err := os.Open(abs)
+	f, err := c.host.openGuarded(c.role, rel, abs)
 	if err != nil {
-		return nil, rel, errors.New("no such file")
+		return nil, rel, err
 	}
 	defer f.Close()
-	if real, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(f.Fd()))); err == nil {
-		realRel, err := c.host.guard.relInside(real)
-		if err != nil || !c.host.guard.Readable(c.role, realRel) {
-			return nil, rel, ErrOutside
-		}
-	}
 	info, err := f.Stat()
 	if err != nil || info.IsDir() {
 		return nil, rel, errors.New("not a file (use list_dir for folders)")
@@ -118,6 +116,42 @@ func (c *call) readGuarded(p string) (data []byte, rel string, err error) {
 	}
 	data, err = io.ReadAll(io.LimitReader(f, 64<<20))
 	return data, rel, err
+}
+
+// openGuarded opens abs, which the guard accepted as rel, and checks what was actually opened: the path the kernel
+// reports for the open file (openedPath: Linux and macOS) must be inside the root and readable, and the file must
+// be the one rel leads to when the guard looks again. Either check alone leaves a gap a fast enough link swap could
+// slip through (no reported path on another system; a swap and a swap back); a file failing either isn't read.
+func (h *Host) openGuarded(role Role, rel, abs string) (*os.File, error) {
+	if info, err := os.Stat(abs); err == nil && !info.Mode().IsRegular() && !info.IsDir() {
+		return nil, errors.New("not a regular file") // a FIFO or device: opening it could block the call for good
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		return nil, errors.New("no such file")
+	}
+	refuse := func() (*os.File, error) {
+		f.Close()
+		return nil, ErrOutside
+	}
+	if real, err := openedPath(f); err == nil {
+		realRel, err := h.guard.relInside(real)
+		if err != nil || !h.guard.Readable(role, realRel) {
+			return refuse()
+		}
+	}
+	opened, err := f.Stat()
+	if err != nil {
+		return refuse()
+	}
+	again, _, err := h.guard.Path(role, rel, false)
+	if err != nil {
+		return refuse()
+	}
+	if now, err := os.Stat(again); err != nil || !os.SameFile(opened, now) {
+		return refuse()
+	}
+	return f, nil
 }
 
 func binary(data []byte) bool { return bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 }
@@ -152,7 +186,7 @@ func (c *call) readFile(args map[string]any) error {
 
 // listDir: a folder's entries the role may see, from the cache.
 func (c *call) listDir(args map[string]any) error {
-	abs, rel, err := c.host.guard.Path(c.role, str(args, "path"), false)
+	abs, rel, realRel, err := c.host.guard.Paths(c.role, str(args, "path"), false)
 	if err != nil {
 		return err
 	}
@@ -164,11 +198,9 @@ func (c *call) listDir(args map[string]any) error {
 	fmt.Fprintf(&out, "%s/\n", rel)
 	shown := 0
 	for _, entry := range entries {
-		child := entry.Name
-		if rel != "." {
-			child = rel + "/" + entry.Name
-		}
-		if !c.host.guard.Readable(c.role, child) {
+		// each entry under the name the guest used and under where the folder really is: through a link to config/,
+		// a denied config/prod.yml must stay hidden as cfg/prod.yml too
+		if !c.host.guard.Readable(c.role, join(rel, entry.Name)) || !c.host.guard.Readable(c.role, join(realRel, entry.Name)) {
 			continue
 		}
 		shown++
@@ -184,9 +216,21 @@ func (c *call) listDir(args map[string]any) error {
 	return c.say(out.String())
 }
 
+func join(dir, name string) string {
+	if dir == "." || dir == "" {
+		return name
+	}
+	return dir + "/" + name
+}
+
+const (
+	maxGlob         = 256 // characters in grep's glob
+	maxGlobSegments = 32
+)
+
 // grep: a regular expression (RE2: no catastrophic backtracking) over the project's files, streamed back
-// grepChunk matches at a time.
-func (c *call) grep(args map[string]any) error {
+// grepChunk matches at a time. It stops when the call does (the guest's agent gave up, or the guest was kicked).
+func (c *call) grep(ctx context.Context, args map[string]any) error {
 	pattern := str(args, "pattern")
 	if pattern == "" || len(pattern) > 1000 {
 		return errors.New("pattern is required (at most 1000 characters)")
@@ -205,6 +249,9 @@ func (c *call) grep(args map[string]any) error {
 		}
 	}
 	glob := str(args, "glob")
+	if len(glob) > maxGlob || strings.Count(glob, "/") >= maxGlobSegments {
+		return fmt.Errorf("glob is too long (at most %d characters and %d segments)", maxGlob, maxGlobSegments)
+	}
 	limit := num(args, "maxResults", defaultGrepN, maxGrepN)
 	var batch strings.Builder
 	found, inBatch := 0, 0
@@ -218,6 +265,9 @@ func (c *call) grep(args map[string]any) error {
 		return c.say(text)
 	}
 	for _, rel := range c.host.files() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if under != "." && rel != under && !strings.HasPrefix(rel, under+"/") {
 			continue
 		}
@@ -228,11 +278,7 @@ func (c *call) grep(args map[string]any) error {
 		if err != nil {
 			continue
 		}
-		info, err := os.Stat(abs)
-		if err != nil || !info.Mode().IsRegular() || info.Size() > maxGrepFile {
-			continue
-		}
-		data, err := os.ReadFile(abs)
+		data, err := c.host.readSmall(c.role, rel, abs, maxGrepFile)
 		if err != nil || binary(data) {
 			continue
 		}
@@ -268,6 +314,20 @@ func (c *call) grep(args map[string]any) error {
 	return nil
 }
 
+// readSmall reads a regular file of at most limit bytes through openGuarded (grep's files).
+func (h *Host) readSmall(role Role, rel, abs string, limit int64) ([]byte, error) {
+	f, err := h.openGuarded(role, rel, abs)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, errors.New("not searched")
+	}
+	return io.ReadAll(io.LimitReader(f, limit))
+}
+
 // git runs git in the root, never reading the user's pager or external diff tools.
 func (h *Host) git(limit int, args ...string) (string, error) {
 	argv := append([]string{"git", "--no-optional-locks", "-c", "core.quotepath=off", "-c", "color.ui=never"}, args...)
@@ -289,6 +349,12 @@ func (h *Host) status() ([]statusEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseStatus(out), nil
+}
+
+// parseStatus reads `git status --porcelain=v1 -z`. A rename or copy, staged ("R ") or in the work tree (" R", an
+// intent-to-add file git pairs with a deleted one), is followed by a field naming where it came from.
+func parseStatus(out string) []statusEntry {
 	fields := strings.Split(out, "\x00")
 	var entries []statusEntry
 	for i := 0; i < len(fields); i++ {
@@ -296,7 +362,7 @@ func (h *Host) status() ([]statusEntry, error) {
 			continue
 		}
 		entry := statusEntry{code: fields[i][:2], path: fields[i][3:]}
-		if entry.code[0] == 'R' || entry.code[0] == 'C' { // the next field is where it came from
+		if strings.ContainsAny(entry.code, "RC") {
 			if i+1 < len(fields) {
 				entry.from = fields[i+1]
 				i++
@@ -304,7 +370,7 @@ func (h *Host) status() ([]statusEntry, error) {
 		}
 		entries = append(entries, entry)
 	}
-	return entries, nil
+	return entries
 }
 
 // gitStatus: the branch and the changed files the role may see.

@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -78,6 +79,16 @@ func (h *Host) listenOn(address string) (string, error) {
 	return t.addr, nil
 }
 
+// fromTailnet: a request's peer is on Tailscale's ranges (or this machine, for tests and a local guest).
+func fromTailnet(remote string) bool {
+	addrPort, err := netip.ParseAddrPort(remote)
+	if err != nil {
+		return false
+	}
+	ip := addrPort.Addr().Unmap()
+	return ip.IsLoopback() || tailnet.Contains(ip)
+}
+
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -89,6 +100,10 @@ func (h *Host) tailnetHandler(addr string) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Host != addr { // DNS rebinding: only the address the invite named
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "wrong host"})
+			return
+		}
+		if !fromTailnet(r.RemoteAddr) { // the listener is on the Tailscale address, but say so rather than assume it
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "only machines on the tailnet"})
 			return
 		}
 		if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {

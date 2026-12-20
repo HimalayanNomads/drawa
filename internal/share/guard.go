@@ -117,25 +117,37 @@ func (g *Guard) relInside(abs string) (string, error) {
 // clean relative one. Both the path as named and the file it resolves to must pass: a link inside the project
 // pointing at .env is denied like .env.
 func (g *Guard) Path(role Role, p string, write bool) (abs, rel string, err error) {
+	abs, rel, _, err = g.Paths(role, p, write)
+	return abs, rel, err
+}
+
+// Paths is Path, also returning realRel: where p leads once links are followed, relative to the root. A check that
+// asks what a path is (an agent's instructions, a CI file) must ask it of both names: "notes.md" can be CLAUDE.md.
+func (g *Guard) Paths(role Role, p string, write bool) (abs, rel, realRel string, err error) {
 	rel, err = Clean(p)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	real, err := resolve(filepath.Join(g.root, filepath.FromSlash(rel)))
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	realRel, err := g.relInside(real)
+	realRel, err = g.relInside(real)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	cfg := g.config()
 	for _, candidate := range []string{rel, realRel} {
 		if err := g.allowed(cfg, role, candidate, write); err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 	}
-	return real, rel, nil
+	return real, rel, realRel, nil
+}
+
+// alwaysAsk: an edit to rel (or to realRel, where it leads) waits for the host whatever the guest's mode.
+func alwaysAsk(rel, realRel string) bool {
+	return matchAny(BuiltinAlwaysAsk, rel, true) || (realRel != "" && matchAny(BuiltinAlwaysAsk, realRel, true))
 }
 
 // Denied: rel is on the denylist for this kind of access, whatever the role says.

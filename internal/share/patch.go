@@ -32,6 +32,12 @@ func ApplyPatch(original, diff string) (string, error) {
 		return "", err
 	}
 	lines, endsNL := splitLines(original)
+	// the diff's own line ends are gone (parseHunks reads it with \r\n as \n), so added lines take the file's:
+	// a CRLF file keeps CRLF on the lines a guest adds
+	eol := ""
+	if crlf(lines) {
+		eol = "\r"
+	}
 	var out []string
 	cursor := 0
 	finalNL := endsNL || original == ""
@@ -63,7 +69,7 @@ func ApplyPatch(original, diff string) (string, error) {
 			case '-':
 				oldIndex++
 			case '+':
-				out = append(out, line.text)
+				out = append(out, strings.TrimSuffix(line.text, "\r")+eol)
 			}
 		}
 		cursor = at + len(old)
@@ -82,6 +88,17 @@ func ApplyPatch(original, diff string) (string, error) {
 		text += "\n"
 	}
 	return text, nil
+}
+
+// crlf: most of the file's lines end in \r (a Windows file; a lone stray \r doesn't make one).
+func crlf(lines []string) bool {
+	n := 0
+	for _, line := range lines {
+		if strings.HasSuffix(line, "\r") {
+			n++
+		}
+	}
+	return n > 0 && n*2 >= len(lines)
 }
 
 func splitLines(text string) ([]string, bool) {

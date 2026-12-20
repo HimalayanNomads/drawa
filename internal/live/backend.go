@@ -110,7 +110,11 @@ type Kind struct {
 	// OneShot answers one prompt about text (on stdin) with a fast model and no tools: commit messages, PR
 	// descriptions. (true, its reply) or (false, the error). nil: it can't; Write picks another backend.
 	OneShot func(prompt, text string) (bool, string)
-	Warn    func() string // a note for preflight when its CLI is installed (e.g. an untested version), or ""
+	// Review is OneShot for text someone else wrote (a multiplayer guest's diff): it must run with no tools at all,
+	// no MCP servers and in an empty folder, so text that talks the agent round can change its answer and nothing
+	// else. nil: this agent can't promise that (it reads files or runs commands headless), so it doesn't review.
+	Review func(prompt, text string) (bool, string)
+	Warn   func() string // a note for preflight when its CLI is installed (e.g. an untested version), or ""
 	// NoEffort: it can't take a reasoning effort from Drawa; a link saying why, which the page shows beside a disabled
 	// effort picker. "": it takes one (or has no levels to offer, and the picker hides).
 	NoEffort string

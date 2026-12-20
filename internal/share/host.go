@@ -45,13 +45,17 @@ type Guest struct {
 	Joined    int64  `json:"joined"`
 	Seen      int64  `json:"seen"`
 	Calls     int    `json:"calls"`
-	Approval  string `json:"approval"` // how this guest's edits are decided: ApproveAsk, ApproveAuto or ApproveAll
+	Approval  string `json:"approval"`           // how this guest's edits are decided: ApproveAsk, ApproveAuto or ApproveAll
+	Reviewer  string `json:"reviewer,omitempty"` // the agent that reviews its edits in Auto ("": the first that can)
 
-	hash   [32]byte
-	bound  bool // the invite code was swapped for the connected agent's own token at its first hello
-	events []Event
-	seq    int
-	wake   chan struct{}
+	ctx     context.Context // ends when the guest is kicked or sharing stops: its calls still running stop with it
+	cancel  context.CancelFunc
+	running int // its named commands running now (sandbox.go caps them)
+	hash    [32]byte
+	bound   bool // the invite code was swapped for the connected agent's own token at its first hello
+	events  []Event
+	seq     int
+	wake    chan struct{}
 }
 
 // Event is something a guest should know about, delivered in order with a sequence number. Its text fields are
@@ -73,6 +77,8 @@ type Host struct {
 	Name    string // the project's folder name, shown to guests
 	feed    *Feed  // lines for the host's own page: state changes, and events for guests on WebRTC
 	stopped chan struct{}
+
+	bg sync.WaitGroup // work started in the background (decisions, reviews, checks, the watcher)
 
 	mu       sync.Mutex
 	guests   map[string]*Guest
@@ -144,6 +150,7 @@ func (h *Host) Stop() {
 	close(h.stopped)
 	for _, guest := range h.guests {
 		h.pushLocked(guest, Event{Type: "kicked", Reason: "The host stopped sharing."})
+		guest.cancel()
 	}
 	h.guests = map[string]*Guest{}
 	h.mu.Unlock()
@@ -154,6 +161,16 @@ func (h *Host) Stop() {
 }
 
 func (h *Host) Root() string { return h.guard.Root() }
+
+// spawn runs f in the background, counted in h.bg so a test can wait for it to finish (it may still be writing the
+// audit log or a file in the project).
+func (h *Host) spawn(f func()) {
+	h.bg.Add(1)
+	go func() {
+		defer h.bg.Done()
+		f()
+	}()
+}
 
 func randomHex(n int) string {
 	b := make([]byte, n)
@@ -195,9 +212,10 @@ func (h *Host) Invite(name, role string) (Guest, string, error) {
 		return Guest{}, "", fmt.Errorf("at most %d guests", maxGuests)
 	}
 	token := randomHex(maxTokenBytes)
+	ctx, cancel := context.WithCancel(context.Background())
 	guest := &Guest{
 		ID: "g-" + randomHex(6), Name: name, Role: role, Joined: time.Now().Unix(), Approval: ApproveAsk,
-		hash: sha256.Sum256([]byte(token)), wake: make(chan struct{}, 1),
+		hash: sha256.Sum256([]byte(token)), wake: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
 	}
 	h.guests[guest.ID] = guest
 	h.order = append(h.order, guest.ID)
@@ -271,7 +289,8 @@ func (h *Host) Dropped(id string) {
 	}
 }
 
-// Kick ends one guest: their token stops working now, their pending edits are bounced, and the session goes on.
+// Kick ends one guest: their token stops working now, their calls still running stop (a named command is killed),
+// their pending edits are bounced, and the session goes on.
 func (h *Host) Kick(id string) error {
 	h.mu.Lock()
 	guest := h.guests[id]
@@ -280,6 +299,7 @@ func (h *Host) Kick(id string) error {
 		return ErrUnknown
 	}
 	h.pushLocked(guest, Event{Type: "kicked", Reason: "The host ended your access."})
+	guest.cancel()
 	delete(h.guests, id)
 	h.order = removeString(h.order, id)
 	for _, also := range onKick {
@@ -466,7 +486,11 @@ func (h *Host) Call(ctx context.Context, token, tool string, args map[string]any
 		fail(fmt.Errorf("no tool %q", tool))
 		return
 	}
-	if err := run(ctx, c, args); err != nil {
+	// the call ends with the guest: kicked, or sharing stopped
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(guest.ctx, cancel)()
+	if err := safely(func() error { return run(ctx, c, args) }); err != nil {
 		entry.Bytes = c.bytes
 		fail(err)
 		return
@@ -476,13 +500,24 @@ func (h *Host) Call(ctx context.Context, token, tool string, args map[string]any
 	emit(Chunk{Done: true})
 }
 
+// safely runs a tool, turning a panic into an error: the call is still answered and audited.
+func safely(run func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "Drawa share: a tool panicked: %v\n", r)
+			err = errors.New("the host hit an internal error running that tool")
+		}
+	}()
+	return run()
+}
+
 type toolFunc func(context.Context, *call, map[string]any) error
 
 // tools is every tool a guest can call, by name; each file adds its own.
 var tools = map[string]toolFunc{
 	"read_file":  func(_ context.Context, c *call, a map[string]any) error { return c.readFile(a) },
 	"list_dir":   func(_ context.Context, c *call, a map[string]any) error { return c.listDir(a) },
-	"grep":       func(_ context.Context, c *call, a map[string]any) error { return c.grep(a) },
+	"grep":       func(ctx context.Context, c *call, a map[string]any) error { return c.grep(ctx, a) },
 	"git_status": func(_ context.Context, c *call, a map[string]any) error { return c.gitStatus(a) },
 	"git_diff":   func(_ context.Context, c *call, a map[string]any) error { return c.gitDiff(a) },
 }

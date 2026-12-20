@@ -9,8 +9,10 @@ import {
   closeGuestPeer,
   deliver,
   dropAllPeers,
-  dropPeer,
+  endAllPeers,
+  endPeer,
   guestPeerOpen,
+  heldElsewhere,
   offerFor,
   peerReady,
   relayToHost,
@@ -106,16 +108,23 @@ export async function tryTailnet() {
 const dropped = (guest: string) => post('share', { op: 'dropped', guest }).then(refreshShare, () => {});
 
 // The data channels live in the page that set them up: after a reload (or with that tab closed) they're gone, while
-// both servers still count them. The tab that owns the server sets the record straight once, on its first state.
+// both servers still count them. The tab that owns the server sets the record straight once, on its first state,
+// after asking the other tabs: one that took the stream over from the tab holding the channels mustn't drop them.
 let reconciled = false;
 onShareChange(() => {
   if (reconciled || !shareState || !ownsServer()) return;
   reconciled = true;
-  if (shareState.guest?.transport === ShareTransport.WebRTC && !guestPeerOpen())
-    void webrtcFailed('this page reloaded, which ends the direct connection: join with a new invite, or use Tailscale');
-  for (const guest of shareState.host.guests ?? [])
-    if (guest.transport === ShareTransport.WebRTC && !peerReady(guest.id)) void dropped(guest.id);
+  void reconcile(shareState);
 });
+
+async function reconcile(state: NonNullable<typeof shareState>) {
+  const elsewhere = await heldElsewhere();
+  if (state.guest?.transport === ShareTransport.WebRTC && !guestPeerOpen() && !elsewhere.guest)
+    void webrtcFailed('this page reloaded, which ends the direct connection: join with a new invite, or use Tailscale');
+  for (const guest of state.host.guests ?? [])
+    if (guest.transport === ShareTransport.WebRTC && !peerReady(guest.id) && !elsewhere.guests.has(guest.id))
+      void dropped(guest.id);
+}
 onOwner(owner => owner && !reconciled && void refreshShare()); // the lock can come after the first state
 
 export async function leave() {
@@ -125,15 +134,17 @@ export async function leave() {
   await refreshShare();
 }
 
+// Stopping and kicking end the peers after the server has: each guest is told why down its channel first, so its
+// page says the host ended its access rather than that the connection dropped.
 export async function stopSharing() {
-  dropAllPeers();
   await post('share', { op: 'stop' });
+  endAllPeers('The host stopped sharing.');
   await refreshShare();
 }
 
 export async function kick(guest: string) {
-  dropPeer(guest);
   await post('share', { op: 'kick', guest });
+  endPeer(guest, 'The host ended your access.');
   await refreshShare();
 }
 
@@ -141,7 +152,8 @@ export async function kick(guest: string) {
 onFeed('relay', line => relayToHost(String(line.id), String(line.tool), line.args ?? {}));
 // the host's server asks this page to pass an event on to a WebRTC guest
 onFeed('deliver', line => deliver(String(line.guest), line.event));
-// a guest that's gone (kicked, or the host stopped) loses its peer too
+// a guest that's gone (kicked, or the host stopped) loses its peer too (one still being told why is already off the
+// list: see endPeer)
 onShareChange(() => {
   const host = shareState?.host;
   if (!host?.sharing) return dropAllPeers();

@@ -9,6 +9,80 @@ import type { ChannelFrame } from '../../types/share';
 const ICE: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
 const FRAME = 16_000; // characters per message: under every browser's data channel limit
 const GATHER_MS = 6_000;
+// Guests' calls relayed at once. Each holds a fetch to /api/share until it ends (a named command can run for many
+// minutes), and the browser allows ~6 connections to the host's server, one of them /api/events: past this many,
+// calls wait here, so the host's own requests (Approve among them) always find a connection.
+const MAX_RELAYS = 3;
+const BUS_WAIT_MS = 1_000; // how long a tab waits for another tab to say it holds a peer
+
+/* ---------- tabs ---------- */
+
+// The data channels live in the tab that set them up, but the server's feed (deliver an event, relay a call) reaches
+// whichever tab owns the event stream now (lib/tabs.ts): another Drawa tab can take that over. So tabs pass those
+// lines on to each other, and a tab asks the others before it counts a peer as gone.
+type BusMessage =
+  | { kind: 'deliver'; guest: string; event: unknown }
+  | { kind: 'relay'; id: string; tool: string; args: unknown }
+  | { kind: 'relayed'; id: string }
+  | { kind: 'who'; ask: string }
+  | { kind: 'holding'; ask: string; guests: string[]; guest: boolean };
+const bus = typeof BroadcastChannel === 'function' ? new BroadcastChannel('drawa:share') : undefined;
+const busWaiters = new Map<string, (message: BusMessage) => void>();
+const busSend = (message: BusMessage) => bus?.postMessage(message);
+
+/** Ask the other tabs something and collect their answers for BUS_WAIT_MS. */
+function busAsk<T extends BusMessage>(key: string, ask: BusMessage, until?: (answer: T) => boolean) {
+  return new Promise<T[]>(done => {
+    const answers: T[] = [];
+    const finish = () => {
+      busWaiters.delete(key);
+      clearTimeout(timer);
+      done(answers);
+    };
+    const timer = setTimeout(finish, bus ? BUS_WAIT_MS : 0);
+    busWaiters.set(key, message => {
+      answers.push(message as T);
+      if (until?.(message as T)) finish();
+    });
+    busSend(ask);
+  });
+}
+
+if (bus)
+  bus.onmessage = ({ data }: MessageEvent<BusMessage>) => {
+    switch (data.kind) {
+      case 'deliver':
+        if (hostPeers.get(data.guest)?.ready) deliver(data.guest, data.event);
+        break;
+      case 'relay':
+        if (guestPeerOpen()) {
+          busSend({ kind: 'relayed', id: data.id });
+          void relayToHost(data.id, data.tool, data.args);
+        }
+        break;
+      case 'who':
+        busSend({
+          kind: 'holding',
+          ask: data.ask,
+          guests: [...hostPeers].filter(([, peer]) => peer.ready).map(([guest]) => guest),
+          guest: guestPeerOpen(),
+        });
+        break;
+      case 'relayed':
+        busWaiters.get(`relay:${data.id}`)?.(data);
+        break;
+      case 'holding':
+        busWaiters.get(`who:${data.ask}`)?.(data);
+        break;
+    }
+  };
+
+/** Which peers another tab of this Drawa holds open: the WebRTC guests it carries, and whether it has the host. */
+export async function heldElsewhere() {
+  const ask = Math.random().toString(36).slice(2);
+  const answers = await busAsk<Extract<BusMessage, { kind: 'holding' }>>(`who:${ask}`, { kind: 'who', ask });
+  return { guests: new Set(answers.flatMap(answer => answer.guests)), guest: answers.some(answer => answer.guest) };
+}
 
 /** Wait until the ICE candidates are all in the local description (they go in the code; no trickle). */
 function gathered(pc: RTCPeerConnection) {
@@ -98,8 +172,9 @@ export async function offerFor(guest: string, token: string, events: PeerEvents)
       return;
     }
     if (frame.call && peer.ready) {
-      const whole = take(frame.call, frame);
-      if (whole !== null) void relayCall(peer, frame.call, whole);
+      const id = frame.call;
+      const whole = take(id, frame);
+      if (whole !== null) void inRelaySlot(() => relayCall(peer, id, whole));
     }
   };
   pc.onconnectionstatechange = () => {
@@ -118,6 +193,21 @@ export async function acceptReply(guest: string, sdp: string) {
   const peer = hostPeers.get(guest);
   if (!peer) throw new Error('That invite is no longer open on this page: make a new one.');
   await peer.pc.setRemoteDescription({ type: 'answer', sdp });
+}
+
+let relaying = 0;
+const relayQueue: (() => void)[] = [];
+
+/** Run `relay` once fewer than MAX_RELAYS are running (see MAX_RELAYS). */
+async function inRelaySlot(relay: () => Promise<void>) {
+  if (relaying >= MAX_RELAYS) await new Promise<void>(go => relayQueue.push(go));
+  relaying++;
+  try {
+    await relay();
+  } finally {
+    relaying--;
+    relayQueue.shift()?.();
+  }
 }
 
 /** Run a guest's call through the server's guard, streaming its chunks back down the channel as they come. */
@@ -151,10 +241,38 @@ async function relayCall(peer: HostPeer, id: string, whole: string) {
   }
 }
 
-/** Forward a host event to a WebRTC guest (the feed's "deliver" lines). Tailnet guests read theirs directly. */
+/** Forward a host event to a WebRTC guest (the feed's "deliver" lines), or to the tab that holds its peer. Tailnet
+ * guests read theirs directly. A "kicked" event closes the peer once it has gone out. */
 export function deliver(guest: string, event: unknown) {
   const peer = hostPeers.get(guest);
-  if (peer?.ready) sendFrame(peer.channel, { event });
+  if (!peer?.ready) return busSend({ kind: 'deliver', guest, event });
+  sendFrame(peer.channel, { event });
+  if ((event as { type?: string } | null)?.type === 'kicked') dropWhenSent(guest);
+}
+
+/** End a guest's peer: tell it why down its channel first, so its page says so rather than that the line dropped. */
+export function endPeer(guest: string, reason: string) {
+  if (!hostPeers.get(guest)?.ready) return dropPeer(guest);
+  deliver(guest, { type: 'kicked', reason });
+}
+
+/** endPeer for every guest (the host stopped sharing). */
+export function endAllPeers(reason: string) {
+  for (const guest of [...hostPeers.keys()]) endPeer(guest, reason);
+}
+
+/** Close a guest's peer once what was sent down its channel has left (or after 2s). It leaves the list at once, so
+ * nothing else (dropAllPeers, a new invite for the same guest) closes it before that. */
+function dropWhenSent(guest: string) {
+  const peer = hostPeers.get(guest);
+  if (!peer) return;
+  hostPeers.delete(guest);
+  const until = Date.now() + 2_000;
+  const check = () => {
+    if (peer.channel.bufferedAmount === 0 || Date.now() > until) peer.pc.close();
+    else setTimeout(check, 50);
+  };
+  setTimeout(check, 50);
 }
 
 export function dropPeer(guest: string) {
@@ -200,7 +318,11 @@ export async function answerInvite(offer: string, token: string, callbacks: Gues
         welcomed = true;
         callbacks.welcomed();
       } else if (frame.refused) callbacks.failed(frame.refused);
-      else if (frame.event) void post('share', { op: 'event', event: frame.event }).catch(() => {});
+      else if (frame.event) {
+        void post('share', { op: 'event', event: frame.event }).catch(() => {});
+        // the host ended this guest's access: the channel closing next is no failure to fall back to Tailscale over
+        if ((frame.event as { type?: string }).type === 'kicked') closeGuestPeer();
+      }
       else if (frame.answer) {
         const whole = take(frame.answer, frame);
         if (whole !== null) void answered(frame.answer, whole);
@@ -233,15 +355,15 @@ function answered(id: string, ndjson: string) {
   return post('share', { op: 'answer', id, chunks }).catch(() => {});
 }
 
-/** Send one of this Drawa's agents' calls to the host (the feed's "relay" lines). */
-export function relayToHost(id: string, tool: string, args: unknown) {
+/** Send one of this Drawa's agents' calls to the host (the feed's "relay" lines), from this tab or the one that
+ * holds the connection. */
+export async function relayToHost(id: string, tool: string, args: unknown) {
   const channel = guestPeer?.channel;
-  if (!channel || channel.readyState !== 'open') {
-    const text = 'The connection to the host is down: reconnect in the Multiplayer panel.';
-    void answered(id, `${JSON.stringify({ text, error: true, done: true })}\n`);
-    return;
-  }
-  sendLong(channel, { call: id }, JSON.stringify({ tool, args }));
+  if (channel?.readyState === 'open') return sendLong(channel, { call: id }, JSON.stringify({ tool, args }));
+  const taken = await busAsk(`relay:${id}`, { kind: 'relay', id, tool, args }, () => true);
+  if (taken.length) return;
+  const text = 'The connection to the host is down: reconnect in the Multiplayer panel.';
+  void answered(id, `${JSON.stringify({ text, error: true, done: true })}\n`);
 }
 
 export const guestPeerOpen = () => guestPeer?.channel?.readyState === 'open';

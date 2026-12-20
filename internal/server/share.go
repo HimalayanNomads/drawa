@@ -42,8 +42,8 @@ func init() {
 		link := currentLink()
 		return link != nil && link.IsCard(cid)
 	}
-	// Auto approval reviews guests' edits with the host's own agent and account, as commit messages are written
-	share.Reviewer = live.Write
+	// Auto approval reviews guests' edits with the host's own agent and account, with no tools in an empty folder
+	share.Reviewer, share.CanReview = live.Review, live.CanReview
 }
 
 // StopSharing ends a sharing session and a guest link, before the server exits or restarts: guests are told,
@@ -198,8 +198,8 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		if !needHost() {
 			return
 		}
-		if _, ok := live.Lookup(body.Backend); body.Backend != "" && !ok {
-			fail(400, errors.New("no agent called "+body.Backend))
+		if k, ok := live.Lookup(body.Backend); body.Backend != "" && (!ok || k.Review == nil) {
+			fail(400, errors.New("no agent called "+body.Backend+" can review edits without tools"))
 			return
 		}
 		if err := host.SetApproval(body.Guest, body.Mode, body.Backend); err != nil {

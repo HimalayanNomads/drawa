@@ -38,12 +38,16 @@ const (
 	maxReviews    = 2 // at once; a guest proposing fast can't run up the host's tokens in parallel
 )
 
-// Reviewer answers one prompt about text with the host's own agent and account (live.Write, set by the server).
-// nil: Auto can't review, and every edit waits for the host.
+// Reviewer answers one prompt about text with the host's own agent and account, with no tools and in an empty
+// folder (live.Review, set by the server): the guest's diff is in that text, so whatever it talks the agent into
+// can only change the verdict, which still can't say no for the host. nil: Auto can't review, and every edit
+// waits for the host.
 var Reviewer func(backend, prompt, text string) (bool, string)
 
+// CanReview reports whether an agent that can review (Reviewer) is installed here, for the page's Auto option.
+var CanReview func() bool
+
 type approvalState struct {
-	backend string // the agent that reviews in Auto ("": the first installed)
 	review  func(backend, prompt, text string) (bool, string)
 	reviews chan struct{}
 }
@@ -54,8 +58,10 @@ func init() {
 	})
 }
 
-// SetApproval changes how one guest's edits proposed from now on are decided. Edits already waiting keep waiting for
-// the host: switching to Allow everything doesn't write what the host was still looking at.
+// SetApproval changes how one guest's edits proposed from now on are decided, and which agent reviews them in Auto
+// ("": the first installed that can). Edits already proposed are decided under the mode they were proposed in, and
+// only while the guest is still in it (readyLocked, decide): switching to Allow everything doesn't write what the
+// host was still looking at, and switching back to Ask stops a review that's running from writing.
 func (h *Host) SetApproval(guestID, mode, backend string) error {
 	switch mode {
 	case ApproveAsk, ApproveAuto, ApproveAll:
@@ -68,7 +74,7 @@ func (h *Host) SetApproval(guestID, mode, backend string) error {
 		h.mu.Unlock()
 		return errors.New("no such guest")
 	}
-	guest.Approval, h.backend = mode, backend
+	guest.Approval, guest.Reviewer = mode, backend
 	name := guest.Name
 	h.changed()
 	h.mu.Unlock()
@@ -79,30 +85,52 @@ func (h *Host) SetApproval(guestID, mode, backend string) error {
 // readyLocked runs when an edit starts waiting for a decision (its checks done, or none configured). Callers hold
 // h.mu.
 func (h *Host) readyLocked(p *Proposal) {
-	mode := ApproveAsk
-	if guest := h.guests[p.Guest]; guest != nil {
-		mode = guest.Approval
+	guest := h.guests[p.Guest]
+	if p.mode == ApproveAsk || guest == nil || guest.Approval != p.mode {
+		return // Ask, or the guest's mode changed since it proposed this: the host decides
 	}
-	if mode != ApproveAsk && matchAny(BuiltinAlwaysAsk, p.Path, true) {
-		p.Review, p.ReviewNote = ReviewFlagged, "it steers agents, CI or the build, so you decide it yourself"
+	if why := heldBack(p, p.Path, p.real); why != "" {
+		p.Review, p.ReviewNote = ReviewFlagged, why
 		return
 	}
-	switch mode {
+	switch p.mode {
 	case ApproveAll:
-		go h.decide(p.ID, true, ByAll)
+		h.spawn(func() { h.decide(p.ID, true, ByAll) })
 	case ApproveAuto:
 		switch {
-		case failedCheck(p) != "":
-			p.Review, p.ReviewNote = ReviewFlagged, "the check "+failedCheck(p)+" failed"
 		case len(p.Diff) > maxReviewDiff:
 			p.Review, p.ReviewNote = ReviewFlagged, "too big to review automatically"
 		case h.review == nil:
 			p.Review, p.ReviewNote = ReviewFailed, "no agent here can review edits"
 		default:
 			p.Review = ReviewRunning
-			go h.reviewEdit(p, h.backend)
+			backend := guest.Reviewer
+			h.spawn(func() { h.reviewEdit(p, backend) })
 		}
 	}
+}
+
+// heldBack is why an edit waits for the host whatever the guest's mode ("": it needn't): it changes a file that
+// steers agents, CI or the build (by its own name or where it leads), or one of its checks failed.
+func heldBack(p *Proposal, rel, realRel string) string {
+	if alwaysAsk(rel, realRel) {
+		return "it steers agents, CI or the build, so you decide it yourself"
+	}
+	if failed := failedCheck(p); failed != "" {
+		return "the check " + failed + " failed"
+	}
+	return ""
+}
+
+// modeFor is the approval mode that lets by approve on the host's behalf ("" for the host itself).
+func modeFor(by string) string {
+	switch by {
+	case ByAll:
+		return ApproveAll
+	case ByReviewer:
+		return ApproveAuto
+	}
+	return ""
 }
 
 func failedCheck(p *Proposal) string {

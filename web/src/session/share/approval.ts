@@ -13,12 +13,12 @@ const MODES: [ApprovalMode, string, string][] = [
   [
     ApprovalMode.Auto,
     'Auto review',
-    'Your own agent reviews each edit and writes the ones it calls safe; the rest wait for you. Each review uses your tokens, roughly doubling what an edit costs',
+    'Your own Claude Code reviews each edit, with no tools, and writes the ones it calls safe; the rest wait for you. Each review uses your tokens, roughly doubling what an edit costs',
   ],
   [
     ApprovalMode.All,
     'Allow everything',
-    'Every edit is written as soon as its checks have run, without asking. Only for someone you trust',
+    'Every edit is written as soon as its checks pass, without asking. Only for someone you trust',
   ],
 ];
 
@@ -51,7 +51,7 @@ export function approvalPicker(guest: ShareGuest) {
   }
   const auto = picker.select.querySelector<HTMLOptionElement>(`option[value="${ApprovalMode.Auto}"]`)!;
   auto.disabled = shareState?.host.reviewer === false;
-  if (auto.disabled) auto.title = 'No agent here can review edits';
+  if (auto.disabled) auto.title = 'Auto review needs Claude Code installed here: it reviews with no tools';
   show(picker.select, guest.approval ?? ApprovalMode.Ask);
   return picker.wrap;
 }

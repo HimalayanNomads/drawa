@@ -20,7 +20,10 @@ import (
 
 var errNoSandbox = errors.New("named commands need a sandbox: install bubblewrap (bwrap) on Linux; macOS has sandbox-exec built in")
 
-const maxCommandOutput = 64 << 10
+const (
+	maxCommandOutput = 64 << 10
+	maxRunsPerGuest  = 2 // named commands one guest runs at once: each may use memoryMB, so 120 calls a minute can't mean 120 sandboxes
+)
 
 // RunSpec is one sandboxed run: argv in Root, where Source (the project, or a temp copy of it) is mounted.
 type RunSpec struct {
@@ -32,8 +35,8 @@ type RunSpec struct {
 	ReadOnly     []string // extra folders mounted read-only
 	// Hide are paths under Source the command never sees (the denylist): a folder shows empty, a file can't be
 	// opened. A folder's entry ends in "/". Protect are paths under Source that stay read-only even when Write is
-	// set (BuiltinWriteDeny: files that make a tool run code on the host later). Both are slash-separated and
-	// relative to Source; masks fills them in.
+	// set (protected: files that make a tool run code on the host later, steer its agents, or run at install, build
+	// or CI time, and node_modules). Both are slash-separated and relative to Source; masks fills them in.
 	Hide, Protect []string
 }
 
@@ -86,10 +89,12 @@ func runSpecFor(root, source string, command Command, cfg *Config) (RunSpec, err
 const maxMasks = 2000
 
 // masks lists what the sandbox hides and keeps read-only under source: every path the denylist covers (so a
-// project's test can't print .env back to a guest) and every path that runs code later (so a writable command
-// can't plant a hook). Links aren't followed, but a denied link that points inside source hides its target too.
-// node_modules isn't walked: it's other people's code, and walking it on every run would be slow.
+// project's test can't print .env back to a guest) and every path protected covers (so a writable command can't
+// plant a hook, rewrite CLAUDE.md or package.json, or swap a program in node_modules/.bin). Links aren't followed,
+// but a denied link that points inside source hides its target too. node_modules isn't walked: the whole folder is
+// kept read-only, and walking it on every run would be slow.
 func masks(source string, cfg *Config) (hide, protect []string, err error) {
+	var under []string // protected folders already listed: what's inside them is read-only with them
 	err = filepath.WalkDir(source, func(p string, d fs.DirEntry, walkErr error) error {
 		if p == source {
 			return walkErr
@@ -102,38 +107,80 @@ func masks(source string, cfg *Config) (hide, protect []string, err error) {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
+		link := d.Type()&fs.ModeSymlink != 0
 		if denied(cfg, rel, false) {
-			if d.Type()&fs.ModeSymlink != 0 {
-				if target, err := filepath.EvalSymlinks(p); err == nil {
-					if real, err := filepath.EvalSymlinks(source); err == nil {
-						if inner, err := filepath.Rel(real, target); err == nil && inner != ".." && !strings.HasPrefix(inner, "../") && !filepath.IsAbs(inner) {
-							if info, err := os.Stat(target); err == nil {
-								hide = append(hide, maskName(filepath.ToSlash(inner), info.IsDir()))
-							}
-						}
-					}
+			if link {
+				if inner, dir, ok := linkTarget(source, p); ok {
+					hide = append(hide, maskName(inner, dir)) // a denied link that points inside source: its target too
 				}
 				return nil
 			}
 			hide = append(hide, maskName(rel, d.IsDir()))
 			return skipDir(d)
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
+		if protected(rel) && !inside(under, rel) {
+			if link { // writing through package.json -> config/package.json changes what package.json says
+				if inner, dir, ok := linkTarget(source, p); ok {
+					protect = append(protect, maskName(inner, dir))
+				}
+				return nil
+			}
+			protect = append(protect, maskName(rel, d.IsDir()))
+			if d.IsDir() {
+				if d.Name() == "node_modules" {
+					return filepath.SkipDir // other people's code, too big to walk on every run
+				}
+				under = append(under, rel+"/") // walked on: a denied file inside must still be hidden
+			}
+		}
+		if link {
 			return nil
 		}
-		if matchAny(BuiltinWriteDeny, rel, true) {
-			protect = append(protect, maskName(rel, d.IsDir()))
-			return skipDir(d)
-		}
-		if d.IsDir() && d.Name() == "node_modules" {
-			return filepath.SkipDir
-		}
 		if len(hide)+len(protect) > maxMasks {
-			return fmt.Errorf("the project has over %d denied files, too many to hide in the sandbox", maxMasks)
+			return fmt.Errorf("the project has over %d denied or protected files, too many to mask in the sandbox", maxMasks)
 		}
 		return nil
 	})
 	return hide, protect, err
+}
+
+// linkTarget is where the link at p leads, relative to source, if that's inside source; dir: it's a folder.
+func linkTarget(source, p string) (inner string, dir, ok bool) {
+	target, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", false, false
+	}
+	real, err := filepath.EvalSymlinks(source)
+	if err != nil {
+		return "", false, false
+	}
+	rel, err := filepath.Rel(real, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
+		return "", false, false
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return "", false, false
+	}
+	return filepath.ToSlash(rel), info.IsDir(), true
+}
+
+func inside(dirs []string, rel string) bool {
+	for _, dir := range dirs {
+		if strings.HasPrefix(rel, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// protected: a writable command must leave rel (or anything inside it) as it is, and must not create it. These are
+// what a tool on the host runs or follows later: BuiltinWriteDeny, BuiltinAlwaysAsk (agent instructions, CI,
+// build and install files), node_modules (npm runs its .bin and its packages' code), and git's and Drawa's own
+// folders.
+func protected(rel string) bool {
+	return matchAny(BuiltinWriteDeny, rel, true) || matchAny(BuiltinAlwaysAsk, rel, true) ||
+		matchAny([]string{"node_modules/", ".git/", ".drawa/"}, rel, true)
 }
 
 func maskName(rel string, dir bool) string {
@@ -150,13 +197,7 @@ func skipDir(d fs.DirEntry) error {
 	return nil
 }
 
-// runsCodeLater: rel is (or is inside) a path a writable command must never create, because a tool on the host
-// would run it later: BuiltinWriteDeny, and git's and Drawa's own folders.
-func runsCodeLater(rel string) bool {
-	return matchAny(BuiltinWriteDeny, rel, true) || matchAny([]string{".git/", ".drawa/"}, rel, true)
-}
-
-// removeCreated deletes what a writable command created that runs code later (the sandbox keeps existing ones
+// removeCreated deletes what a writable command created that protected covers (the sandbox keeps existing ones
 // read-only, but can't mount over a path that doesn't exist yet), and says what it removed.
 func removeCreated(spec RunSpec, before map[string]bool) []string {
 	var removed []string
@@ -169,10 +210,7 @@ func removeCreated(spec RunSpec, before map[string]bool) []string {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
-		if d.IsDir() && d.Name() == "node_modules" {
-			return filepath.SkipDir
-		}
-		if !runsCodeLater(rel) {
+		if !protected(rel) {
 			return nil
 		}
 		if !before[rel] {
@@ -181,23 +219,21 @@ func removeCreated(spec RunSpec, before map[string]bool) []string {
 			}
 			return skipDir(d)
 		}
-		return nil
+		return skipDir(d) // there before, so mounted read-only: nothing inside it can be new
 	})
 	return removed
 }
 
-// existing lists the paths under source that runsCodeLater covers, before a writable command runs.
+// existing lists the paths under source that protected covers, before a writable command runs.
 func existing(source string) map[string]bool {
 	seen := map[string]bool{}
 	filepath.WalkDir(source, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == source {
 			return nil
 		}
-		if d.IsDir() && d.Name() == "node_modules" {
-			return filepath.SkipDir
-		}
-		if rel, err := filepath.Rel(source, p); err == nil && runsCodeLater(filepath.ToSlash(rel)) {
+		if rel, err := filepath.Rel(source, p); err == nil && protected(filepath.ToSlash(rel)) {
 			seen[filepath.ToSlash(rel)] = true
+			return skipDir(d)
 		}
 		return nil
 	})
@@ -229,9 +265,13 @@ type sandboxRunner struct{ name, bin string }
 
 func (s *sandboxRunner) Name() string { return s.name }
 
-// limited wraps argv in a shell that caps its address space (ulimit -v, in KB) before exec'ing it.
+// limited wraps argv in a shell that caps its data size (ulimit -d, in KB) before exec'ing it. Not the address
+// space (ulimit -v): V8 and the JVM reserve far more of that than they use, so node or java would die at start.
+// Since Linux 4.7 the data limit counts every private writable mapping, which is the memory a program really uses.
+// ponytail: macOS doesn't enforce RLIMIT_DATA, so there memory is bounded only by the time limit; a cgroup
+// (systemd-run -p MemoryMax) would bound a whole process tree on Linux.
 func limited(spec RunSpec) []string {
-	return append([]string{"/bin/sh", "-c", `ulimit -v "$1" 2>/dev/null; shift; exec "$@"`, "sh", strconv.Itoa(spec.MemoryMB * 1024)}, spec.Argv...)
+	return append([]string{"/bin/sh", "-c", `ulimit -d "$1" 2>/dev/null; shift; exec "$@"`, "sh", strconv.Itoa(spec.MemoryMB * 1024)}, spec.Argv...)
 }
 
 // systemDirs are mounted read-only so programs can run at all; nothing under $HOME is, unless share.json says.
@@ -255,6 +295,12 @@ func BwrapArgv(bin string, spec RunSpec) []string {
 		mount = "--bind"
 	}
 	argv = append(argv, mount, spec.Source, spec.Root)
+	// protected paths first, hidden ones after: a read-only bind of .github/ mounted later would show a denied file
+	// inside it again
+	for _, rel := range spec.Protect {
+		name := filepath.FromSlash(strings.TrimSuffix(rel, "/"))
+		argv = append(argv, "--ro-bind", filepath.Join(spec.Source, name), filepath.Join(spec.Root, name))
+	}
 	for _, rel := range spec.Hide {
 		dest := filepath.Join(spec.Root, filepath.FromSlash(strings.TrimSuffix(rel, "/")))
 		if strings.HasSuffix(rel, "/") {
@@ -262,10 +308,6 @@ func BwrapArgv(bin string, spec RunSpec) []string {
 		} else {
 			argv = append(argv, "--ro-bind", "/dev/null", dest)
 		}
-	}
-	for _, rel := range spec.Protect {
-		name := filepath.FromSlash(strings.TrimSuffix(rel, "/"))
-		argv = append(argv, "--ro-bind", filepath.Join(spec.Source, name), filepath.Join(spec.Root, name))
 	}
 	argv = append(argv, "--chdir", spec.Root,
 		"--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin",
@@ -286,9 +328,14 @@ var macServices = []string{"com.apple.coreservices.launchservicesd", "com.apple.
 
 // SandboxProfile is macOS's: no network, no Apple Events and none of the services or programs that start or script
 // other apps; no writes outside the source (when the command writes) and the run's own temp folder; nothing
-// under /Users, /Volumes, $HOME or /private/tmp readable but the source, the run's temp folder and the extra
-// read-only folders; the denylist hidden and the files that run code later never written. (sandbox-exec can't
-// remount, so a temp copy runs where it is.) tmp is the run's own temp folder, "" for none.
+// under /Users, /Volumes, $HOME, /private/tmp or /private/var/folders (every user's temp and cache folders)
+// readable but the source, the run's temp folder and the extra read-only folders; the denylist hidden and the
+// protected files never written. (sandbox-exec can't remount, so a temp copy runs where it is.) spec.Source and
+// tmp must be resolved (Run does it): the profile matches the paths the kernel sees, so /var/folders/... would
+// match nothing where the file is /private/var/folders/.... tmp is the run's own temp folder, "" for none.
+// ponytail: it starts from (allow default) and denies; (deny default) with an allowlist would close what isn't
+// named here (other users' files outside /Users, sysctl and IPC services), but needs testing against real builds
+// on a Mac first.
 func SandboxProfile(spec RunSpec, home, tmp string) string {
 	quote := func(s string) string { return strconv.Quote(s) }
 	var b strings.Builder
@@ -302,7 +349,7 @@ func SandboxProfile(spec RunSpec, home, tmp string) string {
 		fmt.Fprintf(&b, " (literal %s)", quote(bin))
 	}
 	b.WriteString(")\n(deny file-write*)\n")
-	b.WriteString(`(allow file-write* (literal "/dev/null") (literal "/dev/tty") (subpath "/private/var/folders")`)
+	b.WriteString(`(allow file-write* (literal "/dev/null") (literal "/dev/tty")`)
 	if tmp != "" {
 		fmt.Fprintf(&b, " (subpath %s)", quote(tmp))
 	}
@@ -310,7 +357,7 @@ func SandboxProfile(spec RunSpec, home, tmp string) string {
 		fmt.Fprintf(&b, " (subpath %s)", quote(spec.Source))
 	}
 	b.WriteString(")\n")
-	b.WriteString(`(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp")`)
+	b.WriteString(`(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders")`)
 	if home != "" {
 		fmt.Fprintf(&b, " (subpath %s)", quote(home))
 	}
@@ -335,9 +382,9 @@ func SandboxProfile(spec RunSpec, home, tmp string) string {
 		}
 		b.WriteString(")\n")
 	}
-	// Files that run code later: never written, whether they exist yet or not, at any depth.
+	// Protected files: never written, whether they exist yet or not, at any depth.
 	b.WriteString("(deny file-write*")
-	names := append([]string{".git", ".drawa"}, BuiltinWriteDeny...)
+	names := append(append([]string{".git", ".drawa", "node_modules"}, BuiltinWriteDeny...), BuiltinAlwaysAsk...)
 	for _, name := range names {
 		name = strings.TrimSuffix(name, "/")
 		fmt.Fprintf(&b, " (regex #\"^%s/(.*/)?%s(/.*)?$\")", regexp.QuoteMeta(spec.Source), regexp.QuoteMeta(name))
@@ -368,6 +415,9 @@ func (s *sandboxRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error
 		defer os.RemoveAll(tmp)
 		if real, err := filepath.EvalSymlinks(tmp); err == nil {
 			tmp = real
+		}
+		if real, err := filepath.EvalSymlinks(spec.Source); err == nil {
+			spec.Source = real // a check's copy is under /var/folders, which is /private/var/folders to the kernel
 		}
 		argv = append([]string{s.bin, "-p", SandboxProfile(spec, home, tmp)}, limited(spec)...)
 		env = []string{"PATH=/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin", "HOME=" + tmp, "TMPDIR=" + tmp, "LANG=en_US.UTF-8", "GOFLAGS=-buildvcs=false"}
@@ -453,6 +503,19 @@ func (c *call) runNamed(ctx context.Context, args map[string]any) error {
 	if c.host.runner.Name() == "" {
 		return errNoSandbox
 	}
+	h := c.host
+	h.mu.Lock()
+	if c.guest.running >= maxRunsPerGuest {
+		h.mu.Unlock()
+		return fmt.Errorf("%d of your commands are running already: wait for one to finish", maxRunsPerGuest)
+	}
+	c.guest.running++
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		c.guest.running--
+		h.mu.Unlock()
+	}()
 	spec, err := runSpecFor(c.host.Root(), c.host.Root(), command, cfg)
 	if err != nil {
 		return err

@@ -281,12 +281,16 @@ func TestSandboxCommandLines(t *testing.T) {
 	}
 	profile := SandboxProfile(spec, "/Users/me", "/private/var/folders/x/T/drawa-run-1")
 	for _, want := range []string{"(deny network*)", "(deny appleevent-send)", `(global-name "com.apple.coreservices.launchservicesd")`,
-		`(literal "/usr/bin/osascript")`, `(subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/Users/me"))`,
+		`(literal "/usr/bin/osascript")`, `(subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/Users/me"))`,
 		`(allow file-read* (subpath "/tmp/copy") (subpath "/private/var/folders/x/T/drawa-run-1")`, `(allow file-write*`,
 		`(deny file-read* file-write* (literal "/tmp/copy/.env") (subpath "/tmp/copy/secrets"))`, `(regex #"^/tmp/copy/(.*/)?\.mcp\.json(/.*)?$")`} {
 		if !strings.Contains(profile, want) {
 			t.Errorf("profile lacks %q:\n%s", want, profile)
 		}
+	}
+	// writes go to the run's own temp folder, not every user's temp and cache folders
+	if strings.Contains(profile, `(allow file-write* (literal "/dev/null") (literal "/dev/tty") (subpath "/private/var/folders")`) {
+		t.Errorf("profile lets a command write all of /private/var/folders:\n%s", profile)
 	}
 }
 

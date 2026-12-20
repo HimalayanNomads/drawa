@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -26,8 +27,9 @@ const (
 
 // handoffState is who holds the work: the host's agent, or the guest it was handed to.
 type handoffState struct {
-	active string // the guest holding the work after a handoff ("": the host)
-	goal   string // the task as the host set it, for the handoff note
+	active string     // the guest holding the work after a handoff ("": the host)
+	goal   string     // the task as the host set it, for the handoff note
+	noteMu sync.Mutex // one read-modify-write of the note file at a time (post, Handoff)
 }
 
 func init() {
@@ -101,7 +103,9 @@ const (
 	noneYet   = "(none)"
 )
 
-var updatedRe = regexp.MustCompile(`^Updated: (.*) by (.*)$`)
+// updatedRe reads the note's "Updated: <time> by <who>" line. The time has no spaces, so the first " by " ends it:
+// a guest named "x by host" is still "x by host", never "host".
+var updatedRe = regexp.MustCompile(`^Updated: (\S*) by (.*)$`)
 
 // ParseNote reads a note back. Text it doesn't recognize is ignored, so a hand-edited note still loads.
 func ParseNote(text string) Note {
@@ -295,6 +299,8 @@ func guestAuthor(name string) string {
 // post merges an update into the kept note and writes it. isHost comes from who is calling (the host's own agent
 // or a guest's tool call), never from a name: only the host sets the goal.
 func (h *Host) post(args map[string]any, by string, isHost bool) (Note, error) {
+	h.noteMu.Lock()
+	defer h.noteMu.Unlock()
 	n := readNote(h.Root())
 	for key, into := range map[string]*[]string{"done": &n.Done, "next": &n.Next, "questions": &n.Questions} {
 		if list, ok := args[key].([]any); ok {
@@ -343,9 +349,12 @@ func (h *Host) Handoff(guestID, goal string) (Note, error) {
 	previous := h.active
 	h.active = guestID
 	h.mu.Unlock()
+	h.noteMu.Lock()
 	n := h.compose(nil)
 	n.UpdatedBy, n.Updated = "host", time.Now().UTC().Format(time.RFC3339)
-	if err := writeNote(h.Root(), n); err != nil {
+	err := writeNote(h.Root(), n)
+	h.noteMu.Unlock()
+	if err != nil {
 		return n, err
 	}
 	h.mu.Lock()

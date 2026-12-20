@@ -1,6 +1,7 @@
 package share
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ const (
 	maxDiff         = 1 << 20
 	maxEditedFile   = 4 << 20
 	decisionWait    = 4 * time.Minute // propose_edit waits this long for the host before answering "pending"
+	relayedWait     = 3 * time.Second // ...but only this long for a guest on WebRTC (see proposeEdit)
 	maxCheckFiles   = 20_000
 	maxCheckBytes   = 512 << 20
 	maxKeptDecided  = 200
@@ -78,8 +80,11 @@ type Proposal struct {
 	Review     string        `json:"review,omitempty"`     // Auto: what the host's agent made of it
 	ReviewNote string        `json:"reviewNote,omitempty"` // its reason, or why it couldn't review
 
-	content []byte        // the file as it will be written
-	done    chan struct{} // closed once decided
+	content []byte          // the file as it will be written
+	done    chan struct{}   // closed once decided
+	real    string          // where Path leads once links are followed: what approving writes
+	mode    string          // the guest's approval mode when it proposed this: the only one it's decided under
+	ctx     context.Context // the guest's: its checks stop when the guest is kicked
 }
 
 func (p *Proposal) public() Proposal {
@@ -105,7 +110,7 @@ func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
 	if diff == "" || len(diff) > maxDiff {
 		return errors.New("diff is required (a unified diff of one file, at most 1MB)")
 	}
-	abs, rel, err := c.host.guard.Path(c.role, str(args, "path"), true)
+	abs, rel, realRel, err := c.host.guard.Paths(c.role, str(args, "path"), true)
 	if err != nil {
 		return err
 	}
@@ -138,6 +143,7 @@ func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
 		ID: "p-" + randomHex(6), Guest: c.guest.ID, GuestName: c.guest.Name, Path: rel, BaseHash: base,
 		Diff:  resultDiff(rel, string(current), next, exists, diff),
 		State: StatePending, Created: time.Now().Unix(), content: []byte(next), done: make(chan struct{}),
+		real: realRel, ctx: c.guest.ctx, // not the call's: checks go on after propose_edit answers "pending"
 	}
 	checks := c.host.guard.config().Checks
 	if len(checks) > 0 {
@@ -145,6 +151,17 @@ func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
 	}
 	h := c.host
 	h.mu.Lock()
+	if h.guests[c.guest.ID] != c.guest { // kicked after its token checked out: nothing of it lands in the panel
+		h.mu.Unlock()
+		return ErrUnknown
+	}
+	p.mode = c.guest.Approval
+	// a guest on WebRTC holds one of the host page's few connections for as long as this call runs (its relay is a
+	// fetch): it hears "pending" soon, and the decision as an event, so its edits can't block the host's own requests
+	wait := decisionWait
+	if c.guest.Transport == "webrtc" {
+		wait = relayedWait
+	}
 	h.proposals[p.ID] = p
 	h.trimDecided()
 	if len(checks) == 0 {
@@ -153,12 +170,12 @@ func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
 	h.changed()
 	h.mu.Unlock()
 	if len(checks) > 0 {
-		go h.runChecks(p, checks)
+		h.spawn(func() { h.runChecks(p, checks) })
 	}
 	select {
 	case <-p.done:
 	case <-ctx.Done():
-	case <-time.After(decisionWait):
+	case <-time.After(wait):
 	case <-h.stopped:
 	}
 	h.mu.Lock()
@@ -298,7 +315,7 @@ func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 	if !ok {
 		return h.finish(p, StateBounced, "the guest's role is gone from share.json", nil), nil
 	}
-	abs, rel, err := h.guard.Path(role, p.Path, true) // again: a link swapped in since the proposal, or new rules
+	abs, rel, realRel, err := h.guard.Paths(role, p.Path, true) // again: a link swapped in since the proposal, or new rules
 	if err != nil {
 		return h.finish(p, StateBounced, err.Error(), nil), nil
 	}
@@ -308,6 +325,21 @@ func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 	}
 	if (exists && HashBytes(current) != p.BaseHash) || (!exists && p.BaseHash != "") {
 		return h.finish(p, StateBounced, "the file changed on the host since the guest read it", nil), nil
+	}
+	if by != ByHost { // a mode approving for the host: checked again now, against the file as it is
+		h.mu.Lock()
+		why := heldBack(p, rel, realRel)
+		if why == "" && (p.mode != modeFor(by) || guest.Approval != p.mode || h.guests[p.Guest] != guest) {
+			why = "the guest's approval mode changed since it proposed this"
+		}
+		if why != "" {
+			p.Review, p.ReviewNote = ReviewFlagged, why
+			h.changed()
+			snapshot := p.public()
+			h.mu.Unlock()
+			return snapshot, errors.New("left for the host: " + why)
+		}
+		h.mu.Unlock()
 	}
 	if err := writeAtomic(abs, p.content); err != nil {
 		return Proposal{}, fmt.Errorf("couldn't write %s: %w", rel, err)
@@ -425,9 +457,18 @@ func (h *Host) checkCopy(p *Proposal, names []string) []CheckResult {
 	if err := h.copyProject(dir); err != nil {
 		return fail("not run: " + err.Error())
 	}
-	target := filepath.Join(dir, filepath.FromSlash(p.Path))
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err == nil {
-		err = os.WriteFile(target, p.content, 0o644)
+	// where approving writes: a link isn't copied, so writing its own name would leave what it points at unchanged
+	target := filepath.Join(dir, filepath.FromSlash(cmp.Or(p.real, p.Path)))
+	err = os.MkdirAll(filepath.Dir(target), 0o755)
+	if err == nil {
+		err = writeCheckFile(target, p.content, 0o644)
+	}
+	if err != nil { // the checks would run on the old code and could pass
+		return fail("not run: couldn't put the edit in the copy: " + err.Error())
+	}
+	ctx := p.ctx
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	cfg := h.guard.config()
 	var out []CheckResult
@@ -436,7 +477,7 @@ func (h *Host) checkCopy(p *Proposal, names []string) []CheckResult {
 		spec, err := runSpecFor(h.Root(), dir, command, cfg)
 		var result RunResult
 		if err == nil {
-			result, err = h.runner.Run(context.Background(), spec)
+			result, err = h.runner.Run(ctx, spec)
 		}
 		check := CheckResult{Name: name, OK: err == nil && result.Code == 0}
 		if err != nil {
@@ -448,6 +489,9 @@ func (h *Host) checkCopy(p *Proposal, names []string) []CheckResult {
 	}
 	return out
 }
+
+// writeCheckFile writes the edit into the check copy (a variable so a test can make it fail).
+var writeCheckFile = os.WriteFile
 
 func tail(s string, n int) string {
 	if len(s) <= n {

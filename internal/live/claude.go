@@ -38,7 +38,7 @@ func init() {
 		Bin: "claude", Label: "claude (Claude Code CLI)", Install: "install it: https://claude.com/claude-code", Title: "Claude Code",
 		Blurb: "Your Claude subscription, through the claude CLI", Resume: "claude --resume",
 		Modes: config.Modes, Sid: config.UUIDRe, Unsend: true, Stop: true,
-		Spawn: spawnClaude, Meta: claudeMeta, History: claudeHistory{}, OneShot: claudeOneShot,
+		Spawn: spawnClaude, Meta: claudeMeta, History: claudeHistory{}, OneShot: claudeOneShot, Review: claudeReview,
 	})
 }
 
@@ -383,6 +383,30 @@ func claudeOneShot(prompt, text string) (bool, string) {
 		out = out[:500]
 	}
 	return false, out
+}
+
+// reviewArgv is `claude -p` for text someone else wrote: no built-in tools (--tools ""), no MCP servers but the
+// ones passed (none), no skills or slash commands, only the user's own settings (a project's hooks and permissions
+// can't load: it runs in an empty folder anyway), and nothing saved. What the text says can only change the reply.
+var reviewArgv = []string{"claude", "-p", "--model", "haiku", "--tools", "", "--strict-mcp-config",
+	"--setting-sources", "user", "--disable-slash-commands", "--no-session-persistence"}
+
+// claudeReview is claudeOneShot with reviewArgv, run in an empty temp folder: multiplayer's Auto review.
+func claudeReview(prompt, text string) (bool, string) {
+	dir, err := os.MkdirTemp("", "drawa-review-*")
+	if err != nil {
+		return false, err.Error()
+	}
+	defer os.RemoveAll(dir)
+	r, err := procx.RunEnvIn(dir, 120*time.Second, text, nil, append(append([]string{}, reviewArgv...), prompt)...)
+	if err != nil {
+		return false, err.Error()
+	}
+	if r.Code == 0 {
+		return true, strings.TrimSpace(r.Stdout)
+	}
+	out := strings.TrimSpace(r.Stderr + "\n" + r.Stdout)
+	return false, out[:min(len(out), 500)]
 }
 
 // claudeHistory reads the CLI's transcripts (~/.claude/projects/<project>/<sid>.jsonl).

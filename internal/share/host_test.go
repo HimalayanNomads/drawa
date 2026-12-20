@@ -33,7 +33,10 @@ func newHost(t *testing.T, root string) *Host {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(h.Stop)
+	t.Cleanup(func() {
+		h.Stop()
+		h.bg.Wait() // a decision or check may still be writing the audit log; TempDir's cleanup must come after
+	})
 	return h
 }
 
