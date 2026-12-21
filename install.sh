@@ -94,7 +94,8 @@ if have gh; then ok "gh" "found"; else warn "gh" "not found (optional): the GitH
 # terminal to ask on (a CI pipe), nothing is installed. Settings › Voice can do the same later.
 printf '\n%sLocal voices%s %s(optional, free, offline)%s\n\n' "$bold" "$reset" "$dim" "$reset"
 voices="${DRAWA_VOICES:-}"
-if [ -z "$voices" ] && [ -r /dev/tty ] && [ -w /dev/tty ]; then
+# opened, not just tested: without a terminal /dev/tty still looks readable, and failing to open it would end the script
+if [ -z "$voices" ] && (: </dev/tty >/dev/tty) 2>/dev/null; then
 	if [ "$goos" = linux ]; then
 		printf '  Install Piper for natural spoken replies in voice mode? About 90MB. [y/N] ' >/dev/tty
 		yes=1

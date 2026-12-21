@@ -246,3 +246,26 @@ func TestCLI(t *testing.T) {
 		t.Errorf("status: %q", out.String())
 	}
 }
+
+// A page that goes away mid-sentence stops Piper while its answer is still being read: that reader must not touch
+// the process's cleared pipes, or the whole server goes down with it. Run with -race to see it.
+func TestSpeakCancelled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stand-ins")
+	}
+	inTemp(t)
+	bin := filepath.Join(Dir, "piper", "piper")
+	script(t, bin, "exec sleep 5\n") // never answers
+	p := &piperProc{}
+	t.Cleanup(p.close)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // already gone: Piper is stopped as its reader starts
+	for range 20 {
+		if _, err := p.say(ctx, bin, "v", "hi"); err != context.Canceled {
+			t.Fatalf("say = %v", err)
+		}
+		if p.cmd != nil {
+			t.Fatal("the process is still kept")
+		}
+	}
+}

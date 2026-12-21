@@ -85,10 +85,12 @@ async function pickVoice() {
   );
 }
 
-/** One utterance with the browser's voice; resolves when it ends or is cancelled. */
-async function sayInBrowser(text: string) {
+/** One utterance with the browser's voice; resolves when it ends or is cancelled. `stopped`: was it called off while
+ *  the voices were still loading? */
+async function sayInBrowser(text: string, stopped: () => boolean) {
   if (!('speechSynthesis' in window)) return;
   const voice = await pickVoice();
+  if (stopped()) return;
   await new Promise<void>(resolve => {
     const utterance = new SpeechSynthesisUtterance(text);
     if (voice) utterance.voice = voice;
@@ -190,7 +192,7 @@ export function speaker(onStart?: () => void): Speaker {
       const wav = made && (await made);
       if (self.stopped) break;
       if (wav) await play(wav, playing => (audio = playing));
-      else await sayInBrowser(text);
+      else await sayInBrowser(text, () => self.stopped);
     }
     running = false;
     if (self.stopped || (ended && !queue.length)) {

@@ -175,6 +175,7 @@ function interrupt(S: Session) {
   if (!still(S) || on!.state !== VoiceState.Speaking) return;
   unwatch();
   quietReply(S);
+  hush(); // an announcement or a summary isn't part of the reply: left playing, the microphone would hear it
   void listen(S);
 }
 

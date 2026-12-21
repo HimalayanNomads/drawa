@@ -218,12 +218,13 @@ func (p *piperProc) say(ctx context.Context, bin, voice, text string) ([]byte, e
 		err  error
 	}
 	got := make(chan answer, 1)
+	in, out := p.in, p.out // its own copies: a cancelled request clears p's while this still reads
 	go func() {
-		if _, err := io.WriteString(p.in, text+"\n"); err != nil {
+		if _, err := io.WriteString(in, text+"\n"); err != nil {
 			got <- answer{err: err}
 			return
 		}
-		line, err := p.out.ReadString('\n')
+		line, err := out.ReadString('\n')
 		got <- answer{strings.TrimSpace(line), err}
 	}()
 	var a answer
