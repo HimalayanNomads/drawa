@@ -26,3 +26,39 @@ func Write(kind, prompt, text string) (bool, string) {
 	}
 	return false, "No agent CLI is installed to write this."
 }
+
+// Review answers one prompt about untrusted text with a backend's Review (see Kind.Review): multiplayer's Auto
+// approval. kind picks the backend; "" means the first installed one that can, Default first.
+func Review(kind, prompt, text string) (bool, string) {
+	if kind != "" {
+		k, ok := Lookup(kind)
+		if !ok || k.Review == nil {
+			return false, "No agent called " + kind + " can review without tools."
+		}
+		if _, err := exec.LookPath(k.Bin); err != nil {
+			return false, k.Label + " isn't installed: " + k.Install
+		}
+		return k.Review(prompt, text)
+	}
+	if k, ok := reviewer(); ok {
+		return k.Review(prompt, text)
+	}
+	return false, "No installed agent can review without tools (Claude Code can)."
+}
+
+// CanReview: an installed agent can Review.
+func CanReview() bool {
+	_, ok := reviewer()
+	return ok
+}
+
+func reviewer() (Kind, bool) {
+	for _, name := range append([]string{Default}, Names()...) {
+		if k, ok := Lookup(name); ok && k.Review != nil {
+			if _, err := exec.LookPath(k.Bin); err == nil {
+				return k, true
+			}
+		}
+	}
+	return Kind{}, false
+}

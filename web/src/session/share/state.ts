@@ -1,0 +1,71 @@
+import { api } from '../../lib/api';
+import { toast } from '../../lib/dom';
+import type { ShareState } from '../../types/share';
+import { restream, streamWith } from '../card/live';
+
+// Multiplayer's page state: what GET /api/share reports, kept fresh by the share feed's lines on the page's one
+// event stream (`s=` in its query), which also carries what the page relays (WebRTC calls and events).
+
+export let shareState: ShareState | null = null;
+let offset = -1; // feed lines read so far; -1: not reading the feed
+let skipping = false; // a gap arrived: drop the stream's remaining lines until it re-opens at the fresh offset
+let loading: Promise<void> | undefined;
+
+type FeedLine = Record<string, any>;
+type FeedHandler = (line: FeedLine) => void;
+const handlers = new Map<string, FeedHandler[]>();
+const changeListeners: (() => void)[] = [];
+
+/** Run `handler` for each feed line of this type (relay, deliver, takeover, release, kicked). */
+export function onFeed(type: string, handler: FeedHandler) {
+  handlers.set(type, [...(handlers.get(type) ?? []), handler]);
+}
+
+/** Run `listener` whenever the share state was re-read (the panel redraws, the toolbar button shows or hides). */
+export const onShareChange = (listener: () => void) => changeListeners.push(listener);
+
+export const hosting = () => !!shareState?.host.sharing;
+export const joined = () => !!shareState?.guest;
+/** Guests connected to this host right now (invited ones that never connected are left out). */
+export const connectedGuests = () => (shareState?.host.guests ?? []).filter(guest => guest.transport);
+
+/** Re-read the state; lines that arrive meanwhile wait for one read, not one each. */
+export function refreshShare() {
+  loading ??= api<ShareState>('share')
+    .then(state => {
+      const wasReading = offset >= 0;
+      shareState = state;
+      const reading = state.host.sharing || !!state.guest;
+      if (!reading) offset = -1;
+      else if (!wasReading) offset = state.feed; // only what happens from now on: older lines were for an earlier page
+      if (wasReading !== reading) restream();
+      changeListeners.forEach(listener => listener());
+    })
+    .catch(error => toast(`Multiplayer: ${(error as Error).message}`))
+    .finally(() => {
+      loading = undefined;
+    });
+  return loading;
+}
+
+streamWith({
+  key: () => (offset >= 0 ? 'share' : ''),
+  query: () => {
+    skipping = false;
+    return offset >= 0 ? `s=${offset}` : '';
+  },
+  take: message => {
+    if (message._s !== 1 || offset < 0 || skipping) return;
+    if (message.type === 'gap') {
+      // the server restarted or this page fell behind: what was missed can't be replayed safely (a relayed call
+      // would run twice), so start again from the state as it is
+      skipping = true;
+      offset = -1;
+      void refreshShare();
+      return;
+    }
+    offset++;
+    if (message.type === 'state' || message.type === 'guest') void refreshShare();
+    handlers.get(message.type)?.forEach(handler => handler(message));
+  },
+});

@@ -94,8 +94,14 @@ func New(cid, kind, sid, mode, model, effort string) (*Live, error) {
 		last: time.Now(), done: make(chan struct{}), calls: map[string]*Call{},
 	}
 	spec := Spec{Cid: cid, Sid: sid, Mode: mode, Model: model, Effort: effort}
+	if CardDir != nil && cid != "" {
+		spec.Dir = CardDir(cid)
+	}
 	if cid != "" {
 		spec.MCPURL = fmt.Sprintf("http://127.0.0.1:%d/mcp/%s/%s", config.Port, cid, l.Token)
+		if ShareCard != nil && ShareCard(cid) {
+			spec.ShareURL = fmt.Sprintf("http://127.0.0.1:%d/share-mcp/%s/%s", config.Port, cid, l.Token)
+		}
 	}
 	be, err := k.Spawn(spec, l)
 	if err != nil {

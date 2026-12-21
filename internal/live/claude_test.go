@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -128,8 +129,25 @@ func TestUntrustedArgv(t *testing.T) {
 	defer func() { config.Cloned, config.Trusted = cloned, trusted }()
 	for _, c := range []struct{ cloned, trusted, want bool }{{false, false, false}, {true, true, false}, {true, false, true}} {
 		config.Cloned, config.Trusted = c.cloned, c.trusted
-		if got := strings.Contains(strings.Join(buildArgv("", "", "", "", ""), " "), "--setting-sources user"); got != c.want {
+		if got := strings.Contains(strings.Join(buildArgv("", "", "", "", "", false), " "), "--setting-sources user"); got != c.want {
 			t.Errorf("cloned=%v trusted=%v: --setting-sources user in argv = %v", c.cloned, c.trusted, got)
 		}
+	}
+}
+
+// Multiplayer's Auto review runs Claude on a guest's diff with no tools and no MCP servers: what the diff talks it
+// into can change the verdict and nothing else.
+func TestReviewRunsWithoutTools(t *testing.T) {
+	argv := strings.Join(reviewArgv, " ")
+	for _, want := range []string{"-p", `--tools  --strict-mcp-config`, "--setting-sources user", "--disable-slash-commands", "--no-session-persistence"} {
+		if !strings.Contains(argv, want) {
+			t.Errorf("review argv lacks %q: %q", want, argv)
+		}
+	}
+	if i := slices.Index(reviewArgv, "--tools"); i < 0 || reviewArgv[i+1] != "" {
+		t.Fatalf("--tools isn't given an empty list: %q", reviewArgv)
+	}
+	if k, _ := Lookup("claude"); k.Review == nil {
+		t.Fatal("Claude doesn't offer review")
 	}
 }

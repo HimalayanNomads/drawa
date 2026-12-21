@@ -15,6 +15,7 @@ import (
 	"drawa/internal/config"
 	"drawa/internal/procx"
 	"drawa/internal/sessions"
+	"drawa/internal/share"
 )
 
 // The claude backend: one long-running `claude -p` per card, speaking stream-json on stdin and stdout. Its output
@@ -37,7 +38,7 @@ func init() {
 		Bin: "claude", Label: "claude (Claude Code CLI)", Install: "install it: https://claude.com/claude-code", Title: "Claude Code",
 		Blurb: "Your Claude subscription, through the claude CLI", Resume: "claude --resume",
 		Modes: config.Modes, Sid: config.UUIDRe, Unsend: true, Stop: true,
-		Spawn: spawnClaude, Meta: claudeMeta, History: claudeHistory{}, OneShot: claudeOneShot,
+		Spawn: spawnClaude, Meta: claudeMeta, History: claudeHistory{}, OneShot: claudeOneShot, Review: claudeReview,
 	})
 }
 
@@ -50,12 +51,14 @@ type claude struct {
 	waits   map[string]chan map[string]any // control requests of ours awaiting their control_response, by request_id
 }
 
-// writeMCPConfig writes the canvas MCP config to a 0600 temp file (CreateTemp's mode): the URL carries the card's
-// token, which `ps` would show if it were on the command line.
-func writeMCPConfig(url string) (string, error) {
-	cfg, _ := json.Marshal(map[string]any{
-		"mcpServers": map[string]any{"canvas": map[string]any{"type": "http", "url": url}},
-	})
+// writeMCPConfig writes the canvas MCP config (and a guest card's drawa_host server) to a 0600 temp file
+// (CreateTemp's mode): the URLs carry the card's token, which `ps` would show if they were on the command line.
+func writeMCPConfig(url, shareURL string) (string, error) {
+	servers := map[string]any{"canvas": map[string]any{"type": "http", "url": url}}
+	if shareURL != "" {
+		servers["drawa_host"] = map[string]any{"type": "http", "url": shareURL}
+	}
+	cfg, _ := json.Marshal(map[string]any{"mcpServers": servers})
 	f, err := os.CreateTemp("", "drawa-mcp-*.json")
 	if err != nil {
 		return "", err
@@ -85,10 +88,21 @@ func untrustedArgs() []string {
 	return []string{"--setting-sources", "user"}
 }
 
-func buildArgv(sid, mode, model, effort, mcpPath string) []string {
+// shareArgs keep a guest card's Claude on the host's tools: its own file and shell tools would only see this
+// machine's folder, which isn't the project. Reading the host never asks; proposing an edit or running a command
+// goes through the approval flow here as well as the host's.
+var shareArgs = []string{
+	"--allowedTools", "mcp__drawa_host__" + strings.Join(share.ReadOnly, ",mcp__drawa_host__"),
+	"--disallowedTools", "Read,Write,Edit,MultiEdit,NotebookEdit,Glob,Grep,LS,Bash",
+}
+
+func buildArgv(sid, mode, model, effort, mcpPath string, shared bool) []string {
 	argv := append(append([]string{}, claudeArgv...), untrustedArgs()...)
 	if mcpPath != "" {
 		argv = append(argv, "--mcp-config", mcpPath)
+	}
+	if shared {
+		argv = append(argv, shareArgs...)
 	}
 	if sid != "" {
 		argv = append(argv, "--resume", sid)
@@ -108,7 +122,7 @@ func buildArgv(sid, mode, model, effort, mcpPath string) []string {
 func spawnClaude(s Spec, sink Sink) (be Backend, err error) {
 	c := &claude{}
 	if s.MCPURL != "" {
-		if c.mcpCfg, err = writeMCPConfig(s.MCPURL); err != nil {
+		if c.mcpCfg, err = writeMCPConfig(s.MCPURL, s.ShareURL); err != nil {
 			return nil, err
 		}
 		defer func() {
@@ -117,11 +131,11 @@ func spawnClaude(s Spec, sink Sink) (be Backend, err error) {
 			}
 		}()
 	}
-	argv := buildArgv(s.Sid, s.Mode, s.Model, s.Effort, c.mcpCfg)
+	argv := buildArgv(s.Sid, s.Mode, s.Model, s.Effort, c.mcpCfg, s.ShareURL != "")
 	if s.Cid == "" { // Meta's private probe: its `/usage` transcript would crowd real sessions out of the list
 		argv = append(argv, "--no-session-persistence")
 	}
-	c.p, c.stdin, err = StartProc(argv, nil, func(code int) {
+	c.p, c.stdin, err = StartProcIn(s.Dir, argv, nil, func(code int) {
 		if c.mcpCfg != "" {
 			os.Remove(c.mcpCfg)
 		}
@@ -369,6 +383,30 @@ func claudeOneShot(prompt, text string) (bool, string) {
 		out = out[:500]
 	}
 	return false, out
+}
+
+// reviewArgv is `claude -p` for text someone else wrote: no built-in tools (--tools ""), no MCP servers but the
+// ones passed (none), no skills or slash commands, only the user's own settings (a project's hooks and permissions
+// can't load: it runs in an empty folder anyway), and nothing saved. What the text says can only change the reply.
+var reviewArgv = []string{"claude", "-p", "--model", "haiku", "--tools", "", "--strict-mcp-config",
+	"--setting-sources", "user", "--disable-slash-commands", "--no-session-persistence"}
+
+// claudeReview is claudeOneShot with reviewArgv, run in an empty temp folder: multiplayer's Auto review.
+func claudeReview(prompt, text string) (bool, string) {
+	dir, err := os.MkdirTemp("", "drawa-review-*")
+	if err != nil {
+		return false, err.Error()
+	}
+	defer os.RemoveAll(dir)
+	r, err := procx.RunEnvIn(dir, 120*time.Second, text, nil, append(append([]string{}, reviewArgv...), prompt)...)
+	if err != nil {
+		return false, err.Error()
+	}
+	if r.Code == 0 {
+		return true, strings.TrimSpace(r.Stdout)
+	}
+	out := strings.TrimSpace(r.Stderr + "\n" + r.Stdout)
+	return false, out[:min(len(out), 500)]
 }
 
 // claudeHistory reads the CLI's transcripts (~/.claude/projects/<project>/<sid>.jsonl).

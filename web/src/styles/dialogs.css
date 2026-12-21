@@ -62,3 +62,47 @@ dialog .bar{display:flex;align-items:center;gap:8px;padding:8px;border-bottom:1p
 #zoom .content svg{width:100%;height:100%;max-width:none!important}
 #zoom .content img{max-width:100%;max-height:100%;cursor:inherit}
 
+/* Multiplayer (session/share/panel.ts): sharing, invites, guests and their proposed edits. */
+.share-dialog{width:min(640px,calc(100vw - 32px))}
+.share-section{margin:0 0 16px;padding-top:12px;border-top:1px solid var(--line)}
+.share-section h3{margin:0 0 8px;font-size:13.5px;font-weight:600}
+.share-dialog p.share-hint,.share-dialog .share-hint{margin:0 0 10px;color:var(--muted);font-size:12.5px}
+.share-dialog p.share-empty{margin:0;color:var(--muted);font-size:12.5px}
+.share-dialog .share-error{margin:0 0 10px;color:var(--del);font-size:12.5px;overflow-wrap:anywhere}
+ul.share-error{padding-left:18px}
+.share-handoff{width:min(760px,calc(100vw - 32px))}
+.share-handoff .xsel{margin-bottom:8px}
+.share-code{display:block;width:100%;min-width:0;margin:0 0 8px;padding:7px 9px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink);font:11.5px/1.45 var(--mono);resize:vertical;overflow-wrap:anywhere}
+.share-code:focus-visible,.share-invite input:focus-visible{outline:none;border-color:var(--focus)}
+.share-flow:not(:empty){margin-top:10px}
+.share-flow .row{justify-content:flex-start;align-items:center;margin-bottom:6px}
+.share-flow .share-hint{margin:0}
+.share-dialog .share-invite{justify-content:flex-start;align-items:center}
+.share-invite input{flex:1 1 140px;min-width:0;height:28px;padding:0 9px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink);font:inherit;font-size:13px}
+.share-guest{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:7px 0;border-bottom:1px solid var(--line)}
+.share-guest[data-state=invited] b{color:var(--muted)}
+.share-about{display:grid;gap:2px;min-width:0}
+.share-meta{color:var(--muted);font-size:12px}
+.share-dialog .share-tools{justify-content:flex-start;gap:6px}
+.share-down svg{transform:rotate(180deg)}
+.share-section > .btn{margin-top:10px}
+.share-edits{display:grid;grid-template-columns:minmax(0,1fr);gap:8px} /* a long diff line scrolls inside its edit, not past the dialog */
+.share-edit{border:1px solid var(--line);border-radius:var(--r-box);padding:6px 10px}
+.share-edit > summary{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;height:auto;min-height:30px;padding:6px 8px;box-sizing:border-box;cursor:pointer;font-size:13px}
+.share-edit[data-state=pending]{border-color:var(--accent)}
+.share-edit .diff{margin:8px 0;max-height:40vh;overflow:auto}
+.share-dialog .share-reason{margin:6px 0;color:var(--ink-2);font-size:12.5px}
+.share-check > summary{cursor:pointer;font-size:12px}
+.share-check[data-ok=true] > summary{color:var(--add)}
+.share-check[data-ok=false] > summary{color:var(--del)}
+.share-output{max-height:25vh;margin:6px 0;padding:8px;overflow:auto;background:var(--code);white-space:pre-wrap;overflow-wrap:anywhere;font:11.5px/1.5 var(--mono)}
+.share-dialog .share-actions{justify-content:flex-start;margin:6px 0}
+.share-check-row{display:flex;gap:8px;align-items:center;margin:0 0 12px;font-size:13px}
+.share-btn{position:relative}
+.share-count:not(:empty){position:absolute;top:1px;right:1px;min-width:14px;padding:0 3px;background:var(--accent);color:var(--on-accent);font-size:10px;font-weight:600;line-height:14px;text-align:center}
+.share-live > .share-tools{margin-bottom:14px}
+/* how guests' edits are approved: Auto and Allow everything take the card permission modes' colors */
+.share-dialog .xsel[data-mode=all]{color:var(--danger)}
+.share-approval{display:inline-flex;align-items:center;gap:6px}
+.share-dialog .share-review{margin:6px 0;font-size:12.5px;color:var(--ink-2)}
+.share-review[data-review=flagged],.share-review[data-review=failed]{color:var(--warn)}

@@ -34,10 +34,12 @@ export interface Session {
   sid: string | null; // the agent's session id (transcript), known after the first reply
   backend: string; // which CLI currently runs this card
   fallback?: SessionModel;
+  guestFallback?: boolean; // offer a multiplayer handoff when the active provider hits its limit
   segments?: SessionSegment[]; // previous CLI transcripts in this card, in conversation order
   standbyUntil?: number; // Unix seconds, or 0 when the previous CLI reported no reset time
   limitedUntil?: number; // the current CLI's confirmed quota block
   switching?: boolean; // the next send starts a new CLI on this same card
+  shared?: boolean; // works on a host's shared project (multiplayer): its agent's file tools are the host's
   transferring?: boolean; // waiting for the old CLI's send request to settle
   title: string;
   reportedModel: string; // the model the process actually reports running (named by the picker's Default; set from its own output)

@@ -92,6 +92,7 @@ func ok(body any, err error) (any, int, error) {
 
 var getRoutes = map[string]routeFunc{
 	"/api/remote": remoteRoute,
+	"/api/share":  shareRoute,
 	"/api/info": func(q url.Values) (any, int, error) {
 		return map[string]any{"root": config.Root, "version": config.Version}, 200, nil
 	},
@@ -334,7 +335,7 @@ func doGET(w http.ResponseWriter, r *http.Request) {
 		streamEvents(w, r)
 		return
 	}
-	if strings.HasPrefix(path, "/mcp/") {
+	if strings.HasPrefix(path, "/mcp/") || strings.HasPrefix(path, "/share-mcp/") {
 		http.Error(w, "", 405) // the canvas MCP server has no server-to-client stream
 		return
 	}
@@ -486,6 +487,10 @@ func doPOST(w http.ResponseWriter, r *http.Request) {
 		handleMCP(w, r, parts[2], parts[3])
 		return
 	}
+	if len(parts) == 4 && parts[1] == "share-mcp" && config.Hosts[r.Host] { // a guest card's host tools
+		handleShareMCP(w, r, parts[2], parts[3])
+		return
+	}
 	origin := r.Header.Get("Origin")
 	if i := strings.Index(origin, "://"); i >= 0 {
 		origin = origin[i+3:]
@@ -517,6 +522,9 @@ func doPOST(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/api/remote":
 		submitRemote(w, raw)
+		return
+	case "/api/share":
+		shareOp(w, r, raw)
 		return
 	case "/api/shell":
 		runShell(w, r, str(body["cmd"]))
@@ -597,6 +605,7 @@ func restartNow(w http.ResponseWriter) {
 	go func() {
 		time.Sleep(300 * time.Millisecond) // let the answer reach the page first
 		StopRemoteHost()
+		StopSharing()
 		update.Restart()
 	}()
 }

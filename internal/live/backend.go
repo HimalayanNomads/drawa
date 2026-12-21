@@ -13,7 +13,20 @@ type Spec struct {
 	Cid, Sid, Mode, Model string
 	Effort                string // the reasoning effort: Claude's config.Efforts, else one the model lists in its meta "efforts"
 	MCPURL                string // the card's canvas MCP endpoint (it carries the card's token): never put it in argv
+	// ShareURL: the card works on another person's project through Drawa multiplayer (internal/share): its agent gets
+	// that host's tools as the MCP server drawa_host, and is kept off local file tools where its CLI allows. It carries
+	// the card's token too, so the same rule applies. "": a normal card.
+	ShareURL string
+	// Dir: the folder the card's agent works in when it isn't the project's (an offline handoff's copy of a host's
+	// project, see internal/share/offline.go). "": the project folder.
+	Dir string
 }
+
+// CardDir names the folder a card works in when it isn't the project's (nil or "": the project's).
+var CardDir func(cid string) string
+
+// ShareCard reports whether a card works on a host's project (multiplayer's guest side sets it; nil: never).
+var ShareCard func(cid string) bool
 
 // Answer is the page's reply to an ask (a tool approval or questions), normalized from /api/respond.
 type Answer struct {
@@ -103,7 +116,11 @@ type Kind struct {
 	// OneShot answers one prompt about text (on stdin) with a fast model and no tools: commit messages, PR
 	// descriptions. (true, its reply) or (false, the error). nil: it can't; Write picks another backend.
 	OneShot func(prompt, text string) (bool, string)
-	Warn    func() string // a note for preflight when its CLI is installed (e.g. an untested version), or ""
+	// Review is OneShot for text someone else wrote (a multiplayer guest's diff): it must run with no tools at all,
+	// no MCP servers and in an empty folder, so text that talks the agent round can change its answer and nothing
+	// else. nil: this agent can't promise that (it reads files or runs commands headless), so it doesn't review.
+	Review func(prompt, text string) (bool, string)
+	Warn   func() string // a note for preflight when its CLI is installed (e.g. an untested version), or ""
 	// NoEffort: it can't take a reasoning effort from Drawa; a link saying why, which the page shows beside a disabled
 	// effort picker. "": it takes one (or has no levels to offer, and the picker hides).
 	NoEffort string

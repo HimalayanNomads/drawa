@@ -31,6 +31,8 @@ import './saved'; // the cards' saved-layout slices, and what makes them removab
 import type { Session } from '../../types/session';
 
 export const cards: Session[] = [];
+const headerActions: ((session: Session) => HTMLElement)[] = [];
+export const addSessionHeaderAction = (action: (session: Session) => HTMLElement) => headerActions.push(action);
 export let cur: Session | undefined; // the focused card
 /** Models and slash commands / skills, from Claude itself (GET /api/meta). */
 /** Also carries tools/MCP counts and usage-window stats from a $0 `/usage` ask (see internal/live/meta.go): the
@@ -187,6 +189,7 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
   if (!(modesOf(S.backend)?.includes(S.mode) ?? true)) S.mode = 'default'; // e.g. Auto, which OpenCode doesn't have
   S.model = lastModel(S.backend); // restored cards set their own afterwards
   S.effort = lastEffort(S.backend); // the picker drops it if the model doesn't offer it
+  sidBtn.before(...headerActions.map(action => action(S)));
   composer(S, body); // message box, reference chips, / and @ menu
   seedInfo(S); // tools/MCP/usage from the account-wide meta info, if it's already in by now
   card.dataset.id = S.cid; // what canvas tools call this card

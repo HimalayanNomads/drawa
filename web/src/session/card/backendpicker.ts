@@ -12,11 +12,13 @@ type FallbackControl = {
   backend?: string;
   models?: Model[];
   requestedCodexModels?: boolean;
+  allowsGuest?: boolean;
 };
 
 const controls = new WeakMap<Session, FallbackControl>();
 const providerControls = new WeakMap<Session, HTMLSelectElement>();
 const modelPrefix = 'model:';
+const guestFallback = 'guest';
 
 function standbyBackend(S: Session) {
   if (S.backend !== 'claude' && S.backend !== 'codex') return;
@@ -66,7 +68,11 @@ export function fallbackPicker(S: Session): HTMLElement {
   controls.set(S, { root, select, status });
   select.onchange = () => {
     const backend = standbyBackend(S);
-    S.fallback = backend && select.value ? { backend, model: select.value.slice(modelPrefix.length) } : undefined;
+    S.guestFallback = select.value === guestFallback || undefined;
+    S.fallback =
+      backend && select.value.startsWith(modelPrefix)
+        ? { backend, model: select.value.slice(modelPrefix.length) }
+        : undefined;
     saveSoon();
     refreshFallbackPicker(S);
   };
@@ -81,31 +87,40 @@ export function refreshFallbackPicker(S: Session) {
   if (!control) return;
   const { root, select, status } = control;
   const backend = standbyBackend(S);
-  root.hidden = !backend;
-  if (!backend) return;
+  const allowsGuest = !S.shared;
+  root.hidden = !backend && !allowsGuest;
+  if (root.hidden) return;
 
-  const name = title(backend);
+  const name = backend ? title(backend) : '';
   const locked = !!(S.pending || S.bg || S.transferring || S.asks.size);
   if (select.disabled !== locked) select.disabled = locked;
-  const catalog = backend === 'claude' ? meta.models : metaNow(backend).models;
+  const catalog = backend === 'claude' ? meta.models : backend ? metaNow(backend).models : [];
   const models = catalog.length ? catalog : undefined;
-  const selected = S.fallback?.backend === backend ? S.fallback.model : undefined;
-  const value = selected === undefined ? '' : modelPrefix + selected;
-  if (control.backend !== backend || control.models !== models || select.value !== value) {
-    const options = [
-      make('option', '', 'Fallback off'),
-      modelOption('', `Fallback · ${backend === 'claude' ? 'Claude' : name}`),
-      ...(models ?? [])
-        .filter(model => model.value && model.value !== 'default')
-        .map(model => modelOption(model.value, `Fallback · ${model.displayName}`, model.description)),
-    ];
-    options[0].value = '';
-    if (selected && !options.some(option => option.value === value))
-      options.push(modelOption(selected, `Fallback · ${selected}`));
+  const selected = S.fallback?.backend === backend ? S.fallback?.model : undefined;
+  const value = allowsGuest && S.guestFallback ? guestFallback : selected === undefined ? '' : modelPrefix + selected;
+  if (
+    control.backend !== backend ||
+    control.models !== models ||
+    control.allowsGuest !== allowsGuest ||
+    select.value !== value
+  ) {
+    const options = [Object.assign(make('option', '', 'Fallback off'), { value: '' })];
+    if (backend) {
+      options.push(
+        modelOption('', `Fallback · ${backend === 'claude' ? 'Claude' : name}`),
+        ...(models ?? [])
+          .filter(model => model.value && model.value !== 'default')
+          .map(model => modelOption(model.value, `Fallback · ${model.displayName}`, model.description)),
+      );
+      if (selected && !options.some(option => option.value === value))
+        options.push(modelOption(selected, `Fallback · ${selected}`));
+    }
+    if (allowsGuest)
+      options.push(Object.assign(make('option', '', 'Fallback · Hand off to a guest'), { value: guestFallback }));
     select.replaceChildren(...options);
     select.value = value;
-    select.title = `Continue this conversation with ${name} if ${title(S.backend)} reaches its usage limit.`;
-    Object.assign(control, { backend, models });
+    select.title = `Choose what happens when ${title(S.backend)} reaches its usage limit.`;
+    Object.assign(control, { backend, models, allowsGuest });
   }
 
   const until = S.standbyUntil;

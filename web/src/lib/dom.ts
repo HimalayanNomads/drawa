@@ -67,6 +67,9 @@ export const LUCIDE = {
   windows: icon(
     '<path d="M8.5 6.5a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3"/><rect x="3.5" y="10" width="10.5" height="10.5" rx="3"/>',
   ), // two windows; the toolbar's Windows & Agents adds the agent's eyes
+  users: icon(
+    '<circle cx="9" cy="8.5" r="3.25"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0"/><path d="M15.25 5.5a3.25 3.25 0 0 1 0 6"/><path d="M17.5 14.25a5.5 5.5 0 0 1 3 5.25"/>',
+  ), // two people: Multiplayer
   bot: icon('<rect x="4" y="8" width="16" height="12" rx="3.5"/><path d="M12 8V4.5M9 13.25v1.5M15 13.25v1.5"/>'),
   tip: icon(
     '<path d="M9.25 17v-1.4c0-1.1-.6-2-1.4-2.8a6.25 6.25 0 1 1 8.3 0c-.8.8-1.4 1.7-1.4 2.8V17Z"/><path d="M10.25 20.5h3.5"/>',
@@ -335,11 +338,12 @@ export const quietPings = (on: boolean) => {
 };
 
 /** In-app confirmation (instead of the browser's native confirm()). Resolves true when the action button is chosen. */
-export function confirmBox(title: string, body: string, action: string): Promise<boolean> {
+export function confirmBox(title: string, body: string, action: string, cancel = 'Cancel'): Promise<boolean> {
   const d = $<HTMLDialogElement>('#confirm');
   d.querySelector('h2')!.textContent = title;
   d.querySelector('p')!.textContent = body;
   d.querySelector<HTMLButtonElement>('button[value=ok]')!.textContent = action;
+  d.querySelector<HTMLButtonElement>('button[value=""]')!.textContent = cancel;
   d.returnValue = '';
   d.onclick = e => {
     if (e.target === d) d.close('');

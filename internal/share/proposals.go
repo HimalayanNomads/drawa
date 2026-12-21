@@ -1,0 +1,553 @@
+package share
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"drawa/internal/procx"
+)
+
+// A proposed edit's states. checking -> pending -> approved | rejected | bounced. Bounced means it can't apply any
+// more (the file changed under it, another edit on the same base won, or its guest was removed): the guest re-reads
+// and redoes it.
+const (
+	StateChecking = "checking"
+	StatePending  = "pending"
+	StateApproved = "approved"
+	StateRejected = "rejected"
+	StateBounced  = "bounced"
+)
+
+const (
+	maxDiff         = 1 << 20
+	maxEditedFile   = 4 << 20
+	decisionWait    = 4 * time.Minute // propose_edit waits this long for the host before answering "pending"
+	relayedWait     = 3 * time.Second // ...but only this long for a guest on WebRTC (see proposeEdit)
+	maxCheckFiles   = 20_000
+	maxCheckBytes   = 512 << 20
+	maxKeptDecided  = 200
+	checkOutputTail = 8 << 10
+)
+
+// proposalState is the Host's open and recent edits.
+type proposalState struct {
+	proposals map[string]*Proposal
+	edits     sync.Mutex // one approval writes at a time
+}
+
+func init() {
+	tools["propose_edit"] = func(ctx context.Context, c *call, a map[string]any) error { return c.proposeEdit(ctx, a) }
+	onNewHost = append(onNewHost, func(h *Host) { h.proposals = map[string]*Proposal{} })
+	onKick = append(onKick, func(h *Host, guest string) {
+		for _, p := range h.proposals {
+			if p.Guest == guest {
+				p.decide(StateBounced, "the guest was removed from the session")
+			}
+		}
+	})
+}
+
+// CheckResult is one configured check run on a temp copy of the project with the edit applied.
+type CheckResult struct {
+	Name   string `json:"name"`
+	OK     bool   `json:"ok"`
+	Output string `json:"output,omitempty"`
+}
+
+// Proposal is a guest's edit waiting for the host. Nothing reaches the file until the host approves it.
+type Proposal struct {
+	ID         string        `json:"id"`
+	Guest      string        `json:"guest"`
+	GuestName  string        `json:"guestName"`
+	Path       string        `json:"path"`
+	BaseHash   string        `json:"baseHash"`
+	Diff       string        `json:"diff"`
+	State      string        `json:"state"`
+	Reason     string        `json:"reason,omitempty"`
+	Checks     []CheckResult `json:"checks,omitempty"`
+	Created    int64         `json:"created"`
+	Decided    int64         `json:"decided,omitempty"`
+	NewHash    string        `json:"newHash,omitempty"`
+	By         string        `json:"by,omitempty"`         // who approved it: ByHost, ByReviewer or ByAll
+	Review     string        `json:"review,omitempty"`     // Auto: what the host's agent made of it
+	ReviewNote string        `json:"reviewNote,omitempty"` // its reason, or why it couldn't review
+
+	content []byte          // the file as it will be written
+	done    chan struct{}   // closed once decided
+	real    string          // where Path leads once links are followed: what approving writes
+	mode    string          // the guest's approval mode when it proposed this: the only one it's decided under
+	ctx     context.Context // the guest's: its checks stop when the guest is kicked
+}
+
+func (p *Proposal) public() Proposal {
+	out := *p
+	out.content, out.done = nil, nil
+	return out
+}
+
+// decide moves a proposal to a final state. Callers hold h.mu.
+func (p *Proposal) decide(state, reason string) {
+	if p.State != StatePending && p.State != StateChecking {
+		return
+	}
+	p.State, p.Reason, p.Decided = state, reason, time.Now().Unix()
+	close(p.done)
+}
+
+// proposeEdit: a guest's unified diff against the file as it was when they read it (baseHash; "" for a new file).
+// A stale base is refused now; otherwise the diff is applied in memory, checked, shown to the host, and the call
+// waits for the host's decision (up to decisionWait).
+func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
+	diff, base := str(args, "diff"), strings.ToLower(strings.TrimSpace(str(args, "baseHash")))
+	if diff == "" || len(diff) > maxDiff {
+		return errors.New("diff is required (a unified diff of one file, at most 1MB)")
+	}
+	abs, rel, realRel, err := c.host.guard.Paths(c.role, str(args, "path"), true)
+	if err != nil {
+		return err
+	}
+	current, exists, err := readCurrent(abs)
+	if err != nil {
+		return err
+	}
+	switch {
+	case exists && base != HashBytes(current):
+		return ErrStale
+	case !exists && base != "":
+		return fmt.Errorf("%s doesn't exist on the host any more: %w", rel, ErrStale)
+	}
+	if exists && binary(current) {
+		return errors.New("binary files can't be edited through a diff")
+	}
+	next, err := ApplyPatch(string(current), diff)
+	if err != nil {
+		return err
+	}
+	if next == string(current) {
+		return errors.New("the diff changes nothing")
+	}
+	if len(next) > maxEditedFile {
+		return errors.New("the edited file would be over 4MB")
+	}
+	// the host and its reviewer see what will be written, not the guest's patch: a patch can say one thing in its
+	// context lines and apply as another (fuzz, a misleading header), so the diff is made again from the result
+	p := &Proposal{
+		ID: "p-" + randomHex(6), Guest: c.guest.ID, GuestName: c.guest.Name, Path: rel, BaseHash: base,
+		Diff:  resultDiff(rel, string(current), next, exists, diff),
+		State: StatePending, Created: time.Now().Unix(), content: []byte(next), done: make(chan struct{}),
+		real: realRel, ctx: c.guest.ctx, // not the call's: checks go on after propose_edit answers "pending"
+	}
+	checks := c.host.guard.config().Checks
+	if len(checks) > 0 {
+		p.State = StateChecking
+	}
+	h := c.host
+	h.mu.Lock()
+	if h.guests[c.guest.ID] != c.guest { // kicked after its token checked out: nothing of it lands in the panel
+		h.mu.Unlock()
+		return ErrUnknown
+	}
+	p.mode = c.guest.Approval
+	// a guest on WebRTC holds one of the host page's few connections for as long as this call runs (its relay is a
+	// fetch): it hears "pending" soon, and the decision as an event, so its edits can't block the host's own requests
+	wait := decisionWait
+	if c.guest.Transport == "webrtc" {
+		wait = relayedWait
+	}
+	h.proposals[p.ID] = p
+	h.trimDecided()
+	if len(checks) == 0 {
+		h.readyLocked(p)
+	}
+	h.changed()
+	h.mu.Unlock()
+	if len(checks) > 0 {
+		h.spawn(func() { h.runChecks(p, checks) })
+	}
+	select {
+	case <-p.done:
+	case <-ctx.Done():
+	case <-time.After(wait):
+	case <-h.stopped:
+	}
+	h.mu.Lock()
+	state, reason, newHash, by, failed := p.State, p.Reason, p.NewHash, p.By, failedCheck(p)
+	h.mu.Unlock()
+	switch state {
+	case StateApproved:
+		how := "approved"
+		switch by {
+		case ByReviewer:
+			how = "approved by the host's reviewer"
+		case ByAll:
+			how = "approved automatically"
+		}
+		if failed != "" {
+			how += " (but the check " + failed + " failed on it: fix that next)"
+		}
+		return c.say(fmt.Sprintf("%s and written: %s (proposal %s). New sha256: %s\n", how, rel, p.ID, newHash))
+	case StateRejected:
+		return fmt.Errorf("the host rejected proposal %s for %s%s", p.ID, rel, suffix(reason))
+	case StateBounced:
+		return fmt.Errorf("proposal %s for %s bounced%s: read the file again and redo the edit", p.ID, rel, suffix(reason))
+	}
+	return c.say(fmt.Sprintf("proposal %s for %s is %s: the host hasn't decided yet. Go on with other work; you'll be told when it's decided (a later tool result will say so).\n", p.ID, rel, state))
+}
+
+// resultDiff is a unified diff from current to next, made by git so it shows exactly what approving writes. If git
+// can't make one, the guest's own diff is shown, marked as such.
+func resultDiff(rel, current, next string, exists bool, guestDiff string) string {
+	fallback := "# the guest's diff (the host couldn't recompute it)\n" + guestDiff
+	dir, err := os.MkdirTemp("", "drawa-diff-")
+	if err != nil {
+		return fallback
+	}
+	defer os.RemoveAll(dir)
+	before, after := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	if os.WriteFile(before, []byte(current), 0o600) != nil || os.WriteFile(after, []byte(next), 0o600) != nil {
+		return fallback
+	}
+	result, err := procx.RunLimitIn(dir, gitTimeout, maxDiff, "", nil, "git", "-c", "color.ui=never", "diff",
+		"--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "-U3", "--", "a", "b")
+	if err != nil || result.Code != 1 || result.Truncated { // --no-index exits 1 when the files differ
+		return fallback
+	}
+	at := strings.Index(result.Stdout, "\n@@")
+	if at < 0 {
+		return fallback
+	}
+	from := "a/" + rel
+	if !exists {
+		from = "/dev/null"
+	}
+	return "--- " + from + "\n+++ b/" + rel + result.Stdout[at:]
+}
+
+func suffix(reason string) string {
+	if reason == "" {
+		return ""
+	}
+	return ": " + reason
+}
+
+func readCurrent(abs string) ([]byte, bool, error) {
+	info, err := os.Stat(abs)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, false, errors.New("not a regular file")
+	}
+	if info.Size() > maxEditedFile {
+		return nil, false, errors.New("file too large to edit through a diff")
+	}
+	data, err := os.ReadFile(abs)
+	return data, true, err
+}
+
+// trimDecided keeps at most maxKeptDecided decided proposals for the panel's history. Callers hold h.mu.
+func (h *Host) trimDecided() {
+	var decided []*Proposal
+	for _, p := range h.proposals {
+		if p.Decided != 0 {
+			decided = append(decided, p)
+		}
+	}
+	if len(decided) <= maxKeptDecided {
+		return
+	}
+	sortProposals(decided)
+	for _, p := range decided[maxKeptDecided:] {
+		delete(h.proposals, p.ID)
+	}
+}
+
+func sortProposals(list []*Proposal) {
+	for i := 1; i < len(list); i++ { // newest first; small lists
+		for j := i; j > 0 && list[j].Decided > list[j-1].Decided; j-- {
+			list[j], list[j-1] = list[j-1], list[j]
+		}
+	}
+}
+
+// Decide is the host's Approve or Reject. Approving re-checks the base against the file now (the host's own agent
+// may have changed it meanwhile), writes atomically, and bounces every other open edit made on the same base: the
+// first approved edit wins.
+func (h *Host) Decide(id string, approve bool) (Proposal, error) {
+	return h.decide(id, approve, ByHost)
+}
+
+// decide is Decide on behalf of by: the host, or their approval mode (approval.go).
+func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
+	h.edits.Lock()
+	defer h.edits.Unlock()
+	h.mu.Lock()
+	p := h.proposals[id]
+	if p == nil {
+		h.mu.Unlock()
+		return Proposal{}, errors.New("no such proposal")
+	}
+	if p.State != StatePending {
+		snapshot := p.public()
+		h.mu.Unlock()
+		return snapshot, fmt.Errorf("that edit is %s, not waiting for a decision", p.State)
+	}
+	guest := h.guests[p.Guest]
+	h.mu.Unlock()
+	if !approve {
+		return h.finish(p, StateRejected, "", nil), nil
+	}
+	if guest == nil {
+		return h.finish(p, StateBounced, "the guest is no longer in the session", nil), nil
+	}
+	role, ok := h.guard.config().role(guest.Role)
+	if !ok {
+		return h.finish(p, StateBounced, "the guest's role is gone from share.json", nil), nil
+	}
+	abs, rel, realRel, err := h.guard.Paths(role, p.Path, true) // again: a link swapped in since the proposal, or new rules
+	if err != nil {
+		return h.finish(p, StateBounced, err.Error(), nil), nil
+	}
+	current, exists, err := readCurrent(abs)
+	if err != nil {
+		return h.finish(p, StateBounced, err.Error(), nil), nil
+	}
+	if (exists && HashBytes(current) != p.BaseHash) || (!exists && p.BaseHash != "") {
+		return h.finish(p, StateBounced, "the file changed on the host since the guest read it", nil), nil
+	}
+	if by != ByHost { // a mode approving for the host: checked again now, against the file as it is
+		h.mu.Lock()
+		why := heldBack(p, rel, realRel)
+		if why == "" && (p.mode != modeFor(by) || guest.Approval != p.mode || h.guests[p.Guest] != guest) {
+			why = "the guest's approval mode changed since it proposed this"
+		}
+		if why != "" {
+			p.Review, p.ReviewNote = ReviewFlagged, why
+			h.changed()
+			snapshot := p.public()
+			h.mu.Unlock()
+			return snapshot, errors.New("left for the host: " + why)
+		}
+		h.mu.Unlock()
+	}
+	if err := writeAtomic(abs, p.content); err != nil {
+		return Proposal{}, fmt.Errorf("couldn't write %s: %w", rel, err)
+	}
+	out := h.finish(p, StateApproved, "", func() {
+		p.NewHash, p.By = HashBytes(p.content), by
+		for _, other := range h.proposals { // the first approved edit wins; later ones on that base can't apply
+			if other != p && other.Path == p.Path && other.BaseHash == p.BaseHash {
+				if other.State == StatePending || other.State == StateChecking {
+					other.decide(StateBounced, "another edit to this file was approved first")
+					if g := h.guests[other.Guest]; g != nil {
+						h.pushLocked(g, Event{Type: "proposal", Proposal: other.ID, Path: other.Path, State: other.State, Reason: other.Reason})
+					}
+				}
+			}
+		}
+	})
+	h.guard.Record(AuditEntry{Guest: p.Guest, Name: p.GuestName, Tool: "approve", Args: map[string]any{"proposal": p.ID, "path": p.Path, "by": by}, Bytes: len(p.content), Result: "ok"})
+	h.fileChanged(rel)
+	return out, nil
+}
+
+// finish decides p, runs also under the lock, tells its guest and the page.
+func (h *Host) finish(p *Proposal, state, reason string, also func()) Proposal {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p.decide(state, reason)
+	if also != nil {
+		also()
+	}
+	if g := h.guests[p.Guest]; g != nil {
+		h.pushLocked(g, Event{Type: "proposal", Proposal: p.ID, Path: p.Path, State: p.State, Reason: p.Reason, Hash: p.NewHash})
+	}
+	h.changed()
+	return p.public()
+}
+
+// writeAtomic replaces abs through a temp file in its folder, keeping an existing file's mode.
+func writeAtomic(abs string, data []byte) error {
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(abs); err == nil {
+		mode = info.Mode().Perm()
+	}
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(abs), ".drawa-edit-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Chmod(mode)
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), abs)
+}
+
+// Pending is the open proposals, oldest first.
+func (h *Host) Pending() []Proposal {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []Proposal
+	for _, p := range h.proposals {
+		if p.State == StatePending || p.State == StateChecking {
+			out = append(out, p.public())
+		}
+	}
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j].Created < out[j-1].Created; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out
+}
+
+/* ---------- checks on a temp copy ---------- */
+
+// runChecks copies the project to a temp folder, applies the edit there, and runs each configured check in the
+// sandbox with the copy mounted where the project is. Then the edit waits for the host.
+// ponytail: the copy is O(project); a copy-on-write clone (reflink, overlayfs) would make big repos cheap.
+func (h *Host) runChecks(p *Proposal, names []string) {
+	results := h.checkCopy(p, names)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if p.State == StateChecking {
+		p.Checks, p.State = results, StatePending
+		h.readyLocked(p)
+	}
+	h.changed()
+}
+
+func (h *Host) checkCopy(p *Proposal, names []string) []CheckResult {
+	fail := func(output string) []CheckResult {
+		var out []CheckResult
+		for _, name := range names {
+			out = append(out, CheckResult{Name: name, Output: output})
+		}
+		return out
+	}
+	if h.runner.Name() == "" {
+		return fail("not run: " + errNoSandbox.Error())
+	}
+	dir, err := os.MkdirTemp("", "drawa-check-*")
+	if err != nil {
+		return fail("not run: " + err.Error())
+	}
+	defer os.RemoveAll(dir)
+	if err := h.copyProject(dir); err != nil {
+		return fail("not run: " + err.Error())
+	}
+	// where approving writes: a link isn't copied, so writing its own name would leave what it points at unchanged
+	target := filepath.Join(dir, filepath.FromSlash(cmp.Or(p.real, p.Path)))
+	err = os.MkdirAll(filepath.Dir(target), 0o755)
+	if err == nil {
+		err = writeCheckFile(target, p.content, 0o644)
+	}
+	if err != nil { // the checks would run on the old code and could pass
+		return fail("not run: couldn't put the edit in the copy: " + err.Error())
+	}
+	ctx := p.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cfg := h.guard.config()
+	var out []CheckResult
+	for _, name := range names {
+		command := cfg.Commands[name]
+		spec, err := runSpecFor(h.Root(), dir, command, cfg)
+		var result RunResult
+		if err == nil {
+			result, err = h.runner.Run(ctx, spec)
+		}
+		check := CheckResult{Name: name, OK: err == nil && result.Code == 0}
+		if err != nil {
+			check.Output = err.Error()
+		} else {
+			check.Output = tail(result.Output, checkOutputTail)
+		}
+		out = append(out, check)
+	}
+	return out
+}
+
+// writeCheckFile writes the edit into the check copy (a variable so a test can make it fail).
+var writeCheckFile = os.WriteFile
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := len(s) - n
+	for cut < len(s) && (s[cut]&0xC0) == 0x80 {
+		cut++
+	}
+	return "…" + s[cut:]
+}
+
+// copyProject copies the project's files (git's list, so ignored build output stays behind) into dir, leaving out
+// what the denylist covers: a check runs the guest's code, so it never gets the host's secrets to read.
+func (h *Host) copyProject(dir string) error {
+	files := h.files()
+	if len(files) > maxCheckFiles {
+		return fmt.Errorf("the project has over %d files, too many to copy for checks", maxCheckFiles)
+	}
+	var total int64
+	for _, rel := range files {
+		if h.guard.Denied(rel, false) {
+			continue
+		}
+		src := filepath.Join(h.Root(), filepath.FromSlash(rel))
+		info, err := os.Lstat(src)
+		if err != nil || !info.Mode().IsRegular() {
+			continue // links and deleted files: a check that needs one fails and says so
+		}
+		if total += info.Size(); total > maxCheckBytes {
+			return errors.New("the project is too big to copy for checks")
+		}
+		dst := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		if err := copyFile(src, dst, info.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}

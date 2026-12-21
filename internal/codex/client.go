@@ -10,6 +10,7 @@ import (
 
 	"drawa/internal/config"
 	"drawa/internal/live"
+	"drawa/internal/share"
 	"drawa/internal/uploads"
 )
 
@@ -284,9 +285,20 @@ func (s *server) interrupt(thread, turn string) error {
 // ("auto" would let Codex decide from the tool's annotations; "approve" means approved.)
 func (s *server) threadConfig() map[string]any {
 	cfg := map[string]any{}
+	servers := map[string]any{}
 	if s.mcp != "" {
-		cfg["mcp_servers"] = map[string]any{"canvas": map[string]any{"url": s.mcp, "default_tools_approval_mode": "prompt",
-			"tools": map[string]any{"canvas_list": map[string]any{"approval_mode": "approve"}, "canvas_read": map[string]any{"approval_mode": "approve"}}}}
+		servers["canvas"] = map[string]any{"url": s.mcp, "default_tools_approval_mode": "prompt",
+			"tools": map[string]any{"canvas_list": map[string]any{"approval_mode": "approve"}, "canvas_read": map[string]any{"approval_mode": "approve"}}}
+	}
+	if s.share != "" { // a guest card: the host's tools, reading them never asking (as Claude's --allowedTools)
+		approve := map[string]any{}
+		for _, name := range share.ReadOnly {
+			approve[name] = map[string]any{"approval_mode": "approve"}
+		}
+		servers["drawa_host"] = map[string]any{"url": s.share, "default_tools_approval_mode": "prompt", "tools": approve}
+	}
+	if len(servers) > 0 {
+		cfg["mcp_servers"] = servers
 	}
 	return cfg
 }

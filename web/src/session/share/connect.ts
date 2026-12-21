@@ -1,0 +1,160 @@
+import { post } from '../../lib/api';
+import { toast } from '../../lib/dom';
+import { onOwner, ownsServer } from '../../lib/tabs';
+import { type InviteCode, ShareTransport } from '../../types/share';
+import { decodeCode } from './codes';
+import {
+  acceptReply,
+  answerInvite,
+  closeGuestPeer,
+  deliver,
+  dropAllPeers,
+  endAllPeers,
+  endPeer,
+  guestPeerOpen,
+  heldElsewhere,
+  offerFor,
+  peerReady,
+  relayToHost,
+} from './rtc';
+import { copyPaste } from './signal';
+import { onFeed, onShareChange, refreshShare, shareState } from './state';
+
+// The two ends of connecting: the host invites (a code out, a reply back), the guest joins (a code in, a reply out).
+// Transports are tried in order: the WebRTC data channel, then the host's tailnet address. Each failure is
+// recorded on the guest's server, so the final error names what was tried and why each one failed.
+
+const CONNECT_WAIT_MS = 120_000; // after the reply code is shown: long enough to send it and have it pasted
+
+/** What the dialog shows for one connection being set up: the code to send, and the box to paste the answer in. */
+export interface CodeView {
+  show: (code: string) => void;
+  ask: () => Promise<string>; // the code pasted back (rejects when the person gives up)
+}
+
+/** Host: invite one guest. Resolves once the guest's reply is in; the channel opens on its own after that. */
+export async function invite(name: string, role: string, view: CodeView) {
+  const made = await post('share', { op: 'invite', name, role });
+  const sdp = await offerFor(made.guest, made.token, {
+    ready: () => void refreshShare(),
+    gone: () => void dropped(made.guest),
+  });
+  const code: InviteCode = {
+    v: 1,
+    kind: 'invite',
+    project: made.project,
+    role,
+    guest: made.guest,
+    token: made.token,
+    tailnet: made.tailnet ?? '',
+    sdp,
+  };
+  const reply = await copyPaste(view.show, view.ask).offer(code);
+  await acceptReply(made.guest, reply.sdp);
+}
+
+let waiting: number | undefined;
+let tried = { webrtc: false, tailnet: false };
+
+/** Guest: join with a pasted invite. Shows the reply code for the host; falls back to the tailnet if WebRTC fails. */
+export async function join(pasted: string, show: (code: string) => void) {
+  const code = await decodeCode('invite', pasted);
+  await post('share', {
+    op: 'join',
+    join: { project: code.project, role: code.role, token: code.token, tailnet: code.tailnet },
+  });
+  tried = { webrtc: false, tailnet: false };
+  const failed = (why: string) => void webrtcFailed(why);
+  const sdp = await answerInvite(code.sdp, code.token, {
+    welcomed: () => {
+      clearTimeout(waiting);
+      void post('share', { op: 'webrtc' }).then(refreshShare, failed);
+    },
+    failed,
+  });
+  await copyPaste(show, () => Promise.reject()).answer({ v: 1, kind: 'reply', guest: code.guest, sdp });
+  clearTimeout(waiting);
+  waiting = window.setTimeout(
+    () => failed('no connection within 2 minutes of showing the reply code'),
+    CONNECT_WAIT_MS,
+  );
+  void refreshShare();
+}
+
+async function webrtcFailed(why: string) {
+  clearTimeout(waiting);
+  if (tried.webrtc || !shareState?.guest) return; // one failure per attempt: a closing channel reports twice
+  tried.webrtc = true;
+  closeGuestPeer();
+  await post('share', { op: 'failed', kind: 'webrtc', why }).catch(() => {});
+  await tryTailnet();
+}
+
+/** Connect over the host's tailnet address (also the panel's Try Tailscale button). */
+export async function tryTailnet() {
+  if (tried.tailnet && shareState?.guest?.transport) return;
+  tried.tailnet = true;
+  if (!shareState?.guest?.tailnet) {
+    await post('share', { op: 'failed', kind: 'tailnet', why: 'the host has no tailnet address' }).catch(() => {});
+  } else {
+    // the server records why the dial failed; the panel shows every failure
+    await post('share', { op: 'tailnet' }).catch(() => {});
+  }
+  await refreshShare();
+  if (!shareState?.guest?.transport) toast('Couldn’t connect to the host: see the Multiplayer panel for what failed.');
+}
+
+/** A WebRTC guest whose channel this page no longer holds: the server stops counting it as connected. */
+const dropped = (guest: string) => post('share', { op: 'dropped', guest }).then(refreshShare, () => {});
+
+// The data channels live in the page that set them up: after a reload (or with that tab closed) they're gone, while
+// both servers still count them. The tab that owns the server sets the record straight once, on its first state,
+// after asking the other tabs: one that took the stream over from the tab holding the channels mustn't drop them.
+let reconciled = false;
+onShareChange(() => {
+  if (reconciled || !shareState || !ownsServer()) return;
+  reconciled = true;
+  void reconcile(shareState);
+});
+
+async function reconcile(state: NonNullable<typeof shareState>) {
+  const elsewhere = await heldElsewhere();
+  if (state.guest?.transport === ShareTransport.WebRTC && !guestPeerOpen() && !elsewhere.guest)
+    void webrtcFailed('this page reloaded, which ends the direct connection: join with a new invite, or use Tailscale');
+  for (const guest of state.host.guests ?? [])
+    if (guest.transport === ShareTransport.WebRTC && !peerReady(guest.id) && !elsewhere.guests.has(guest.id))
+      void dropped(guest.id);
+}
+onOwner(owner => owner && !reconciled && void refreshShare()); // the lock can come after the first state
+
+export async function leave() {
+  clearTimeout(waiting);
+  closeGuestPeer();
+  await post('share', { op: 'leave' });
+  await refreshShare();
+}
+
+// Stopping and kicking end the peers after the server has: each guest is told why down its channel first, so its
+// page says the host ended its access rather than that the connection dropped.
+export async function stopSharing() {
+  await post('share', { op: 'stop' });
+  endAllPeers('The host stopped sharing.');
+  await refreshShare();
+}
+
+export async function kick(guest: string) {
+  await post('share', { op: 'kick', guest });
+  endPeer(guest, 'The host ended your access.');
+  await refreshShare();
+}
+
+// the guest's server asks this page to carry its agents' calls over the data channel (tailnet ones go direct)
+onFeed('relay', line => relayToHost(String(line.id), String(line.tool), line.args ?? {}));
+// the host's server asks this page to pass an event on to a WebRTC guest
+onFeed('deliver', line => deliver(String(line.guest), line.event));
+// a guest that's gone (kicked, or the host stopped) loses its peer too (one still being told why is already off the
+// list: see endPeer)
+onShareChange(() => {
+  const host = shareState?.host;
+  if (!host?.sharing) return dropAllPeers();
+});

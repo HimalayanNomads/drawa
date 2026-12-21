@@ -75,6 +75,14 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 			sendJSON(w, map[string]any{"error": err.Error()}, 400)
 			return
 		}
+		if truthy(body["shared"]) { // a guest card: its agent works on the host's project (see share.go)
+			link := currentLink()
+			if link == nil {
+				sendJSON(w, map[string]any{"error": "This card works on a shared project, and this Drawa isn't joined to its host. Join again from Multiplayer."}, http.StatusConflict)
+				return
+			}
+			link.MarkCard(cid)
+		}
 		var err error
 		if lv, err = live.Start(cid, kindName, sid, str(body["mode"]), model, effort, truthy(body["handover"])); err != nil {
 			if errors.Is(err, live.ErrBackendConflict) {
