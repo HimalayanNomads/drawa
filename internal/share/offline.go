@@ -1,0 +1,342 @@
+package share
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"drawa/internal/procx"
+)
+
+// The guest's side of an offline handoff. The snapshot is unpacked into its own folder under OfflineDir, made a git
+// repository with one commit (the host's files as they were), and a card is bound to that folder: its agent works
+// there with its own tools, needing nothing from the host. Later, connected to the host again, the guest sends
+// what changed since that commit back as proposals, which the host's guard and approval settings handle like any
+// other edit.
+
+// OfflineDir is where offline handoffs are kept (~/.drawa/handoffs); tests point it elsewhere.
+var OfflineDir = func() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".drawa", "handoffs")
+}
+
+var handoffIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+const maxOfflineParts = 512 // 256 MB compressed: far past maxSnapshotBytes, so a host can't fill the disk
+
+// OfflineWork is one offline handoff on the guest's machine (meta.json beside its project folder).
+type OfflineWork struct {
+	ID      string   `json:"id"`
+	Card    string   `json:"card"` // the card bound to the folder
+	Project string   `json:"project"`
+	Dir     string   `json:"dir"`  // the unpacked project
+	Base    string   `json:"base"` // the commit holding the snapshot as received
+	Head    string   `json:"head,omitempty"`
+	Branch  string   `json:"branch,omitempty"`
+	Brief   string   `json:"brief"`
+	Skipped []string `json:"skipped,omitempty"`
+	Created int64    `json:"created"`
+}
+
+var offlineMu sync.Mutex
+
+// TakeOffline fetches an offline handoff's snapshot from the host and unpacks it for card.
+func (l *Link) TakeOffline(ctx context.Context, id, card string) (*OfflineWork, error) {
+	if !handoffIDRe.MatchString(id) {
+		return nil, errors.New("bad handoff id")
+	}
+	var archive bytes.Buffer
+	for part, parts := 1, 1; part <= parts; part++ {
+		answer, failed := l.CallRaw(ctx, "handoff_snapshot", map[string]any{"id": id, "part": part})
+		if failed {
+			return nil, errors.New(answer)
+		}
+		got, total, data, err := ParseSnapshotPart(answer)
+		if err != nil {
+			return nil, err
+		}
+		if got != part || total > maxOfflineParts {
+			return nil, errors.New("the host's snapshot came out of order or too big")
+		}
+		parts = total
+		archive.Write(data)
+	}
+	return unpackOffline(archive.Bytes(), id, card)
+}
+
+func unpackOffline(archive []byte, id, card string) (*OfflineWork, error) {
+	root := filepath.Join(OfflineDir(), id)
+	dir := filepath.Join(root, "project")
+	if _, err := os.Stat(root); err == nil {
+		return nil, errors.New("this handoff was already taken on this machine")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	fail := func(err error) (*OfflineWork, error) {
+		os.RemoveAll(root)
+		return nil, err
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return fail(errors.New("the host's snapshot isn't a gzip archive"))
+	}
+	var info SnapshotInfo
+	var brief, transcript []byte
+	written := int64(0)
+	tr := tar.NewReader(gz)
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fail(fmt.Errorf("the host's snapshot is damaged: %v", err))
+		}
+		if header.Typeflag != tar.TypeReg || header.Size > maxSnapshotFile+1<<20 {
+			continue // only plain files: no links, devices or folders that could point outside
+		}
+		if written += header.Size; written > maxSnapshotBytes+4<<20 {
+			return fail(errors.New("the host's snapshot is too big"))
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, header.Size))
+		if err != nil {
+			return fail(err)
+		}
+		switch name := header.Name; {
+		case name == SnapshotManifest:
+			if json.Unmarshal(data, &info) != nil {
+				return fail(errors.New("the host's snapshot manifest is damaged"))
+			}
+		case name == "brief.md":
+			brief = data
+		case name == "transcript.md":
+			transcript = data
+		case strings.HasPrefix(name, "files/"):
+			rel, ok := safeRel(strings.TrimPrefix(name, "files/"))
+			if !ok {
+				continue
+			}
+			abs := filepath.Join(dir, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
+				return fail(err)
+			}
+			if err := os.WriteFile(abs, data, 0o600); err != nil {
+				return fail(err)
+			}
+		}
+	}
+	if info.Handoff != id {
+		return fail(errors.New("the host's snapshot is for another handoff"))
+	}
+	// the conversation and brief sit where the agent was told to look; .drawa stays out of the commit
+	handoffDir := filepath.Join(dir, ".drawa", "handoff")
+	os.MkdirAll(handoffDir, 0o700)
+	os.WriteFile(filepath.Join(handoffDir, "brief.md"), brief, 0o600)
+	os.WriteFile(filepath.Join(handoffDir, "transcript.md"), transcript, 0o600)
+	os.WriteFile(filepath.Join(dir, ".drawa", ".gitignore"), []byte("*\n"), 0o600)
+	base, err := commitSnapshot(dir, info)
+	if err != nil {
+		return fail(err)
+	}
+	work := &OfflineWork{
+		ID: id, Card: card, Project: cleanName(info.Project), Dir: dir, Base: base, Head: info.Head, Branch: info.Branch,
+		Brief: string(brief), Skipped: info.Skipped, Created: time.Now().Unix(),
+	}
+	if err := saveOffline(work); err != nil {
+		return fail(err)
+	}
+	return work, nil
+}
+
+// safeRel accepts a relative slash path with no "..", no absolute start and nothing git would treat as its own.
+func safeRel(name string) (string, bool) {
+	if name == "" || strings.ContainsAny(name, "\\\x00") || path.IsAbs(name) {
+		return "", false
+	}
+	clean := path.Clean(name)
+	if clean != name || clean == "." || strings.HasPrefix(clean, "../") || clean == ".." {
+		return "", false
+	}
+	for _, part := range strings.Split(clean, "/") {
+		if strings.EqualFold(part, ".git") {
+			return "", false
+		}
+	}
+	return clean, true
+}
+
+func gitIn(dir string, args ...string) (string, error) { return gitEnv(dir, nil, args...) }
+
+func gitEnv(dir string, env []string, args ...string) (string, error) {
+	argv := append([]string{"git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.quotepath=off",
+		"-c", "user.name=Drawa", "-c", "user.email=drawa@localhost"}, args...)
+	result, err := procx.RunLimitIn(dir, gitTimeout*4, 64<<20, "", env, argv...)
+	if err != nil {
+		return "", err
+	}
+	if result.Code != 0 {
+		return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(limitText(result.Stderr, 500)))
+	}
+	return result.Stdout, nil
+}
+
+func commitSnapshot(dir string, info SnapshotInfo) (string, error) {
+	if _, err := exec.LookPath("git"); err != nil {
+		return "", errors.New("git is needed for an offline handoff")
+	}
+	if _, err := gitIn(dir, "init", "-q"); err != nil {
+		return "", err
+	}
+	if _, err := gitIn(dir, "add", "-A"); err != nil {
+		return "", err
+	}
+	message := "Snapshot of " + cleanName(info.Project) + " from the host"
+	if info.Head != "" {
+		message += " (host commit " + limitText(info.Head, 12) + ", uncommitted changes included)"
+	}
+	if _, err := gitIn(dir, "commit", "-q", "--allow-empty", "-m", message); err != nil {
+		return "", err
+	}
+	head, err := gitIn(dir, "rev-parse", "HEAD")
+	return strings.TrimSpace(head), err
+}
+
+func saveOffline(work *OfflineWork) error {
+	raw, _ := json.MarshalIndent(work, "", "  ")
+	return os.WriteFile(filepath.Join(filepath.Dir(work.Dir), "meta.json"), raw, 0o600)
+}
+
+// OfflineWorks lists this machine's offline handoffs, newest first.
+func OfflineWorks() []*OfflineWork {
+	offlineMu.Lock()
+	defer offlineMu.Unlock()
+	entries, _ := os.ReadDir(OfflineDir())
+	var works []*OfflineWork
+	for _, entry := range entries {
+		raw, err := os.ReadFile(filepath.Join(OfflineDir(), entry.Name(), "meta.json"))
+		var work OfflineWork
+		if err != nil || json.Unmarshal(raw, &work) != nil || work.ID != entry.Name() {
+			continue
+		}
+		works = append(works, &work)
+	}
+	for i := 1; i < len(works); i++ {
+		for j := i; j > 0 && works[j].Created > works[j-1].Created; j-- {
+			works[j], works[j-1] = works[j-1], works[j]
+		}
+	}
+	return works
+}
+
+// OfflineCardDir is the folder a card bound to an offline handoff works in ("": not one).
+func OfflineCardDir(card string) string {
+	if card == "" {
+		return ""
+	}
+	for _, work := range OfflineWorks() {
+		if work.Card == card {
+			return work.Dir
+		}
+	}
+	return ""
+}
+
+// OfflineChange is one file the guest changed in an offline handoff, as a proposal for the host.
+type OfflineChange struct {
+	Path     string `json:"path"`
+	BaseHash string `json:"baseHash"` // "" for a new file
+	Diff     string `json:"diff"`
+	Deleted  bool   `json:"deleted,omitempty"` // proposals can't delete: listed for the host to do by hand
+}
+
+// Changes are the files that differ from the snapshot as received, committed or not. A throwaway index lets new
+// files show up without touching the guest's own index.
+func (work *OfflineWork) Changes() ([]OfflineChange, error) {
+	scratch, err := os.CreateTemp("", "drawa-index-")
+	if err != nil {
+		return nil, err
+	}
+	scratch.Close()
+	os.Remove(scratch.Name()) // git makes it; an empty file isn't an index
+	defer os.Remove(scratch.Name())
+	env := append(os.Environ(), "GIT_INDEX_FILE="+scratch.Name())
+	if _, err := gitEnv(work.Dir, env, "add", "-A"); err != nil {
+		return nil, err
+	}
+	out, err := gitEnv(work.Dir, env, "diff", "--cached", "--name-status", "-z", "--no-renames", work.Base)
+	if err != nil {
+		return nil, err
+	}
+	fields := strings.Split(out, "\x00")
+	var changes []OfflineChange
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, rel := fields[i], fields[i+1]
+		change := OfflineChange{Path: rel}
+		if status != "A" {
+			before, err := gitIn(work.Dir, "show", work.Base+":"+rel)
+			if err != nil {
+				return nil, err
+			}
+			change.BaseHash = HashBytes([]byte(before))
+		}
+		if status == "D" {
+			change.Deleted = true
+			changes = append(changes, change)
+			continue
+		}
+		diff, err := gitEnv(work.Dir, env, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", work.Base, "--", rel)
+		if err != nil {
+			return nil, err
+		}
+		at := strings.Index(diff, "\n@@")
+		if at < 0 {
+			continue // a binary or mode-only change: nothing a proposal can carry
+		}
+		from := "a/" + rel
+		if status == "A" {
+			from = "/dev/null"
+		}
+		change.Diff = "--- " + from + "\n+++ b/" + rel + diff[at:]
+		changes = append(changes, change)
+	}
+	return changes, nil
+}
+
+// ReturnOffline sends an offline handoff's changes to the host as proposals, one per file, and returns at once:
+// each proposal waits for the host's decision in the background, and its outcome reaches the page as a guest event.
+func (l *Link) ReturnOffline(work *OfflineWork) (sent []string, deleted []string, err error) {
+	changes, err := work.Changes()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, change := range changes {
+		if change.Deleted {
+			deleted = append(deleted, change.Path)
+			continue
+		}
+		sent = append(sent, change.Path)
+		go func(change OfflineChange) {
+			ctx, cancel := context.WithTimeout(l.ctx, decisionWait+time.Minute)
+			defer cancel()
+			text, failed := l.CallRaw(ctx, "propose_edit", map[string]any{"path": change.Path, "diff": change.Diff, "baseHash": change.BaseHash})
+			if l.feed != nil {
+				l.feed.Push(map[string]any{"type": "offline-return", "id": work.ID, "path": change.Path, "failed": failed, "text": limitText(text, 500)})
+			}
+		}(change)
+	}
+	return sent, deleted, nil
+}

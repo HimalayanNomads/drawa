@@ -258,7 +258,48 @@ function guestLive() {
   else if (guest.tailnet) actions.append(button('Try Tailscale now', '', () => void tryTailnet()));
   if (actions.childElementCount) parts.push(actions);
   if (guest.holding) parts.push(make('p', 'share-hint', 'You hold the host’s work right now.'));
+  if (guest.transport) parts.push(offlineWorks());
   return parts;
+}
+
+interface OfflineWork {
+  id: string;
+  project: string;
+  dir: string;
+  created: number;
+}
+
+/** Offline handoffs taken on this machine: once connected again, their changes go back as proposals. */
+function offlineWorks() {
+  const box = make('div', 'share-offline');
+  void post('share', { op: 'offline-list' })
+    .then(({ works }: { works: OfflineWork[] }) => {
+      if (!works?.length) return;
+      box.append(make('p', 'share-hint', 'Work you took offline:'));
+      for (const work of works) {
+        const row = make('div', 'row share-tools');
+        const send = button('Send changes back', '', async () => {
+          send.disabled = true;
+          try {
+            const { sent, deleted } = await post('share', { op: 'offline-return', id: work.id });
+            const gone = deleted?.length ? ` Delete by hand on the host: ${deleted.join(', ')}.` : '';
+            toast(
+              sent?.length
+                ? `Sent ${sent.length} file${sent.length === 1 ? '' : 's'} to the host for review.${gone}`
+                : `Nothing changed in that copy.${gone}`,
+            );
+          } catch (error) {
+            toast((error as Error).message);
+          } finally {
+            send.disabled = false;
+          }
+        });
+        row.append(make('span', '', `${work.project} · ${ago(work.created)}`), send);
+        box.append(row);
+      }
+    })
+    .catch(() => {});
+  return box;
 }
 
 /* ---------- toolbar and commands ---------- */

@@ -42,6 +42,8 @@ func init() {
 		link := currentLink()
 		return link != nil && link.IsCard(cid)
 	}
+	// a card bound to an offline handoff works in that handoff's copy of the host's project, not this one
+	live.CardDir = share.OfflineCardDir
 	// Auto approval reviews guests' edits with the host's own agent and account, with no tools in an empty folder
 	share.Reviewer, share.CanReview = live.Review, live.CanReview
 }
@@ -81,29 +83,32 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		return
 	}
 	var body struct {
-		Op       string           `json:"op"`
-		Name     string           `json:"name"`
-		Role     string           `json:"role"`
-		Guest    string           `json:"guest"`
-		Guests   []string         `json:"guests"`
-		Proposal string           `json:"proposal"`
-		Approve  bool             `json:"approve"`
-		Markdown string           `json:"markdown"`
-		Token    string           `json:"token"`
-		Tool     string           `json:"tool"`
-		Args     map[string]any   `json:"args"`
-		Join     share.JoinInfo   `json:"join"`
-		ID       string           `json:"id"`
-		Chunks   []share.Chunk    `json:"chunks"`
-		Event    share.Event      `json:"event"`
-		On       bool             `json:"on"`
-		Cid      string           `json:"cid"`
-		Kind     string           `json:"kind"`
-		Why      string           `json:"why"`
-		Mode     string           `json:"mode"`
-		Backend  string           `json:"backend"`
-		As       string           `json:"as"`     // shared: "host" when the page speaks for this Drawa's own host, else its guest link
-		Frames   []map[string]any `json:"frames"` // shared: a batch of frames (internal/share/shared.go)
+		Op         string           `json:"op"`
+		Name       string           `json:"name"`
+		Role       string           `json:"role"`
+		Guest      string           `json:"guest"`
+		Guests     []string         `json:"guests"`
+		Proposal   string           `json:"proposal"`
+		Approve    bool             `json:"approve"`
+		Markdown   string           `json:"markdown"`
+		Brief      string           `json:"brief"`
+		Transcript string           `json:"transcript"`
+		Offline    bool             `json:"offline"`
+		Token      string           `json:"token"`
+		Tool       string           `json:"tool"`
+		Args       map[string]any   `json:"args"`
+		Join       share.JoinInfo   `json:"join"`
+		ID         string           `json:"id"`
+		Chunks     []share.Chunk    `json:"chunks"`
+		Event      share.Event      `json:"event"`
+		On         bool             `json:"on"`
+		Cid        string           `json:"cid"`
+		Kind       string           `json:"kind"`
+		Why        string           `json:"why"`
+		Mode       string           `json:"mode"`
+		Backend    string           `json:"backend"`
+		As         string           `json:"as"`     // shared: "host" when the page speaks for this Drawa's own host, else its guest link
+		Frames     []map[string]any `json:"frames"` // shared: a batch of frames (internal/share/shared.go)
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		sendJSON(w, map[string]any{"error": "bad request"}, 400)
@@ -213,7 +218,10 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		if !needHost() {
 			return
 		}
-		id, err := host.Handoff(body.Guest, body.Markdown)
+		if body.Brief == "" { // a page from before briefs sends one Markdown document
+			body.Brief = body.Markdown
+		}
+		id, err := host.Handoff(body.Guest, share.HandoffDoc{Brief: body.Brief, Transcript: body.Transcript, Offline: body.Offline})
 		if err != nil {
 			fail(409, err)
 			return
@@ -227,7 +235,10 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		args := map[string]any{"id": body.ID}
 		if body.Op == "handback-context" {
 			tool = "handback_context"
-			args["markdown"] = body.Markdown
+			args["brief"], args["transcript"] = body.Brief, body.Transcript
+			if body.Brief == "" {
+				args["brief"] = body.Markdown
+			}
 		}
 		text, failed := link.CallRaw(r.Context(), tool, args)
 		if failed {
@@ -235,6 +246,42 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			return
 		}
 		okay(map[string]any{"markdown": text})
+	case "handoff-offline": // the host is going offline: unpack its snapshot here and bind the card to it
+		if !needLink() {
+			return
+		}
+		if !config.UUIDRe.MatchString(body.Cid) {
+			fail(400, errors.New("bad card id"))
+			return
+		}
+		work, err := link.TakeOffline(r.Context(), body.ID, body.Cid)
+		if err != nil {
+			fail(409, err)
+			return
+		}
+		okay(map[string]any{"dir": work.Dir, "project": work.Project, "skipped": work.Skipped})
+	case "offline-list": // offline handoffs on this machine, to send back
+		okay(map[string]any{"works": share.OfflineWorks()})
+	case "offline-return": // connected to the host again: send an offline handoff's changes as proposals
+		if !needLink() {
+			return
+		}
+		var work *share.OfflineWork
+		for _, candidate := range share.OfflineWorks() {
+			if candidate.ID == body.ID {
+				work = candidate
+			}
+		}
+		if work == nil {
+			fail(404, errors.New("no such offline handoff on this machine"))
+			return
+		}
+		sent, deleted, err := link.ReturnOffline(work)
+		if err != nil {
+			fail(409, err)
+			return
+		}
+		okay(map[string]any{"sent": sent, "deleted": deleted})
 	case "handback":
 		if needHost() {
 			if err := host.Handback(); err != nil {
@@ -408,7 +455,7 @@ func handleShareMCP(w http.ResponseWriter, r *http.Request, cid, token string) {
 		name, _ := params["name"].(string)
 		args, _ := params["arguments"].(map[string]any)
 		text, isError := "This card isn't joined to a host any more.", true
-		if name == "handoff_context" || name == "handback_context" {
+		if name == "handoff_context" || name == "handback_context" || name == "handoff_snapshot" {
 			text = "handoff transfers are available from the Multiplayer interface"
 		} else if link != nil && link.IsCard(cid) {
 			text, isError = link.Call(r.Context(), name, args)

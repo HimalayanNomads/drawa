@@ -17,7 +17,13 @@ type Spec struct {
 	// that host's tools as the MCP server drawa_host, and is kept off local file tools where its CLI allows. It carries
 	// the card's token too, so the same rule applies. "": a normal card.
 	ShareURL string
+	// Dir: the folder the card's agent works in when it isn't the project's (an offline handoff's copy of a host's
+	// project, see internal/share/offline.go). "": the project folder.
+	Dir string
 }
+
+// CardDir names the folder a card works in when it isn't the project's (nil or "": the project's).
+var CardDir func(cid string) string
 
 // ShareCard reports whether a card works on a host's project (multiplayer's guest side sets it; nil: never).
 var ShareCard func(cid string) bool

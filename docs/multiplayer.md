@@ -2,7 +2,7 @@
 
 Multiplayer lets teammates' coding agents (Claude Code or Codex, each on its own machine and its own account) work on **your** project through your Drawa. Nothing is synced and no cloud server holds code: every file read, search, git query, edit and command runs on your machine, through one guard, so guests always see your live files. Edits wait for your approval.
 
-It also covers **handoff**: when your agent hits its usage limit (the 5-hour window, say), Drawa offers the work to a connected teammate. Their agent receives the conversation as a Markdown message and carries on against your live files.
+It also covers **handoff**: when your agent hits its usage limit (the 5-hour window, say), Drawa offers the work to a connected teammate. Their agent starts from a short brief (the task, your own messages, where the work stopped, what changed) and reads the rest of the conversation in pages only if it needs it, then carries on against your live files. If you're about to go offline, an **offline handoff** gives them a copy of the files they may read instead, and their changes come back later as ordinary proposals.
 
 The person sharing is the **host**; everyone who joins is a **guest**.
 
@@ -69,10 +69,11 @@ sequenceDiagram
   HS->>GP: file_changed to every guest that may read it
   Note over H,HS: later, the host's agent hits its usage limit
   H->>HP: Review and send the handoff
-  HP->>HS: send the reviewed Markdown conversation
+  HP->>HS: send the reviewed brief and the whole conversation
   HS->>GP: takeover
-  GP->>GS: fetch the handoff Markdown
-  GP->>GA: new shared card with the conversation as its first message
+  GP->>GS: fetch the brief (plus the changed files the guest's role can see)
+  GP->>GA: new shared card with the brief as its first message
+  GA->>HS: get_transcript {page}, only when the brief isn't enough
 ```
 
 ## Transports
@@ -157,10 +158,11 @@ The reviewer gets the guest's diff on stdin between two lines holding a random b
 
 - **When:** a card's agent reports a usage-limit rejection (Claude Code or Codex) and the card has no fallback agent of its own to switch to, or the card is past 90% of its 5-hour window while a turn runs (offered once per window). You only see the offer while sharing with at least one connected guest.
 - **Start a handoff** from the session header, its right-click menu, or a guest's row in Multiplayer. The header and menu also work when the session is pinned in the sidebar. **Fallback · Hand off to a guest** offers a teammate handoff at the model's limit.
-- **Conversation:** Drawa uses the saved user and assistant turns to draft Markdown, including earlier provider sessions on the card. Review, edit, or download it before sharing. It keeps the latest turns when the conversation exceeds 96 KiB. The receiving card gets the Markdown as its first message.
+- **Brief and conversation:** Drawa builds two things from the saved user and assistant turns (earlier provider sessions on the card included). The **brief**, at most 16 KiB and usually 1 to 3, is what the receiving agent gets as its first message: the task, your latest request, where the work stopped (the last reply, cut at 2,000 characters), and your earlier messages, oldest first. The host adds a list of uncommitted changed files with line counts, filtered to what the guest's role can see: names, never contents. The **conversation** (at most 1 MiB, newest turns kept) stays on the host. The agent reads it in pages of about 24 KiB with the `get_transcript` tool, only for detail the brief leaves out, so nothing is lost and nothing is paid for until needed. You review and edit the brief before sending.
 - **Who takes over:** the first connected guest in the panel's order is suggested. The host can choose another guest before sending. The guest confirms unless they have enabled automatic takeover.
-- **Hand back:** taking the work back lets the guest review and send their transcript within three minutes. The host reviews it before forwarding it to their own agent.
-- **Transport:** the takeover event carries an ID. Only the selected guest can fetch the active document, through the same authenticated connection used for project tools. The active document stays in memory and Markdown text is omitted from the audit log.
+- **Hand back:** taking the work back lets the guest review and send a brief and their conversation within three minutes. The brief goes to the host's review dialog. The conversation is saved as `.drawa/handoff/handback-<id>.md` (guests can't read `.drawa`), and the prompt to the host's agent points to it instead of pasting it.
+- **Offline handoff:** tick *I'm going offline* in the handoff dialog. The host packs a snapshot of the files the guest's role may read: tracked and untracked files git doesn't ignore, never a denied file, symlink or `.git` history, at most 8 MB a file and 128 MB in all. The guest always confirms (automatic takeover doesn't apply), and their Drawa unpacks it under `~/.drawa/handoffs/<id>/project` as a git repository with one commit. A new card works in that folder with the agent's own tools and needs nothing from the host. The brief is its first message, and the conversation is `.drawa/handoff/transcript.md` in that folder. When both are connected again (a new invite), **Send changes back** in the guest's Multiplayer panel proposes every changed or new file against the snapshot's version. Each one goes through the guard, the base-hash check and the guest's approval setting like any edit. A file you changed meanwhile comes back stale and needs redoing, and deletions are listed for you to make by hand.
+- **Transport:** the takeover event carries an ID. Only the selected guest can fetch the brief, the conversation pages and the snapshot, through the same authenticated connection used for project tools, and only while they hold the work. The guest's agent can call `get_transcript` but not the page's own calls (brief, snapshot, handback). These stay in memory on the host, and their text is left out of the audit log.
 
 ## Security and threat model
 

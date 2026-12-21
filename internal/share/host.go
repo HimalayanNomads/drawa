@@ -70,6 +70,7 @@ type Event struct {
 	State    string `json:"state,omitempty"`
 	Reason   string `json:"reason,omitempty"`
 	Handoff  string `json:"handoff,omitempty"` // identifies the conversation being transferred
+	Offline  bool   `json:"offline,omitempty"` // takeover: the host is going offline, so the guest gets a snapshot
 
 	Win   string `json:"win,omitempty"` // a shared window's id
 	N     int    `json:"n,omitempty"`   // its update number
@@ -485,8 +486,8 @@ func (h *Host) Call(ctx context.Context, token, tool string, args map[string]any
 	if tool == "shared" {
 		bucket, perMinute, entry.Args = guest.ID+"/shared", sharedPerMinute, nil
 	}
-	if tool == "handback_context" {
-		entry.Args = nil // conversation text is private
+	if tool == "handback_context" || tool == "handoff_snapshot" {
+		entry.Args = nil // conversation text is private; a snapshot part is noise
 	}
 	fail := func(err error) {
 		entry.Result = err.Error()

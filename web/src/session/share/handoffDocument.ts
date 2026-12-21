@@ -4,7 +4,8 @@ import { hideHandover } from '../card/handoverPolicy';
 import { sessionPath } from '../card/history';
 import { bubbleText } from '../card/turns';
 
-export const HANDOFF_BYTES = 96 * 1024;
+export const HANDOFF_BYTES = 16 * 1024; // the brief, which goes in the receiving agent's first message
+const TRANSCRIPT_BYTES = 1024 * 1024; // the whole conversation, read in pages only when needed
 const encoder = new TextEncoder();
 export const handoffSize = (markdown: string) => encoder.encode(markdown).length;
 export const takeoverHeading = '# Continue on the shared project';
@@ -46,8 +47,21 @@ function visibleTurns(session: Session) {
   });
 }
 
-export async function handoffDocument(session?: Session, returning = false) {
-  if (!session) return '# Task\n\nDescribe the work to continue.';
+/** What a handoff sends: a short brief the receiving agent starts from, and the whole conversation, which stays on
+ *  the host (or, offline, in the guest's copy) for the agent to read only when the brief leaves something out. */
+export interface HandoffParts {
+  brief: string;
+  transcript: string;
+}
+
+const BRIEF_MESSAGE = 1500; // characters of one user message in the brief; the transcript has the rest
+const BRIEF_STOPPED = 2000; // characters of the last reply, where the work stopped
+const BRIEF_BYTES = 12 * 1024;
+
+const cut = (text: string, most: number) =>
+  text.length > most ? `${text.slice(0, most).trimEnd()} … _(cut: the full text is in the conversation)_` : text;
+
+async function conversation(session: Session) {
   const saved = await savedTurns(session).catch(() => undefined);
   const visible = visibleTurns(session);
   const turns = saved?.length ? [...saved] : visible;
@@ -61,33 +75,57 @@ export async function handoffDocument(session?: Session, returning = false) {
         turns.push(...visible.slice(lastUser));
     }
   }
-  const header = returning ? '# Progress on the shared project' : '# Task';
-  const title = (session.title || 'Continue the current task').replace(/\s+/g, ' ').slice(0, 300);
-  const intro = `${header}\n\n${title}\n\n## Conversation\n\n`;
-  const omitted = '_Earlier turns omitted to fit this handoff._\n\n';
-  let remaining = HANDOFF_BYTES - handoffSize(intro + omitted) - 1;
-  const sections = [];
-  let trimmed = false;
-  for (const { role, text } of turns.reverse()) {
-    if (!text.trim() || (returning && text.startsWith(takeoverHeading))) continue;
-    const heading = role === 'user' ? '### User' : '### Assistant';
-    const section = `${heading}\n\n${text.trim()}\n\n`;
+  return turns.filter(turn => turn.text.trim() && !turn.text.startsWith(takeoverHeading));
+}
+
+/** The whole conversation as Markdown, newest turns kept when it's over the limit. */
+function transcriptOf(turns: { role: string; text: string }[]) {
+  let remaining = TRANSCRIPT_BYTES;
+  const sections: string[] = [];
+  for (const { role, text } of [...turns].reverse()) {
+    const section = `${role === 'user' ? '### User' : '### Assistant'}\n\n${text.trim()}\n\n`;
     const size = handoffSize(section);
     if (size > remaining) {
-      trimmed = true;
-      if (!sections.length) {
-        const bytes = encoder.encode(text);
-        const last = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes.slice(-Math.max(1, remaining - 64)));
-        sections.push(`${heading}\n\n_Earlier text omitted._\n\n${last}`);
-      }
+      sections.push('_Earlier turns omitted._\n\n');
       break;
     }
     sections.push(section);
     remaining -= size;
   }
-  return (
-    intro +
-    (trimmed ? omitted : '') +
-    (sections.reverse().join('') || '_No conversation is available yet._')
-  ).trim();
+  return sections.reverse().join('').trim();
+}
+
+/** The brief: the task, every user message (they carry the rules), and where the work stopped. */
+function briefOf(title: string, turns: { role: string; text: string }[], returning: boolean) {
+  const asks = turns.filter(turn => turn.role === 'user').map(turn => turn.text.trim());
+  const latest = asks.at(-1);
+  const stopped = turns.findLast(turn => turn.role === 'assistant')?.text.trim();
+  const head = [returning ? '# Progress on the shared project' : '# Task', title];
+  if (latest) head.push('## Latest request', cut(latest, BRIEF_MESSAGE * 2));
+  if (stopped) head.push('## Where it stopped', cut(stopped, BRIEF_STOPPED));
+  let brief = head.join('\n\n');
+  const earlier = asks.slice(0, -1);
+  if (earlier.length) {
+    // oldest first; when they don't all fit, the newest ones stay and the count of the rest says where they are
+    const lines: string[] = [];
+    let room = BRIEF_BYTES - handoffSize(brief) - 200;
+    for (let i = earlier.length - 1; i >= 0; i--) {
+      const line = `${i + 1}. ${cut(earlier[i], BRIEF_MESSAGE).replace(/\n+/g, ' ')}`;
+      if (handoffSize(line) + 1 > room) {
+        lines.push(`_${i + 1} earlier message${i ? 's are' : ' is'} in the conversation._`);
+        break;
+      }
+      lines.push(line);
+      room -= handoffSize(line) + 1;
+    }
+    brief += `\n\n## The user’s earlier messages\n\n${lines.reverse().join('\n')}`;
+  }
+  return brief;
+}
+
+export async function handoffDocument(session?: Session, returning = false): Promise<HandoffParts> {
+  if (!session) return { brief: '# Task\n\nDescribe the work to continue.', transcript: '' };
+  const turns = await conversation(session);
+  const title = (session.title || 'Continue the current task').replace(/\s+/g, ' ').slice(0, 300);
+  return { brief: briefOf(title, turns, returning), transcript: transcriptOf(turns) };
 }

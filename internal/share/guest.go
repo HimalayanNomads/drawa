@@ -282,7 +282,8 @@ func (l *Link) Event(event Event) {
 	l.mu.Unlock()
 	switch event.Type {
 	case "takeover":
-		l.feed.Push(map[string]any{"type": "takeover", "id": event.Handoff, "auto": auto, "project": l.Project})
+		// an offline handoff copies the host's files onto this machine: the guest always says yes to that themselves
+		l.feed.Push(map[string]any{"type": "takeover", "id": event.Handoff, "auto": auto && !event.Offline, "offline": event.Offline, "project": l.Project})
 	case "release":
 		l.feed.Push(map[string]any{"type": "release", "id": event.Handoff, "reason": cleanItem(event.Reason)})
 	case "kicked":

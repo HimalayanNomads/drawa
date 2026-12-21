@@ -72,10 +72,10 @@ function reviewMarkdown(
   const input = make('textarea', 'share-code');
   input.rows = 16;
   input.value = document;
-  input.setAttribute('aria-label', 'Handoff Markdown');
+  input.setAttribute('aria-label', 'Handoff brief');
   const sendButton = button(label, 'primary', async () => {
-    if (!input.value.trim()) return toast('Enter the Markdown for this handoff.');
-    if (handoffSize(input.value) > HANDOFF_BYTES) return toast('Shorten this handoff to 96 KiB or less.');
+    if (!input.value.trim()) return toast('Enter the brief for this handoff.');
+    if (handoffSize(input.value) > HANDOFF_BYTES) return toast('Shorten this brief to 16 KiB or less.');
     sendButton.disabled = true;
     try {
       await submit(input.value.trim());
@@ -102,23 +102,38 @@ export async function handOff(session?: Session, guest?: ShareGuest, until = 0) 
   const available = connectedGuests();
   if (!available.length) return toast('Connect a guest in Multiplayer before handing off.');
   dismiss();
-  const document = await handoffDocument(session);
+  const { brief, transcript } = await handoffDocument(session);
   const select = make('select');
   select.setAttribute('aria-label', 'Send handoff to');
   for (const member of available) select.append(Object.assign(make('option', '', member.name), { value: member.id }));
   select.value = guest?.id ?? available[0].id;
+  const offline = make('input');
+  offline.type = 'checkbox';
+  const offlineRow = make('label', 'share-check-row');
+  offlineRow.append(
+    offline,
+    'I’m going offline: give the guest a copy of the files their role can read (never denied files or git history), to work on without me',
+  );
+  const fields = make('div');
+  fields.append(select, offlineRow);
   reviewMarkdown(
     'Hand off conversation',
-    'Review the Markdown below. The selected guest receives it as the first message on a shared card.',
-    document,
+    'Review the brief below: the guest’s agent starts from it. The whole conversation goes with it, for the agent to read only when the brief leaves something out.',
+    brief,
     'Hand off',
-    async markdown => {
-      const { id } = await post('share', { op: 'handoff', guest: select.value, markdown });
+    async edited => {
+      const { id } = await post('share', {
+        op: 'handoff',
+        guest: select.value,
+        brief: edited,
+        transcript,
+        offline: offline.checked,
+      });
       limited = { id, session, until: until || session?.limitedUntil || session?.usageResetAt || 0 };
       toast(`Handoff sent to ${select.selectedOptions[0]?.textContent || 'the guest'}.`);
       await refreshShare();
     },
-    select,
+    fields,
   );
   enhance(select);
 }
@@ -206,10 +221,11 @@ export async function hostCard() {
   return session;
 }
 
-async function takeOver(id: string) {
+async function takeOver(id: string, offline = false) {
   try {
     const { markdown } = await post('share', { op: 'handoff-context', id });
     if (incoming !== id) return;
+    if (offline) return void (await takeOffline(id, markdown));
     const session = await hostCard();
     if (incoming !== id) return;
     holding = session;
@@ -224,17 +240,43 @@ ${markdown}`;
   }
 }
 
+/** The host is going offline: unpack its snapshot on this machine and start a card that works in that copy. */
+async function takeOffline(id: string, brief: string) {
+  const project = shareState?.guest?.project ?? 'host';
+  const session = newSession();
+  const { dir, skipped } = await post('share', { op: 'handoff-offline', id, cid: session.cid });
+  session.title = `${project} (offline copy)`;
+  session.log
+    .querySelector('.empty > p')
+    ?.replaceChildren(
+      `${who(session.backend)} works in a copy of ${project} on this machine, so the host can go offline. Send the changes back from Multiplayer once you’re connected again.`,
+    );
+  renderCard(session);
+  focus(session);
+  const left =
+    Array.isArray(skipped) && skipped.length ? `\n\nLeft out of the copy for size: ${skipped.join(', ')}.` : '';
+  const prompt = `${takeoverHeading}
+
+The host handed this work over and may be offline. You are in a local copy of their project at ${dir} (one git commit holds it as received). Work here with your own tools. Don't push anywhere: when you're done, the user sends the changes back to the host for review.${left}
+
+${brief}`;
+  if (!(await send(session, prompt))) session.ta.value = prompt;
+}
+
 onFeed('takeover', line => {
   incomingOffer?.remove();
   const id = String(line.id ?? '');
   if (!id || incoming === id) return;
   incoming = id;
-  if (line.auto) return void takeOver(id);
+  const offline = line.offline === true;
+  if (line.auto && !offline) return void takeOver(id);
   const asking = notice(
-    `${line.project || 'The host'} shared a conversation for you to continue.`,
+    offline
+      ? `${line.project || 'The host'} is going offline and handed you their work, with a copy of the files you can read.`
+      : `${line.project || 'The host'} shared a conversation for you to continue.`,
     button('Take it over', 'primary', () => {
       asking.remove();
-      void takeOver(id);
+      void takeOver(id, offline);
     }),
     button('Decline', '', () => asking.remove()),
   );
@@ -251,14 +293,14 @@ onFeed('release', line => {
   const asking = notice(
     'The host is ready to take the work back.',
     button('Share progress', 'primary', async () => {
-      const document = await handoffDocument(session, true);
+      const { brief, transcript } = await handoffDocument(session, true);
       reviewMarkdown(
         'Return the conversation',
-        'Review the conversation before sharing it with the host.',
-        document,
+        'Review the brief before sharing it with the host. The whole conversation goes with it, for their agent to read only if needed.',
+        brief,
         'Send to host',
-        async markdown => {
-          await post('share', { op: 'handback-context', id: line.id, markdown });
+        async edited => {
+          await post('share', { op: 'handback-context', id: line.id, brief: edited, transcript });
           asking.remove();
           toast('Progress sent to the host.');
         },
@@ -275,16 +317,19 @@ onFeed('handback', line => {
     button('Review progress', 'primary', () => {
       reviewMarkdown(
         'Review returned progress',
-        'Review this conversation from your guest before sending it to your agent.',
+        'Review this brief from your guest before sending it to your agent.',
         String(line.markdown),
         'Send to my agent',
         async markdown => {
           const target = session?.card.isConnected ? session : newSession();
           focus(target);
+          const rest = line.transcript
+            ? `\n\nThe guest’s whole conversation is in ${line.transcript}. Read it only for detail the brief leaves out.`
+            : '';
           if (
             !(await send(
               target,
-              `Continue the original task using the guest’s progress below. Verify the current checkout and pending edits before proceeding.
+              `Continue the original task using the guest’s progress below. Verify the current checkout and pending edits before proceeding.${rest}
 
 ${markdown}`,
             ))

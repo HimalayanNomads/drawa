@@ -78,10 +78,15 @@ var (
 			}, "path", "diff", "baseHash"),
 		},
 		{
+			"name":        "get_transcript",
+			"description": "When the host handed you their work: read the full earlier conversation, one page at a time. Your first message has the brief and the page count; read pages only for detail it leaves out.",
+			"inputSchema": object(map[string]any{"page": describe("integer", "The page to read, from 1; the last page is the latest")}),
+		},
+		{
 			"name":        "run_named_command",
 			"description": "Run one of the commands the host defined by name (such as test, lint or build) on the host, sandboxed. Returns its exit code and output.",
 			"inputSchema": object(map[string]any{"name": describe("string", "The command's name")}, "name"),
 		},
 	}
-	ReadOnly = []string{"read_file", "list_dir", "grep", "git_status", "git_diff"}
+	ReadOnly = []string{"read_file", "list_dir", "grep", "git_status", "git_diff", "get_transcript"}
 )

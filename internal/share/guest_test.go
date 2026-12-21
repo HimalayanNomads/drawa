@@ -182,12 +182,12 @@ func TestReloadedPageDropsWebRTC(t *testing.T) {
 
 func checkHandoffTransport(t *testing.T, h *Host, guest string, link *Link) {
 	t.Helper()
-	document := "# Continue\n\n" + strings.Repeat("Preserve existing URLs and verify the redirect.\n", 1500)
-	id, err := h.Handoff(guest, document)
+	brief := "# Continue\n\n" + strings.Repeat("Preserve existing URLs and verify the redirect.\n", 300)
+	id, err := h.Handoff(guest, HandoffDoc{Brief: brief, Transcript: strings.Repeat("### User\n\nhi\n\n", 5000)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, failed := link.CallRaw(context.Background(), "handoff_context", map[string]any{"id": id}); failed || got != document {
-		t.Fatalf("context transfer failed: %v, got %d bytes, want %d", failed, len(got), len(document))
+	if got, failed := link.CallRaw(context.Background(), "handoff_context", map[string]any{"id": id}); failed || !strings.HasPrefix(got, brief) {
+		t.Fatalf("context transfer failed: %v, got %d bytes, want the %d-byte brief first", failed, len(got), len(brief))
 	}
 }
