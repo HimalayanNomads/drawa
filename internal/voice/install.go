@@ -441,6 +441,7 @@ func Remove() error {
 	if Dir == "" || filepath.Base(Dir) != "voices" {
 		return errors.New("not removing an unexpected folder")
 	}
+	StopPiper()
 	return os.RemoveAll(Dir)
 }
 

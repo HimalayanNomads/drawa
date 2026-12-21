@@ -1,0 +1,99 @@
+// Reading a card's reply aloud while it's written, the way a live voice model talks: each sentence is spoken as
+// soon as it's complete, not after the whole reply. Voice mode starts a reading for each turn (beginReply); with
+// Settings › Voice › Read replies aloud on "always", the focused card's replies are read after typed messages too.
+// Text that streams while a reading is quiet (you talked over it, or pressed Esc) is passed over, not saved for later.
+import { command } from '../../lib/keys';
+import { prefs } from '../../lib/prefs';
+import { lastSentenceEnd, speakable } from '../../lib/speakable';
+import { hush, type Speaker, speaker, speaking } from '../../lib/speech';
+import { type Session, SessionStopReason } from '../../types/session';
+import { onStop } from '../card/notify';
+import { cur } from '../card/session';
+import { onReplyText } from '../stream/stream';
+import { voiceModeOf } from './voicemode';
+
+const MAX_SPOKEN = 1500; // about a minute and a half: past that it's quicker to read the screen
+
+interface Reading {
+  said: Map<Element, number>; // how much of each text block's speakable text has been taken
+  total: number;
+  quiet: boolean;
+  capped: boolean;
+  voice?: Speaker;
+  onStart?: () => void;
+  finishing?: Promise<void>;
+}
+const readings = new Map<Session, Reading>();
+
+/** Start reading this card's reply as it streams; `onStart` runs when it first makes a sound. */
+export function beginReply(S: Session, onStart?: () => void) {
+  const prior = readings.get(S);
+  prior?.voice?.stop();
+  // blocks a reading you talked over already started on are passed over: their rest stays on screen
+  const said = new Map([...(prior?.said.keys() ?? [])].map(block => [block, Number.POSITIVE_INFINITY]));
+  const reading: Reading = { said, total: 0, quiet: false, capped: false, onStart };
+  readings.set(S, reading);
+  return reading;
+}
+
+/** Stop reading this reply aloud; the rest of it streams on screen only. */
+export function quietReply(S: Session) {
+  const reading = readings.get(S);
+  if (!reading) return;
+  reading.quiet = true;
+  reading.voice?.stop();
+}
+
+/** Nothing more is coming for this reply: resolves once what was taken has been said (at once if nothing was). */
+export function finishReply(S: Session): Promise<void> {
+  const reading = readings.get(S);
+  if (!reading) return Promise.resolve();
+  reading.finishing ??= (reading.voice?.finish() ?? Promise.resolve()).then(() => {
+    if (readings.get(S) === reading) readings.delete(S);
+  });
+  return reading.finishing;
+}
+
+/** Did this reply say anything aloud yet? */
+export const spokeReply = (S: Session) => !!readings.get(S)?.voice;
+
+/** A reply read aloud without voice mode: the focused card's, when you've asked for that in Settings. */
+const readsTyped = (S: Session) => prefs().readAloud === 'always' && S === cur && !voiceModeOf(S);
+
+onReplyText((S, block, markdown, done) => {
+  const reading = readings.get(S) ?? (readsTyped(S) ? beginReply(S) : undefined);
+  if (!reading || reading.finishing) return;
+  const text = speakable(markdown, done),
+    from = reading.said.get(block) ?? 0,
+    upTo = done ? text.length : lastSentenceEnd(text, from);
+  if (upTo <= from) return;
+  reading.said.set(block, upTo);
+  if (reading.quiet || reading.capped || reading.voice?.stopped) return;
+  let piece = text.slice(from, upTo);
+  if (reading.total + piece.length > MAX_SPOKEN) {
+    const room = piece.slice(0, Math.max(0, MAX_SPOKEN - reading.total)),
+      cut = lastSentenceEnd(`${room} `, 0);
+    piece = `${room.slice(0, cut)} The rest is on screen.`;
+    reading.capped = true;
+  }
+  reading.total += piece.length;
+  reading.voice ??= speaker(reading.onStart);
+  reading.voice.add(piece);
+});
+
+// a reading that voice mode didn't start ends with its turn (voice mode finishes its own, to listen after it)
+onStop((S, reason) => {
+  if (reason === SessionStopReason.Done && !voiceModeOf(S)) void finishReply(S);
+});
+
+command({
+  label: 'Stop reading the reply aloud',
+  group: 'Message box',
+  keys: ['Escape'],
+  anywhere: true,
+  when: () => speaking() && !(cur && voiceModeOf(cur)),
+  key: () => {
+    hush();
+    return false; // Esc still does what it does where you are (leaves the message box)
+  },
+});

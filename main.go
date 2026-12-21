@@ -244,6 +244,7 @@ func restartOnChange() {
 		server.StopRemoteHost()
 		live.KillAll() // exec would orphan them; the page resumes each session on its next message
 		term.CloseAll()
+		voice.StopPiper() // the kept Piper process, which nothing would stop after a restart
 		exe, err := filepath.Abs(binPath)
 		if err != nil {
 			continue
@@ -369,6 +370,7 @@ func main() {
 		server.StopRemoteHost()
 		live.KillAll()
 		term.CloseAll()
+		voice.StopPiper() // the kept Piper process, which nothing would stop after a restart
 		os.Exit(130)
 	}()
 	go live.Reap()

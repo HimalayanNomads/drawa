@@ -56,9 +56,6 @@ export async function hear(options: HearOptions): Promise<Hearing | null> {
 /* ---------- speaking ---------- */
 
 const VOICE_KEY = 'drawa:voice:name'; // the browser voice you picked, kept in this browser
-let playing: HTMLAudioElement | undefined,
-  stopSpeaking: (() => void) | undefined,
-  turn = 0; // bumped by every speak() and hush(): a reply still loading when you hushed it stays quiet
 
 /** The browser's voices, once it has loaded them (Chrome loads them after the page). */
 export function browserVoices(): Promise<SpeechSynthesisVoice[]> {
@@ -88,68 +85,137 @@ async function pickVoice() {
   );
 }
 
-/** Read text aloud with the browser. Sentences go one at a time: Chrome cuts off one long utterance after ~15s. */
-async function sayInBrowser(text: string, mine: number) {
+/** One utterance with the browser's voice; resolves when it ends or is cancelled. */
+async function sayInBrowser(text: string) {
   if (!('speechSynthesis' in window)) return;
-  const voice = await pickVoice(),
-    sentences = text.match(/[^.!?]+[.!?]*\s*/g) ?? [text];
-  if (mine !== turn) return;
-  speechSynthesis.cancel();
+  const voice = await pickVoice();
   await new Promise<void>(resolve => {
-    stopSpeaking = resolve;
-    sentences.forEach((sentence, index) => {
-      const utterance = new SpeechSynthesisUtterance(sentence.trim());
-      if (voice) utterance.voice = voice;
-      utterance.lang = voice?.lang ?? language();
-      if (index === sentences.length - 1) {
-        utterance.onend = () => resolve();
-        utterance.onerror = () => resolve();
-      }
-      speechSynthesis.speak(utterance);
-    });
+    const utterance = new SpeechSynthesisUtterance(text);
+    if (voice) utterance.voice = voice;
+    utterance.lang = voice?.lang ?? language();
+    utterance.onend = utterance.onerror = () => resolve();
+    speechSynthesis.speak(utterance);
   });
 }
 
-/** Read text aloud with Piper on the server; false when it couldn't (the browser reads it instead). */
-async function sayLocally(text: string, mine: number): Promise<boolean> {
+/** Piper's WAV for one piece of text, from the server; null when it couldn't (the browser reads it instead). */
+async function synthesize(text: string): Promise<Blob | null> {
   const response = await fetch('/api/speak', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text }),
   }).catch(() => null);
-  if (!response?.ok) return false;
-  const blob = await response.blob();
-  if (mine !== turn) return true;
-  const url = URL.createObjectURL(blob);
-  playing = new Audio(url);
-  const audio = playing;
-  await new Promise<void>(resolve => {
-    stopSpeaking = resolve;
-    audio.onended = audio.onerror = () => resolve();
+  return response?.ok ? response.blob() : null;
+}
+
+/** Play a WAV; resolves when it ends or is stopped. */
+function play(wav: Blob, onAudio: (audio: HTMLAudioElement) => void) {
+  const url = URL.createObjectURL(wav),
+    audio = new Audio(url);
+  onAudio(audio);
+  return new Promise<void>(resolve => {
+    audio.onended = audio.onerror = audio.onpause = () => resolve();
     audio.play().catch(() => resolve());
+  }).finally(() => URL.revokeObjectURL(url));
+}
+
+/** A voice that reads text as it arrives, the way a live voice model talks: add() a sentence or more as soon as
+ *  it's written and it's spoken in turn; finish() says nothing more is coming and resolves once it's all been said;
+ *  stop() goes quiet at once. With Piper, the next sentence is made while this one plays, so there's no gap. */
+export interface Speaker {
+  add(text: string): void;
+  finish(): Promise<void>;
+  stop(): void;
+  stopped: boolean;
+}
+
+const SENTENCE = /[^.!?;:\n]+(?:[.!?;:]+|\n|$)\s*/g;
+const speakers = new Set<Speaker>();
+
+/** A new Speaker; `onStart` runs when it first makes a sound. */
+export function speaker(onStart?: () => void): Speaker {
+  const queue: string[] = [];
+  let ended = false,
+    running = false,
+    started = false,
+    audio: HTMLAudioElement | undefined,
+    next: { text: string; wav: Promise<Blob | null> } | undefined, // Piper's audio for queue[0], made while the one before plays
+    done: () => void = () => {};
+  const finished = new Promise<void>(resolve => {
+    done = resolve;
   });
-  URL.revokeObjectURL(url);
-  return true;
+  const local = (async () => prefs().voiceOutput !== VoiceEngine.Browser && (await localVoices()).speak)();
+  const self: Speaker = {
+    stopped: false,
+    add(text) {
+      if (self.stopped) return;
+      // short pieces join the one before, so the voice isn't chopped into words
+      for (const sentence of text.match(SENTENCE) ?? []) {
+        const clean = sentence.trim();
+        if (!clean) continue;
+        const last = queue.length - 1;
+        if (last >= 0 && queue[last].length + clean.length < 60) queue[last] += ` ${clean}`;
+        else queue.push(clean);
+      }
+      void pump();
+    },
+    finish() {
+      ended = true;
+      void pump();
+      return finished;
+    },
+    stop() {
+      self.stopped = true;
+      queue.length = 0;
+      audio?.pause();
+      if ('speechSynthesis' in window) speechSynthesis.cancel();
+      speakers.delete(self);
+      done();
+    },
+  };
+  speakers.add(self);
+  const pump = async () => {
+    if (running) return;
+    running = true;
+    const useLocal = await local;
+    while (!self.stopped && queue.length) {
+      const text = queue.shift()!,
+        // the prefetch counts only if that piece wasn't added to since (add() joins short pieces onto the last)
+        made = useLocal ? (next?.text === text ? next.wav : synthesize(text)) : null;
+      next = useLocal && queue.length ? { text: queue[0], wav: synthesize(queue[0]) } : undefined;
+      if (!started) {
+        started = true;
+        onStart?.();
+      }
+      const wav = made && (await made);
+      if (self.stopped) break;
+      if (wav) await play(wav, playing => (audio = playing));
+      else await sayInBrowser(text);
+    }
+    running = false;
+    if (self.stopped || (ended && !queue.length)) {
+      speakers.delete(self);
+      done();
+    }
+  };
+  return self;
 }
 
 /** Read text aloud, resolving when it's done or hush() stops it. */
-export async function speak(text: string): Promise<void> {
+export function speak(text: string): Promise<void> {
   hush();
-  const mine = turn;
-  if (!text.trim()) return;
-  const engine = prefs().voiceOutput;
-  if (engine !== VoiceEngine.Browser && (await localVoices()).speak && (await sayLocally(text, mine))) return;
-  if (mine === turn) await sayInBrowser(text, mine);
+  const voice = speaker();
+  voice.add(text);
+  return voice.finish();
 }
 
-/** Stop reading aloud. */
+/** Is anything being read aloud? */
+export const speaking = () => speakers.size > 0;
+
+/** Stop everything being read aloud. */
 export function hush() {
-  turn++;
-  playing?.pause();
-  playing = undefined;
+  for (const voice of [...speakers]) voice.stop();
   if ('speechSynthesis' in window) speechSynthesis.cancel();
-  stopSpeaking?.();
-  stopSpeaking = undefined;
 }
 
 /* ---------- what to read aloud ---------- */

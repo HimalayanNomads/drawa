@@ -169,8 +169,10 @@ func TestSpeakAndTranscribe(t *testing.T) {
 	if _, err := Speak(context.Background(), "hi"); err != ErrNotInstalled {
 		t.Errorf("Speak before install: %v", err)
 	}
-	// the stand-in piper writes what it read on stdin into --output_file (its 6th argument)
-	script(t, filepath.Join(Dir, "piper", "piper"), `cat > "$6"`+"\n")
+	// the stand-in piper, like the real one with --output_dir (its 6th argument), writes each stdin line to a WAV
+	// there and prints the file's path
+	script(t, filepath.Join(Dir, "piper", "piper"), `n=0; while read -r line; do n=$((n+1)); printf '%s\n' "$line" > "$6/$n.wav"; echo "$6/$n.wav"; done`+"\n")
+	t.Cleanup(StopPiper)
 	os.MkdirAll(filepath.Join(Dir, "voices"), 0o755)
 	os.WriteFile(filepath.Join(Dir, "voices", "v.onnx"), nil, 0o644)
 	if Status().Speak {
@@ -186,6 +188,17 @@ func TestSpeakAndTranscribe(t *testing.T) {
 	}
 	if string(out) != "Hello there\n" {
 		t.Errorf("piper got %q (line breaks should join)", out)
+	}
+	// the same process answers the next sentence: the voice isn't loaded again
+	first := piper.cmd
+	if out, err := Speak(context.Background(), "Second."); err != nil || string(out) != "Second.\n" || piper.cmd != first {
+		t.Errorf("second sentence: %q %v (same process: %v)", out, err, piper.cmd == first)
+	}
+	// a Piper that died is replaced
+	piper.cmd.Process.Kill()
+	piper.cmd.Wait()
+	if out, err := Speak(context.Background(), "Third."); err != nil || string(out) != "Third.\n" {
+		t.Errorf("after a crash: %q %v", out, err)
 	}
 
 	script(t, filepath.Join(Dir, "whisper", "whisper-cli"), `echo "[BLANK_AUDIO]"; echo " make the button blue"`+"\n")

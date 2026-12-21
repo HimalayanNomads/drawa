@@ -1,43 +1,60 @@
-// Voice mode: talk to a card hands-free. It listens; when you pause, what you said is sent like a typed message;
-// when the agent finishes, its reply is read aloud (code and tables are named, not read); then it listens again.
-// An approval, a question or a plan is announced and waits for you on screen. Say "stop voice mode" (or press its
-// button) to end it, and Escape skips a reply being read.
-// ponytail: approvals and questions are answered on screen; answering them by voice is the next step. It doesn't
-// listen while it speaks (the mic would hear the reply): Escape is how you cut in.
+// Voice mode: talk to a card hands-free, like a live voice model. It listens; when you pause, what you said is sent
+// like a typed message; the reply is spoken sentence by sentence as it's written (readaloud.ts), and when it's done
+// it listens again. Start talking over a reply (Settings › Voice › Interrupt by talking) or press Esc to stop it and
+// say something new; your words queue for the agent as a typed message would. An approval, a question or a plan is
+// announced and waits for you on screen. Say "stop voice mode" (or press its button) to end it.
+// ponytail: approvals and questions are answered on screen; answering them by voice is the next step.
 
 import { who } from '../../lib/agents';
 import { ICON, iconButton, pressed, toast } from '../../lib/dom';
 import { command } from '../../lib/keys';
+import { prefs } from '../../lib/prefs';
 import { type Hearing, hear, hush, readable, speak } from '../../lib/speech';
+import { watchForVoice } from '../../lib/speechlocal';
 import { type Session, SessionStopReason } from '../../types/session';
 import { VoiceState } from '../../types/voice';
 import { onStop } from '../card/notify';
 import { cur } from '../card/session';
 import { showVoice, stopDictation, typer } from './dictate';
+import { beginReply, finishReply, quietReply, spokeReply } from './readaloud';
 
 const STOP_WORDS = /^(please )?(stop|end|exit|quit|turn off)( voice| listening)?( mode)?[.!]?$/i;
 const MAX_EMPTY = 12; // listening turns in a row that heard nothing before voice mode ends by itself
 
-let on: { S: Session; state: VoiceState; hearing?: Hearing; empty: number } | undefined;
+let on: { S: Session; state: VoiceState; hearing?: Hearing; empty: number; unwatch?: () => void } | undefined;
 const buttons = new WeakMap<Session, HTMLButtonElement>();
 
 /** Is voice mode on for this card? */
 export const voiceModeOf = (S: Session) => on?.S === S;
 
+const TITLES: Record<VoiceState, string> = {
+  [VoiceState.Listening]: 'listening',
+  [VoiceState.Transcribing]: 'turning what you said into text',
+  [VoiceState.Waiting]: 'thinking',
+  [VoiceState.Speaking]: 'speaking, Esc or talk to interrupt',
+};
 function set(state: VoiceState) {
   if (!on) return;
   on.state = state;
   showVoice(on.S, state);
   const button = buttons.get(on.S);
-  if (button) button.title = `Voice mode: ${state} (Alt+Shift+V to end)`;
+  if (button) button.title = `Voice mode: ${TITLES[state]} (Alt+Shift+V to end)`;
+}
+
+/** Stop listening for you to talk over the reply. */
+function unwatch() {
+  on?.unwatch?.();
+  if (on) on.unwatch = undefined;
 }
 
 /** End voice mode, wherever it's on. */
 export function endVoiceMode() {
   if (!on) return;
   const { S, hearing } = on;
+  unwatch();
   on = undefined;
   hearing?.abort();
+  quietReply(S);
   hush();
   showVoice(S);
   const button = buttons.get(S);
@@ -55,8 +72,12 @@ function still(S: Session) {
   return false;
 }
 
+/** Is it busy with you (listening, or turning your words into text) rather than with the reply? */
+const withYou = () => on?.state === VoiceState.Listening || on?.state === VoiceState.Transcribing;
+
 async function listen(S: Session) {
   if (!still(S)) return;
+  unwatch();
   set(VoiceState.Listening);
   const type = typer(S.ta);
   let said = '';
@@ -79,6 +100,8 @@ async function listen(S: Session) {
         return endVoiceMode();
       }
       if (!said) {
+        // nothing said: back to the reply if the agent is still working on it, else listen again
+        if (S.pending) return thinking(S);
         if (++on!.empty >= MAX_EMPTY) return endVoiceMode();
         return void listen(S);
       }
@@ -91,22 +114,41 @@ async function listen(S: Session) {
   else hearing.abort();
 }
 
+/** The agent is working: read its reply as it streams, and let you talk over it. */
+function thinking(S: Session) {
+  set(VoiceState.Waiting);
+  beginReply(S, () => {
+    if (!still(S) || on!.state !== VoiceState.Waiting) return;
+    set(VoiceState.Speaking);
+    if (prefs().voiceBargeIn === 'on') void watch(S);
+  });
+}
+
+/** Talking over the reply stops it and listens: what you say next goes to the agent. */
+async function watch(S: Session) {
+  const stop = await watchForVoice(() => interrupt(S));
+  if (!stop) return;
+  if (still(S) && on!.state === VoiceState.Speaking && !on!.unwatch) on!.unwatch = stop;
+  else stop();
+}
+
+function interrupt(S: Session) {
+  if (!still(S) || on!.state !== VoiceState.Speaking) return;
+  unwatch();
+  quietReply(S);
+  void listen(S);
+}
+
 /** Send what's in the box, as the send button would. */
 function send(S: Session) {
   const before = S.pending;
   S.ta.form?.requestSubmit();
-  if (S.pending > before) return set(VoiceState.Waiting);
+  if (S.pending > before) return thinking(S);
   // not sent (the card can't take a message now): say so, and listen again
-  void say(S, "I couldn't send that. It's still in the message box.");
-}
-
-/** Read text aloud, then listen again if voice mode is still on for this card. */
-async function say(S: Session, text: string, thenListen = true) {
   set(VoiceState.Speaking);
-  await speak(text);
-  if (!still(S) || on!.state !== VoiceState.Speaking) return;
-  if (thenListen) void listen(S);
-  else set(VoiceState.Waiting);
+  void speak("I couldn't send that. It's still in the message box.").then(() => {
+    if (still(S)) void listen(S);
+  });
 }
 
 /** The last reply's text blocks: the Markdown at the end of the log, after the last tool call or message. */
@@ -120,17 +162,31 @@ function lastReply(S: Session): Element[] {
   return blocks;
 }
 
-onStop((S, reason, question) => {
-  if (!still(S) || on!.state !== VoiceState.Waiting) return;
-  const name = who(S.backend);
-  if (reason === SessionStopReason.Done) return void say(S, readable(lastReply(S)) || `${name} finished.`);
-  const waits =
+onStop(async (S, reason, question) => {
+  if (!still(S) || withYou()) return;
+  const name = who(S.backend),
+    spoke = spokeReply(S);
+  await finishReply(S);
+  if (!still(S) || withYou()) return;
+  unwatch();
+  if (reason === SessionStopReason.Done) {
+    // a reply that said nothing aloud as it streamed (all code, say) is summed up from the screen
+    if (!spoke) {
+      set(VoiceState.Speaking);
+      await speak(readable(lastReply(S)) || `${name} finished.`);
+    }
+    if (still(S) && !withYou()) void listen(S);
+    return;
+  }
+  set(VoiceState.Speaking);
+  await speak(
     reason === SessionStopReason.Plan
       ? `${name} has a plan ready for you to review.`
       : question
         ? `${name} has a question for you on screen.`
-        : `${name} needs your approval on screen.`;
-  void say(S, waits, false); // it carries on once you answer, and its reply is read then
+        : `${name} needs your approval on screen.`,
+  );
+  if (still(S) && !withYou()) thinking(S); // it carries on once you answer, and that reply is read too
 });
 
 async function start(S: Session) {
@@ -139,7 +195,7 @@ async function start(S: Session) {
   on = { S, state: VoiceState.Listening, empty: 0 };
   const button = buttons.get(S);
   if (button) pressed(button, true);
-  if (S.pending) set(VoiceState.Waiting);
+  if (S.pending) thinking(S);
   else await listen(S);
 }
 
@@ -169,13 +225,15 @@ command({
   anywhere: true,
   when: () => !!cur,
   run: () => cur && toggleVoiceMode(cur),
-  tip: '`Alt+Shift+V` starts voice mode: talk, and hear the reply read aloud',
+  tip: '`Alt+Shift+V` starts voice mode: talk, and hear the reply as it’s written',
 });
 command({
-  label: 'Skip the reply being read',
+  label: 'Interrupt the reply being read',
   group: 'Message box',
   keys: ['Escape'],
   anywhere: true,
   when: () => on?.state === VoiceState.Speaking,
-  key: () => hush(),
+  key: () => {
+    if (on) interrupt(on.S);
+  },
 });

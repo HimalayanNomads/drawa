@@ -16,6 +16,8 @@ const options = (select: HTMLSelectElement, list: [string, string][]) =>
 const input = $<HTMLSelectElement>('#voice-input'),
   output = $<HTMLSelectElement>('#voice-output'),
   voiceName = $<HTMLSelectElement>('#voice-name'),
+  readAloud = $<HTMLSelectElement>('#read-aloud'),
+  bargeIn = $<HTMLSelectElement>('#barge-in'),
   model = $<HTMLSelectElement>('#voice-model'),
   installSpeak = $<HTMLButtonElement>('#voice-install-speak'),
   installTyping = $<HTMLButtonElement>('#voice-install-typing'),
@@ -34,20 +36,32 @@ options(output, [
   [VoiceEngine.Local, 'Local (Piper)'],
   [VoiceEngine.Browser, 'Browser'],
 ]);
+options(readAloud, [
+  ['voice', 'In voice mode'],
+  ['always', 'Always'],
+]);
+options(bargeIn, [
+  ['on', 'On'],
+  ['off', 'Off: Esc interrupts'],
+]);
 options(model, [
   ['base.en', 'base.en · 148MB'],
   ['tiny.en', 'tiny.en · 78MB, faster'],
 ]);
 input.onchange = () => setPrefs({ voiceInput: input.value as VoiceEngine });
 output.onchange = () => setPrefs({ voiceOutput: output.value as VoiceEngine });
+readAloud.onchange = () => setPrefs({ readAloud: readAloud.value as 'voice' | 'always' });
+bargeIn.onchange = () => setPrefs({ voiceBargeIn: bargeIn.value as 'on' | 'off' });
 voiceName.onchange = () => {
   setBrowserVoice(voiceName.value);
   void speak('This is how replies will sound.');
 };
-for (const select of [input, output, voiceName, model]) enhance(select);
+for (const select of [input, output, readAloud, bargeIn, voiceName, model]) enhance(select);
 const sync = () => {
   input.value = prefs().voiceInput;
   output.value = prefs().voiceOutput;
+  readAloud.value = prefs().readAloud;
+  bargeIn.value = prefs().voiceBargeIn;
 };
 onPrefs(sync);
 sync();

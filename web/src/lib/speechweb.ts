@@ -46,7 +46,7 @@ const Recognizer = browserWindow.SpeechRecognition ?? browserWindow.webkitSpeech
 export const webHears = () => !!Recognizer;
 
 /** How long a pause ends what you're saying, in voice mode. */
-const PAUSE_MS = 1600;
+const PAUSE_MS = 1100;
 const CLOUD_KEY = 'drawa:voice:cloud',
   PACK_DECLINED_KEY = 'drawa:voice:no-pack:';
 

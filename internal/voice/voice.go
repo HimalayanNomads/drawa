@@ -4,16 +4,19 @@
 package voice
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"drawa/internal/config"
@@ -119,7 +122,9 @@ func acquire(ctx context.Context, slot chan struct{}) (func(), error) {
 	}
 }
 
-// Speak turns text into a WAV with Piper. The text goes on stdin, never argv.
+// Speak turns text into a WAV with Piper. The text goes on stdin, never argv. One Piper process stays up between
+// calls (piperProc), so each sentence costs synthesis only, not loading the voice again: what lets the page speak a
+// reply sentence by sentence as it streams.
 func Speak(ctx context.Context, text string) ([]byte, error) {
 	bin, voice := piperPaths()
 	if voice == "" {
@@ -139,23 +144,130 @@ func Speak(ctx context.Context, text string) ([]byte, error) {
 		return nil, err
 	}
 	defer release()
-	tmp, err := os.MkdirTemp("", "drawa-speak-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmp)
-	out := filepath.Join(tmp, "out.wav")
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "--model", voice, "--config", voice+".json", "--output_file", out)
+	wav, err := piper.say(ctx, bin, voice, text)
+	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		// a crashed or stale process: start a fresh one and try once more
+		piper.close()
+		wav, err = piper.say(ctx, bin, voice, text)
+	}
+	return wav, err
+}
+
+// piperProc is the one Piper kept running: `--output_dir` makes it write each stdin line to its own WAV there and
+// print that file's path, so a request is one line in and one line out. It stops after PiperIdle without a request.
+type piperProc struct {
+	sync.Mutex
+	cmd        *exec.Cmd
+	in         io.WriteCloser
+	out        *bufio.Reader
+	dir, voice string
+	idle       *time.Timer
+}
+
+var piper piperProc
+
+// PiperIdle is how long Piper stays loaded after the last request (it holds the voice, ~100MB, in memory).
+var PiperIdle = 5 * time.Minute
+
+func (p *piperProc) start(bin, voice string) error {
+	dir, err := os.MkdirTemp("", "drawa-piper-")
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(bin, "--model", voice, "--config", voice+".json", "--output_dir", dir)
 	cmd.Dir = filepath.Dir(bin) // Piper looks for espeak-ng-data beside itself
 	cmd.Env = childEnv("LD_LIBRARY_PATH=" + filepath.Dir(bin))
-	cmd.Stdin = strings.NewReader(text + "\n")
-	if msg, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("piper: %v: %s", err, lastLine(msg))
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		os.RemoveAll(dir)
+		return err
 	}
-	return os.ReadFile(out)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		os.RemoveAll(dir)
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		os.RemoveAll(dir)
+		return fmt.Errorf("piper: %w", err)
+	}
+	p.cmd, p.in, p.out, p.dir, p.voice = cmd, in, bufio.NewReader(out), dir, voice
+	return nil
 }
+
+// say writes one line and reads back the WAV Piper wrote for it.
+func (p *piperProc) say(ctx context.Context, bin, voice, text string) ([]byte, error) {
+	p.Lock()
+	defer p.Unlock()
+	if p.cmd != nil && p.voice != voice {
+		p.stopLocked()
+	}
+	if p.cmd == nil {
+		if err := p.start(bin, voice); err != nil {
+			return nil, err
+		}
+	}
+	if p.idle != nil {
+		p.idle.Stop()
+	}
+	p.idle = time.AfterFunc(PiperIdle, p.close)
+	type answer struct {
+		path string
+		err  error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		if _, err := io.WriteString(p.in, text+"\n"); err != nil {
+			got <- answer{err: err}
+			return
+		}
+		line, err := p.out.ReadString('\n')
+		got <- answer{strings.TrimSpace(line), err}
+	}()
+	var a answer
+	select {
+	case a = <-got:
+	case <-ctx.Done():
+		p.stopLocked() // its answer to this line would come back as the next request's
+		return nil, ctx.Err()
+	}
+	if a.err != nil {
+		p.stopLocked()
+		return nil, fmt.Errorf("piper stopped: %w", a.err)
+	}
+	// only a file Piper wrote in its own folder is read (and removed)
+	if filepath.Dir(filepath.Clean(a.path)) != p.dir || filepath.Ext(a.path) != ".wav" {
+		p.stopLocked()
+		return nil, fmt.Errorf("piper: unexpected output %q", a.path)
+	}
+	defer os.Remove(a.path)
+	return os.ReadFile(a.path)
+}
+
+func (p *piperProc) close() {
+	p.Lock()
+	defer p.Unlock()
+	p.stopLocked()
+}
+
+func (p *piperProc) stopLocked() {
+	if p.cmd == nil {
+		return
+	}
+	p.in.Close()
+	p.cmd.Process.Kill()
+	p.cmd.Wait()
+	os.RemoveAll(p.dir)
+	p.cmd, p.in, p.out = nil, nil, nil
+	if p.idle != nil {
+		p.idle.Stop()
+	}
+}
+
+// StopPiper ends the kept Piper process: before a self-restart, and when the voices are removed.
+func StopPiper() { piper.close() }
 
 // MaxAudio is two minutes of 16kHz mono 16-bit audio plus its header: the most one recording may be.
 const MaxAudio = 44 + 16000*2*120

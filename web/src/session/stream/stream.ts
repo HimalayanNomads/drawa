@@ -139,11 +139,21 @@ function startBlock(S: Session, i: number, b: ContentBlock) {
   }
 }
 
+type ReplyTextListener = (S: Session, block: Element, text: string, done: boolean) => void;
+const replyTextListeners: ReplyTextListener[] = [];
+/** `fn` runs as a card's reply text streams (not a sub-agent's): the whole Markdown of one text block so far, its
+ *  element, and `done` once that block is complete. Reading replies aloud as they're written uses it. */
+export const onReplyText = (fn: ReplyTextListener) => void replyTextListeners.push(fn);
+const replyText = (S: Session, k: Block, done: boolean) => {
+  if (!S.replaying) for (const fn of replyTextListeners) fn(S, k.el!, k.buf, done);
+};
+
 /** More of a streaming block arrived: buffered, and redrawn at most once a frame. */
 function addDelta(S: Session, i: number, dl: { text?: string; thinking?: string; partial_json?: string }) {
   const k = S.blocks[i];
   if (!k) return;
   k.buf += dl.text ?? dl.thinking ?? dl.partial_json ?? '';
+  if (k.type === 'text') replyText(S, k, false);
   if (k.raf) return; // one repaint per frame, however many deltas arrive
   if (k.type === 'thinking')
     k.raf = requestAnimationFrame(() => {
@@ -200,6 +210,7 @@ function endBlock(S: Session, i: number) {
     cancelAnimationFrame(k.raf ?? 0);
     k.el!.innerHTML = md(k.buf);
     enhance(k.el!);
+    replyText(S, k, true);
   } else if (k.type === 'thinking') {
     cancelAnimationFrame(k.raf ?? 0);
     if (!k.buf.trim()) return k.d!.remove();

@@ -27,7 +27,9 @@ export interface Prefs {
   canvasBg: 'dots' | 'grid' | 'plain'; // canvas/core/view.ts: the canvas's background pattern
   canvasTint: 'default' | 'paper' | 'cool' | 'sage' | 'slate'; // canvas/core/view.ts: the canvas's color (tokens.css)
   voiceInput: VoiceEngine; // lib/speech.ts: what turns speech into text (local whisper.cpp or the browser's)
-  voiceOutput: VoiceEngine; // lib/speech.ts: what reads replies aloud in voice mode (local Piper or the browser's)
+  voiceOutput: VoiceEngine; // lib/speech.ts: what reads replies aloud (local Piper or the browser's)
+  voiceBargeIn: 'on' | 'off'; // session/composer/voicemode.ts: talking over a reply stops it and listens
+  readAloud: 'voice' | 'always'; // session/composer/readaloud.ts: replies read in voice mode, or after typed messages too
 }
 const DEFAULTS: Prefs = {
   ui: 'full',
@@ -48,6 +50,8 @@ const DEFAULTS: Prefs = {
   canvasTint: 'default',
   voiceInput: VoiceEngine.Auto,
   voiceOutput: VoiceEngine.Auto,
+  voiceBargeIn: 'on',
+  readAloud: 'voice',
 };
 const KEY = 'drawa:prefs';
 /** A JSON value from localStorage, or null when it's missing or doesn't parse. */

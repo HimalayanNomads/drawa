@@ -7,7 +7,7 @@ import type { Hearing, HearOptions } from './speech';
 
 const RATE = 16000; // what whisper.cpp takes (internal/voice validWav)
 const MAX_SECONDS = 115; // under the server's two minutes
-const PAUSE_MS = 1300; // quiet this long after speech ends what you're saying, in voice mode
+const PAUSE_MS = 1000; // quiet this long after speech ends what you're saying, in voice mode
 const LEAD_SECONDS = 0.4; // kept before the first loud sound, so a soft first word isn't cut
 
 // A tiny AudioWorklet that hands each block of samples to the page. A Blob URL keeps it in this file.
@@ -156,4 +156,70 @@ export async function localHear(options: HearOptions): Promise<Hearing | null> {
   };
   options.onState?.(VoiceState.Listening);
   return { stop: () => void finish(true), abort: () => void finish(false) };
+}
+
+const BARGE_MS = 350; // this long of talking over a reply stops it
+
+/** Listen for you starting to talk while a reply is read aloud, and call `onVoice` once when you do; returns what
+ *  stops listening, or null when the microphone can't be used. The browser's echo cancellation takes out most of the
+ *  reply, and the level that counts as talking keeps rising with what's left of it, so its own voice doesn't stop it.
+ *  ponytail: on speakers in a loud room it can still miss you or hear itself; headphones are the sure way, and
+ *  Settings › Voice turns it off. */
+export async function watchForVoice(onVoice: () => void): Promise<(() => void) | null> {
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false },
+    });
+  } catch {
+    return null;
+  }
+  const audio = new AudioContext();
+  workletUrl ??= URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
+  try {
+    await audio.audioWorklet.addModule(workletUrl);
+  } catch {
+    stream.getTracks().forEach(track => track.stop());
+    audio.close();
+    return null;
+  }
+  const source = audio.createMediaStreamSource(stream),
+    recorder = new AudioWorkletNode(audio, 'drawa-recorder');
+  source.connect(recorder);
+  recorder.connect(audio.destination);
+  let floor = 0.02,
+    loudSince = 0,
+    stopped = false;
+  const armed = performance.now() + 700; // first it learns how loud the reply's echo is
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    recorder.port.onmessage = null;
+    source.disconnect();
+    recorder.disconnect();
+    stream.getTracks().forEach(track => track.stop());
+    audio.close();
+  };
+  recorder.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
+    let energy = 0;
+    for (const sample of data) energy += sample * sample;
+    const level = Math.sqrt(energy / data.length),
+      now = performance.now();
+    if (now < armed) {
+      floor = Math.max(floor * 0.9 + level * 0.1, 0.01);
+      return;
+    }
+    if (level > Math.max(0.04, floor * 3)) {
+      loudSince ||= now;
+      if (now - loudSince >= BARGE_MS) {
+        stop();
+        onVoice();
+      }
+      floor = floor * 0.998 + level * 0.002; // what's left of the reply's echo slowly raises the bar
+    } else {
+      loudSince = 0;
+      floor = floor * 0.98 + level * 0.02;
+    }
+  };
+  return stop;
 }
