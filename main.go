@@ -4,6 +4,9 @@
 //	drawa [--net] <github-url>       clones into the cache and opens it
 //	drawa --clean [github-url]       removes cached clones with no unsaved work
 //	drawa --update                   installs the latest release over this binary
+//	drawa --voices-install [--typing] [--tiny]   installs local voices: Piper for spoken replies, whisper.cpp for
+//	                                 voice typing (internal/voice); --voices shows what's installed, --voices-remove
+//	                                 deletes it
 //	drawa --version
 //
 // --net also listens on the machine's network address, so another device on the same network can open it;
@@ -44,6 +47,7 @@ import (
 	"drawa/internal/term"
 	"drawa/internal/update"
 	"drawa/internal/uploads"
+	"drawa/internal/voice"
 	"drawa/internal/webassets"
 )
 
@@ -240,6 +244,7 @@ func restartOnChange() {
 		server.StopRemoteHost()
 		live.KillAll() // exec would orphan them; the page resumes each session on its next message
 		term.CloseAll()
+		voice.StopPiper() // the kept Piper process, which nothing would stop after a restart
 		exe, err := filepath.Abs(binPath)
 		if err != nil {
 			continue
@@ -313,6 +318,14 @@ func main() {
 		}
 		return
 	}
+	// before preflight: installing voices doesn't need claude
+	if handled, err := voice.CLI(os.Args[1:], os.Stdout); handled {
+		if err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		return
+	}
 	fmt.Print(banner)
 	if config.Cloned { // before preflight, which needs Root to exist
 		if _, err := exec.LookPath("git"); err != nil {
@@ -357,6 +370,7 @@ func main() {
 		server.StopRemoteHost()
 		live.KillAll()
 		term.CloseAll()
+		voice.StopPiper() // the kept Piper process, which nothing would stop after a restart
 		os.Exit(130)
 	}()
 	go live.Reap()

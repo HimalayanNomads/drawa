@@ -32,10 +32,15 @@ import (
 // windows and its arrows for edits, reads, commands and canvas items it made; "hide" leaves only the card.
 // "canvasBg" is the canvas's background: "dots" or "grid" lines on the 16px placement grid, or "plain".
 // "canvasTint" colors the canvas behind it: "default" (the scheme's own), "paper", "cool", "sage" or "slate"
-// (web/src/styles/tokens.css).
+// (web/src/styles/tokens.css). "voiceInput" is what turns speech into text: "auto" uses local whisper.cpp when
+// it's installed (internal/voice), else the browser's own; "browser" or "local" pick one. "voiceOutput" is what reads
+// replies aloud the same way, with Piper as the local one. "voiceBargeIn": "on" stops a reply being read the moment
+// you start talking (best with headphones); "off" leaves that to Esc or the voice button. "readAloud": "voice" reads
+// replies in voice mode only; "always" also reads the focused card's replies after a typed message.
 var Defaults = map[string]any{"ui": "full", "theme": "system", "lightScheme": "claude-light", "darkScheme": "claude-dark", "symbols": "auto", "vim": "off", "completion": "toast",
 	"terminalFont": "", "terminalFontSize": "13", "terminalCursor": "block", "terminalShell": "", "terminalClipboard": "off",
-	"scratchpadDblclick": "edit", "sessionActivity": "show", "canvasBg": "dots", "canvasTint": "default"}
+	"scratchpadDblclick": "edit", "sessionActivity": "show", "canvasBg": "dots", "canvasTint": "default",
+	"voiceInput": "auto", "voiceOutput": "auto", "voiceBargeIn": "on", "readAloud": "voice"}
 
 // checks say which values each setting may take. A scheme is only checked for shape: the page falls back to the
 // first scheme when the file names one it doesn't have, so the list of schemes lives in one place.
@@ -59,6 +64,10 @@ var checks = map[string]func(string) bool{
 	"sessionActivity":    oneOf("show", "hide"),
 	"canvasBg":           oneOf("dots", "grid", "plain"),
 	"canvasTint":         oneOf("default", "paper", "cool", "sage", "slate"),
+	"voiceInput":         oneOf("auto", "browser", "local"),
+	"voiceOutput":        oneOf("auto", "browser", "local"),
+	"voiceBargeIn":       oneOf("on", "off"),
+	"readAloud":          oneOf("voice", "always"),
 }
 
 // fontRe is a CSS font list as people write one: names, quotes and commas (nothing that could end the property).

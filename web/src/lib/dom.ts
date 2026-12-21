@@ -26,6 +26,8 @@ export const ICON = {
   plus: icon('<path d="M12 4.75v14.5M4.75 12h14.5"/>'),
   up: icon('<path d="M12 19.5V5M6 11l6-6 6 6"/>'),
   stop: icon('<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/>'),
+  mic: icon('<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/>'), // voice typing
+  voice: icon('<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>'), // voice mode: talk, hear the reply
   expand: icon('<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>'),
   pencil: icon(
     '<path d="M4.5 19.5L6.27 14.19L16.16 4.3A2.5 2.5 0 0 1 19.7 7.84L9.81 17.73Z"/><path d="M6.27 14.19L9.81 17.73M13.34 7.12L16.88 10.66"/>',

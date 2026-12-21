@@ -8,6 +8,7 @@ import './lib/uimode'; // full or minimal interface, from your settings file (li
 import { setSettingsOpen } from './lib/settings'; // the Settings panel, opened from the ☰ menu
 import { startTour, tourDue } from './lib/tour'; // the guided tour: by itself on a first launch, again from Settings › Help
 import { symbolsOn } from './lib/symbols'; // code symbols for Ctrl+K and diffs; its Settings control asks the server whether ctags is there
+import './lib/voicesettings'; // Settings › Voice: the engines for voice typing and spoken replies, and the local voices
 import './lib/tooltip'; // the app's own tooltips for every title="…"
 import './lib/update'; // checks GitHub for a newer release and offers to install it
 import { api } from './lib/api';

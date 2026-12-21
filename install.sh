@@ -89,6 +89,29 @@ fi
 if have git; then ok "git" "found"; else warn "git" "not found (optional): the Git window won't work. https://git-scm.com/downloads"; fi
 if have gh; then ok "gh" "found"; else warn "gh" "not found (optional): the GitHub window won't work. https://cli.github.com"; fi
 
+# Local voices are opt-in: a downloaded program and a model, about 90MB. DRAWA_VOICES=1 installs them without
+# asking, DRAWA_VOICES=typing adds voice typing (whisper.cpp, built from source), 0 skips the question; with no
+# terminal to ask on (a CI pipe), nothing is installed. Settings › Voice can do the same later.
+printf '\n%sLocal voices%s %s(optional, free, offline)%s\n\n' "$bold" "$reset" "$dim" "$reset"
+voices="${DRAWA_VOICES:-}"
+# opened, not just tested: without a terminal /dev/tty still looks readable, and failing to open it would end the script
+if [ -z "$voices" ] && (: </dev/tty >/dev/tty) 2>/dev/null; then
+	if [ "$goos" = linux ]; then
+		printf '  Install Piper for natural spoken replies in voice mode? About 90MB. [y/N] ' >/dev/tty
+		yes=1
+	else # Piper's Mac builds are broken; the Mac's own voices already speak offline
+		printf '  Install local voice typing (whisper.cpp, built here, about 150MB)? [y/N] ' >/dev/tty
+		yes=typing
+	fi
+	read -r answer </dev/tty || answer=""
+	case "$answer" in [yY]*) voices=$yes ;; *) voices=0 ;; esac
+fi
+case "$voices" in
+	1 | y | yes) "$install_dir/$bin" --voices-install || warn "Voices" "didn't install: try again from Settings › Voice" ;;
+	typing) "$install_dir/$bin" --voices-install --typing || warn "Voices" "didn't install: try again from Settings › Voice" ;;
+	*) step "Voices" "skipped: install them any time from Settings › Voice or with drawa --voices-install" ;;
+esac
+
 case ":$PATH:" in
 	*":$install_dir:"*) ;;
 	*)

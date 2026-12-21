@@ -148,6 +148,7 @@ var getRoutes = map[string]routeFunc{
 	"/api/files":     func(q url.Values) (any, int, error) { return filesx.Find(q.Get("q"), 40), 200, nil },
 	"/api/symbols":   symbolsRoute,
 	"/api/term":      termRoute,
+	"/api/voice":     voiceRoute,
 	"/api/refs":      refsRoute,
 	"/api/meta":      func(q url.Values) (any, int, error) { return live.Meta(q.Get("backend")), 200, nil },
 	"/api/sessions":  func(q url.Values) (any, int, error) { return allSessions(q.Get("q")), 200, nil },
@@ -523,6 +524,15 @@ func doPOST(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/api/term":
 		termOp(w, r, body)
+		return
+	case "/api/voice":
+		voiceOp(w, r, body)
+		return
+	case "/api/speak":
+		speak(w, r, body)
+		return
+	case "/api/transcribe":
+		transcribe(w, r, body)
 		return
 	case "/api/images":
 		sendJSON(w, images.Save(str(body["data"])), 200)

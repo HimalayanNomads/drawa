@@ -4,6 +4,7 @@ import './session'; // entering here still loads the card module first, so sub-a
 import { copySidTip, installed, title, who } from '../../lib/agents';
 import { sendCombo } from '../../lib/sendkey';
 import type { Session } from '../../types/session';
+import { VoiceState } from '../../types/voice';
 import { refreshFallbackPicker, refreshProviderPicker } from './backendpicker';
 import { modelName, renderInfo } from './gen';
 
@@ -52,12 +53,24 @@ export function renderCard(S: Session) {
     : S.pending
       ? `Stop what ${who(S.backend)} is doing`
       : 'Stop its background agents';
-  S.ta.placeholder =
-    busy && S.fallback
+  const voice = voiceHint(S);
+  S.ta.placeholder = voice
+    ? voice
+    : busy && S.fallback
       ? `${who(S.backend)} is working. You can prepare the next prompt.`
       : busy
         ? `${who(S.backend)} is working. Type to queue a message.`
         : `Message ${who(S.backend)}: / commands, @ files, ! shell · ${sendCombo()} sends`;
+}
+
+/** What the message box says while its voice is on (session/composer/dictate.ts sets `data-voice`). */
+function voiceHint(S: Session) {
+  const state = S.ta.form?.dataset.voice as VoiceState | undefined;
+  if (state === VoiceState.Listening) return 'Listening\u2026';
+  if (state === VoiceState.Transcribing) return 'Turning what you said into text\u2026';
+  if (state === VoiceState.Speaking) return 'Reading the reply aloud \u00b7 Esc skips';
+  if (state === VoiceState.Waiting) return `${who(S.backend)} is working. Voice mode reads its reply aloud.`;
+  return '';
 }
 
 /* ---------- appending to the log ---------- */
