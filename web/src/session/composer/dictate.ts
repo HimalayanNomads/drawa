@@ -6,12 +6,12 @@ import { ICON, iconButton, pressed, toast } from '../../lib/dom';
 import { command } from '../../lib/keys';
 import { type Hearing, hear } from '../../lib/speech';
 import type { Session } from '../../types/session';
-import type { VoiceState } from '../../types/voice';
+import { VoiceState } from '../../types/voice';
 import { renderCard } from '../card/render';
 import { cur } from '../card/session';
-import { endVoiceMode, voiceModeOf } from './voicemode';
+import { endVoiceMode, finishVoice, sentByHand, voiceModeOf } from './voicemode';
 
-let active: { S: Session; hearing?: Hearing; button: HTMLButtonElement } | undefined;
+let active: { S: Session; hearing?: Hearing; button: HTMLButtonElement; sent?: boolean; sentAt?: number } | undefined;
 const buttons = new WeakMap<Session, HTMLButtonElement>();
 
 /** Show a message box's voice state on its form (`data-voice`), which colors its border (session.css). */
@@ -43,6 +43,38 @@ export function stopDictation() {
   active?.hearing?.stop();
 }
 
+const AGAIN_MS = 700; // a second press this long after the first sends what's there (sooner is a held or doubled key)
+
+/** Stop a hearing whose words are to be sent once the last one is in: its onEnd does that when `turn.sentAt` is set.
+ *  False when you've pressed send again, tired of waiting: send what's in the box. */
+export function finishThenSend(turn: { sentAt?: number }, hearing: Hearing, waiting: () => void) {
+  const now = performance.now();
+  if (turn.sentAt) return now - turn.sentAt < AGAIN_MS;
+  turn.sentAt = now;
+  waiting();
+  hearing.stop();
+  return true;
+}
+
+/** Send was pressed: is the microphone still catching the last word? Then it's sent once that has arrived. */
+export function finishSpeech(S: Session) {
+  if (active?.S === S && active.hearing)
+    return finishThenSend(active, active.hearing, () => showVoice(S, VoiceState.Transcribing));
+  return finishVoice(S);
+}
+
+/** The box was just sent or emptied: stop listening for it, or the words heard so far would be typed right back in. */
+export function boxSent(S: Session) {
+  sentByHand(S);
+  if (active?.S !== S) return;
+  const { hearing, button } = active;
+  active.sent = true;
+  active = undefined;
+  hearing?.abort();
+  pressed(button, false);
+  showVoice(S);
+}
+
 async function start(S: Session, button: HTMLButtonElement) {
   stopDictation();
   endVoiceMode();
@@ -52,16 +84,20 @@ async function start(S: Session, button: HTMLButtonElement) {
   pressed(button, true);
   const hearing = await hear({
     untilPause: false,
-    onWords: (heard, interim) => type(`${heard} ${interim}`.trim()),
-    onState: state => showVoice(S, state),
+    onWords: (heard, interim) => !mine.sent && type(`${heard} ${interim}`.trim()),
+    onState: state => !mine.sent && showVoice(S, state),
     onEnd: error => {
+      if (mine.sent) return;
       if (error) toast(error);
       if (active === mine) active = undefined;
       pressed(button, false);
       showVoice(S);
       S.ta.focus();
+      // later, since a form ignores a submit from inside its own
+      if (mine.sentAt && !error) setTimeout(() => S.ta.form?.requestSubmit());
     },
   });
+  if (mine.sent) return hearing?.abort();
   if (!hearing) {
     if (active === mine) active = undefined;
     pressed(button, false);

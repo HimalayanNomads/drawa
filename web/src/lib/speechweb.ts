@@ -12,7 +12,6 @@ interface RecognitionResult {
   0: { transcript: string };
 }
 interface RecognitionEvent {
-  resultIndex: number;
   results: ArrayLike<RecognitionResult>;
 }
 interface Recognition {
@@ -111,13 +110,13 @@ export async function webHear(options: HearOptions, lang: string): Promise<Heari
   recognition.continuous = true;
   recognition.interimResults = true;
   if (local) recognition.processLocally = true;
-  let heard = '',
-    pause = 0,
+  let pause = 0,
     error = '';
   recognition.onresult = event => {
-    let interim = '';
-    for (let index = event.resultIndex; index < event.results.length; index++) {
-      const result = event.results[index];
+    // read from the start each time: a recognizer may deliver a settled result again, which adding on would double
+    let heard = '',
+      interim = '';
+    for (const result of Array.from(event.results)) {
       if (result.isFinal) heard = `${heard} ${result[0].transcript}`.replace(/\s+/g, ' ').trim();
       else interim += result[0].transcript;
     }

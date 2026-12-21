@@ -15,13 +15,22 @@ import { type Session, SessionStopReason } from '../../types/session';
 import { VoiceState } from '../../types/voice';
 import { onStop } from '../card/notify';
 import { cur } from '../card/session';
-import { showVoice, stopDictation, typer } from './dictate';
+import { finishThenSend, showVoice, stopDictation, typer } from './dictate';
 import { beginReply, finishReply, quietReply, spokeReply } from './readaloud';
 
 const STOP_WORDS = /^(please )?(stop|end|exit|quit|turn off)( voice| listening)?( mode)?[.!]?$/i;
 const MAX_EMPTY = 12; // listening turns in a row that heard nothing before voice mode ends by itself
 
-let on: { S: Session; state: VoiceState; hearing?: Hearing; empty: number; unwatch?: () => void } | undefined;
+let on:
+  | {
+      S: Session;
+      state: VoiceState;
+      turn?: { sentAt?: number };
+      hearing?: Hearing;
+      empty: number;
+      unwatch?: () => void;
+    }
+  | undefined;
 const buttons = new WeakMap<Session, HTMLButtonElement>();
 
 /** Is voice mode on for this card? */
@@ -78,18 +87,22 @@ const withYou = () => on?.state === VoiceState.Listening || on?.state === VoiceS
 async function listen(S: Session) {
   if (!still(S)) return;
   unwatch();
+  const turn: { sentAt?: number } = {};
+  on!.turn = turn;
+  const mine = () => still(S) && on!.turn === turn; // not ended, sent by hand or started again since
   set(VoiceState.Listening);
   const type = typer(S.ta);
   let said = '';
   const hearing = await hear({
     untilPause: true,
     onWords: (heard, interim) => {
+      if (!mine()) return;
       said = `${heard} ${interim}`.trim();
       type(said);
     },
-    onState: state => still(S) && set(state),
+    onState: state => mine() && set(state),
     onEnd: error => {
-      if (!still(S)) return;
+      if (!mine()) return;
       on!.hearing = undefined;
       if (error) {
         toast(error);
@@ -98,6 +111,14 @@ async function listen(S: Session) {
       if (STOP_WORDS.test(said)) {
         type('');
         return endVoiceMode();
+      }
+      if (turn.sentAt) {
+        // you pressed send: now the last word is in. Later, since a form ignores a submit from inside its own
+        return void setTimeout(() => {
+          if (!mine()) return;
+          S.ta.form?.requestSubmit(); // sentByHand() carries on from there
+          if (mine()) void listen(S); // the box was empty
+        });
       }
       if (!said) {
         // nothing said: back to the reply if the agent is still working on it, else listen again
@@ -109,9 +130,27 @@ async function listen(S: Session) {
       send(S);
     },
   });
+  if (!mine()) return hearing?.abort();
   if (!hearing) return endVoiceMode();
-  if (on?.S === S) on.hearing = hearing;
-  else hearing.abort();
+  on!.hearing = hearing;
+}
+
+/** You pressed send while it was listening: finish the last word first, then send. False when there's nothing to
+ *  wait for. */
+export function finishVoice(S: Session) {
+  if (!still(S) || !withYou() || !on!.turn || !on!.hearing) return false;
+  return finishThenSend(on!.turn, on!.hearing, () => set(VoiceState.Transcribing));
+}
+
+/** You sent the box yourself while it was listening: drop that listening turn, or its pause would send the same
+ *  words again. */
+export function sentByHand(S: Session) {
+  if (!still(S) || !withYou() || !on!.turn) return;
+  const { hearing } = on!;
+  on!.turn = on!.hearing = undefined;
+  hearing?.abort();
+  if (S.pending) thinking(S);
+  else void listen(S); // a shell command or /clear: no reply to wait for
 }
 
 /** The agent is working: read its reply as it streams, and let you talk over it. */
@@ -142,12 +181,13 @@ function interrupt(S: Session) {
 /** Send what's in the box, as the send button would. */
 function send(S: Session) {
   const before = S.pending;
+  on!.turn = undefined; // this turn is done: sentByHand() is for sends that aren't ours
   S.ta.form?.requestSubmit();
   if (S.pending > before) return thinking(S);
   // not sent (the card can't take a message now): say so, and listen again
   set(VoiceState.Speaking);
   void speak("I couldn't send that. It's still in the message box.").then(() => {
-    if (still(S)) void listen(S);
+    if (still(S) && !withYou()) void listen(S);
   });
 }
 

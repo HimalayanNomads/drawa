@@ -30,7 +30,7 @@ import { isSend, sendCombo, onSendKey } from '../../lib/sendkey';
 import { command } from '../../lib/keys';
 import { saveSoon } from '../../lib/store';
 import { keepImages } from './drafts';
-import { micButton } from './dictate';
+import { boxSent, finishSpeech, micButton } from './dictate';
 import { voiceModeButton } from './voicemode';
 
 command({
@@ -114,7 +114,7 @@ export function composer(S: Session, body: HTMLElement) {
   };
   form.onsubmit = e => {
     e.preventDefault();
-    if (!canSendLocally(S)) return;
+    if (!canSendLocally(S) || finishSpeech(S)) return;
     const p = ta.value.trim();
     if (p.startsWith('!')) {
       // shell mode: run it here, it goes to Claude with the next message
@@ -123,12 +123,14 @@ export function composer(S: Session, body: HTMLElement) {
       ta.style.height = '';
       form.classList.remove('shell');
       runShell(S, p.slice(1).trim());
+      boxSent(S);
       return;
     }
     if (/^\/clear\s*$/.test(p)) {
       ta.value = '';
       ta.style.height = '';
       clearSession(S);
+      boxSent(S);
       return;
     } // handled here: see clearSession
     if (!p && !S.refs.length && !S.images.length) return;
@@ -152,6 +154,7 @@ export function composer(S: Session, body: HTMLElement) {
       if (ok || ta.value || S.refs.length || S.images.length) return; // sent, or you've started the next one: keep that
       putBack(S, p, refs, images); // not sent: put it back to try again
     });
+    boxSent(S); // after send(), which counts the message as pending
   };
   /** Attach images to the message, each marked "[ImageN]" at the cursor. */
   // images: paste them (Ctrl+V) or drop image files on the message box. Each gets a "[ImageN]" marker inserted at
