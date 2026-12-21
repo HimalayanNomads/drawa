@@ -54,8 +54,15 @@ function getHeading(session: Session, sessionStopReason: SessionStopReason, ques
   return `${name} ${question ? 'has questions' : 'needs your approval'}`;
 }
 
+type StopListener = (session: Session, reason: SessionStopReason, question: boolean) => void;
+const stopListeners: StopListener[] = [];
+/** `listener` runs whenever a card stops for you: its turn finished, or it waits on an approval, a question or a
+ *  plan (voice mode reads the reply aloud, or says what it waits on). */
+export const onStop = (listener: StopListener) => void stopListeners.push(listener);
+
 /** Tell you a card finished or needs you, without changing focus until you choose its alert. */
 export function notify(session: Session, sessionStopReason: SessionStopReason, question = false) {
+  for (const listener of stopListeners) listener(session, sessionStopReason, question);
   const heading = getHeading(session, sessionStopReason, question),
     message = `${heading}: ${session.title}`,
     away = isAway();

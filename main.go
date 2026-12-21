@@ -4,6 +4,9 @@
 //	drawa [--net] <github-url>       clones into the cache and opens it
 //	drawa --clean [github-url]       removes cached clones with no unsaved work
 //	drawa --update                   installs the latest release over this binary
+//	drawa --voices-install [--typing] [--tiny]   installs local voices: Piper for spoken replies, whisper.cpp for
+//	                                 voice typing (internal/voice); --voices shows what's installed, --voices-remove
+//	                                 deletes it
 //	drawa --version
 //
 // --net also listens on the machine's network address, so another device on the same network can open it;
@@ -44,6 +47,7 @@ import (
 	"drawa/internal/term"
 	"drawa/internal/update"
 	"drawa/internal/uploads"
+	"drawa/internal/voice"
 	"drawa/internal/webassets"
 )
 
@@ -308,6 +312,14 @@ func main() {
 	}
 	if slices.Contains(os.Args[1:], "--clean") { // before preflight: cleaning doesn't need claude
 		if err := remote.Clean(firstArg()); err != nil { // `drawa <url> --clean` cleans only <url>
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		return
+	}
+	// before preflight: installing voices doesn't need claude
+	if handled, err := voice.CLI(os.Args[1:], os.Stdout); handled {
+		if err != nil {
 			fmt.Println(err)
 			os.Exit(1)
 		}

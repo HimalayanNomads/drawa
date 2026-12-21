@@ -1,0 +1,235 @@
+package voice
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// inTemp points Dir at a fresh folder for one test.
+func inTemp(t *testing.T) string {
+	t.Helper()
+	was := Dir
+	Dir = filepath.Join(t.TempDir(), "voices")
+	t.Cleanup(func() { Dir = was })
+	return Dir
+}
+
+func wav(rate uint32, channels uint16, samples int) []byte {
+	b := make([]byte, 44+samples*2*int(channels))
+	copy(b, "RIFF")
+	copy(b[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(b[16:], 16)
+	binary.LittleEndian.PutUint16(b[20:], 1)
+	binary.LittleEndian.PutUint16(b[22:], channels)
+	binary.LittleEndian.PutUint32(b[24:], rate)
+	binary.LittleEndian.PutUint16(b[34:], 16)
+	copy(b[36:], "data")
+	return b
+}
+
+func TestValidWav(t *testing.T) {
+	cases := map[string]struct {
+		data []byte
+		ok   bool
+	}{
+		"16k mono":    {wav(16000, 1, 1600), true},
+		"stereo":      {wav(16000, 2, 1600), false},
+		"44.1k":       {wav(44100, 1, 1600), false},
+		"too long":    {wav(16000, 1, 16000*121), false},
+		"not a wav":   {[]byte(strings.Repeat("x", 100)), false},
+		"header only": {wav(16000, 1, 0), true},
+	}
+	for name, c := range cases {
+		if got := validWav(c.data); got != c.ok {
+			t.Errorf("%s: validWav = %v, want %v", name, got, c.ok)
+		}
+	}
+}
+
+func TestCleanTranscript(t *testing.T) {
+	got := cleanTranscript(" [BLANK_AUDIO]\n Hello there.\n (music) How are   you?\n")
+	if got != "Hello there. How are you?" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func makeTar(t *testing.T, entries ...*tar.Header) string {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, h := range entries {
+		body := []byte("content of " + h.Name)
+		if h.Typeflag == tar.TypeReg {
+			h.Size = int64(len(body))
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			tw.Write(body)
+		}
+	}
+	tw.Close()
+	gz.Close()
+	path := filepath.Join(t.TempDir(), "a.tar.gz")
+	os.WriteFile(path, buf.Bytes(), 0o600)
+	return path
+}
+
+func TestUntar(t *testing.T) {
+	archive := makeTar(t,
+		&tar.Header{Name: "piper/", Typeflag: tar.TypeDir, Mode: 0o755},
+		&tar.Header{Name: "piper/piper", Typeflag: tar.TypeReg, Mode: 0o755},
+		&tar.Header{Name: "piper/espeak-ng-data/en_dict", Typeflag: tar.TypeReg, Mode: 0o644},
+		&tar.Header{Name: "piper/libx.so", Typeflag: tar.TypeSymlink, Linkname: "libx.so.1"},
+		&tar.Header{Name: "other/skipped", Typeflag: tar.TypeReg, Mode: 0o644},
+	)
+	dest := filepath.Join(t.TempDir(), "out")
+	if err := untar(archive, "piper/", dest); err != nil {
+		t.Fatal(err)
+	}
+	if !executable(filepath.Join(dest, "piper")) {
+		t.Error("piper isn't executable")
+	}
+	if _, err := os.Stat(filepath.Join(dest, "espeak-ng-data", "en_dict")); err != nil {
+		t.Error(err)
+	}
+	if link, _ := os.Readlink(filepath.Join(dest, "libx.so")); link != "libx.so.1" {
+		t.Errorf("link = %q", link)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "skipped")); err == nil {
+		t.Error("an entry outside the prefix was unpacked")
+	}
+
+	for name, h := range map[string]*tar.Header{
+		"dotdot path":  {Name: "piper/../../evil", Typeflag: tar.TypeReg, Mode: 0o644},
+		"link outside": {Name: "piper/evil", Typeflag: tar.TypeSymlink, Linkname: "../../etc/passwd"},
+		"link abs":     {Name: "piper/evil", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
+	} {
+		if err := untar(makeTar(t, h), "piper/", filepath.Join(t.TempDir(), "out")); err == nil {
+			t.Errorf("%s: unpacked", name)
+		}
+	}
+}
+
+func TestDownloadChecksSha(t *testing.T) {
+	inTemp(t)
+	os.MkdirAll(Dir, 0o755)
+	body := []byte("the release file")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(body) }))
+	defer srv.Close()
+	sum := sha256.Sum256(body)
+	good := asset{srv.URL, hex.EncodeToString(sum[:]), int64(len(body))}
+	path, err := download(good, "test", func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); !bytes.Equal(data, body) {
+		t.Error("wrong content")
+	}
+	bad := asset{srv.URL, strings.Repeat("0", 64), int64(len(body))}
+	if _, err := download(bad, "test", func(string) {}); err == nil || !strings.Contains(err.Error(), "checksum") {
+		t.Errorf("mismatch: err = %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(Dir, ".download-*")); len(left) != 1 {
+		t.Errorf("the refused download was left behind: %v", left)
+	}
+}
+
+// script writes an executable shell script: stand-ins for piper and whisper-cli.
+func script(t *testing.T, path, body string) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSpeakAndTranscribe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stand-ins")
+	}
+	inTemp(t)
+	if st := Status(); st.Speak || st.Typing {
+		t.Fatalf("empty folder reads as installed: %+v", st)
+	}
+	if _, err := Speak(context.Background(), "hi"); err != ErrNotInstalled {
+		t.Errorf("Speak before install: %v", err)
+	}
+	// the stand-in piper writes what it read on stdin into --output_file (its 6th argument)
+	script(t, filepath.Join(Dir, "piper", "piper"), `cat > "$6"`+"\n")
+	os.MkdirAll(filepath.Join(Dir, "voices"), 0o755)
+	os.WriteFile(filepath.Join(Dir, "voices", "v.onnx"), nil, 0o644)
+	if Status().Speak {
+		t.Error("a voice without its config counts")
+	}
+	os.WriteFile(filepath.Join(Dir, "voices", "v.onnx.json"), []byte("{}"), 0o644)
+	if st := Status(); !st.Speak || st.Voice != "v" {
+		t.Errorf("Status = %+v", st)
+	}
+	out, err := Speak(context.Background(), "Hello\n\nthere")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != "Hello there\n" {
+		t.Errorf("piper got %q (line breaks should join)", out)
+	}
+
+	script(t, filepath.Join(Dir, "whisper", "whisper-cli"), `echo "[BLANK_AUDIO]"; echo " make the button blue"`+"\n")
+	os.WriteFile(filepath.Join(Dir, "whisper", "ggml-tiny.en.bin"), nil, 0o644)
+	if st := Status(); !st.Typing || st.Model != "tiny.en" {
+		t.Errorf("Status = %+v", st)
+	}
+	text, err := Transcribe(context.Background(), wav(16000, 1, 160))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != "make the button blue" {
+		t.Errorf("text = %q", text)
+	}
+	if _, err := Transcribe(context.Background(), wav(48000, 1, 160)); err != ErrBadAudio {
+		t.Errorf("48k audio: %v", err)
+	}
+}
+
+func TestRemove(t *testing.T) {
+	dir := inTemp(t)
+	os.MkdirAll(filepath.Join(dir, "piper"), 0o755)
+	if err := Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("still there")
+	}
+	Dir = t.TempDir() // not a folder named voices
+	if err := Remove(); err == nil {
+		t.Error("removed an unexpected folder")
+	}
+}
+
+func TestCLI(t *testing.T) {
+	inTemp(t)
+	var out bytes.Buffer
+	if handled, _ := CLI([]string{"--net", "."}, &out); handled {
+		t.Error("handled other flags")
+	}
+	if handled, err := CLI([]string{"--voices"}, &out); !handled || err != nil {
+		t.Errorf("--voices: %v %v", handled, err)
+	}
+	if !strings.Contains(out.String(), "Spoken replies (Piper): not installed") {
+		t.Errorf("status: %q", out.String())
+	}
+}

@@ -5,6 +5,7 @@
 
 import { CompletionMode } from '../types/prefs';
 import { TerminalCursor } from '../types/terminal';
+import { VoiceEngine } from '../types/voice';
 import { api, post } from './api';
 import { toast } from './dom';
 
@@ -25,6 +26,8 @@ export interface Prefs {
   sessionActivity: 'show' | 'hide'; // canvas/graph: a session's Files and commands windows and its edit/command/made arrows
   canvasBg: 'dots' | 'grid' | 'plain'; // canvas/core/view.ts: the canvas's background pattern
   canvasTint: 'default' | 'paper' | 'cool' | 'sage' | 'slate'; // canvas/core/view.ts: the canvas's color (tokens.css)
+  voiceInput: VoiceEngine; // lib/speech.ts: what turns speech into text (local whisper.cpp or the browser's)
+  voiceOutput: VoiceEngine; // lib/speech.ts: what reads replies aloud in voice mode (local Piper or the browser's)
 }
 const DEFAULTS: Prefs = {
   ui: 'full',
@@ -43,6 +46,8 @@ const DEFAULTS: Prefs = {
   sessionActivity: 'show',
   canvasBg: 'dots',
   canvasTint: 'default',
+  voiceInput: VoiceEngine.Auto,
+  voiceOutput: VoiceEngine.Auto,
 };
 const KEY = 'drawa:prefs';
 /** A JSON value from localStorage, or null when it's missing or doesn't parse. */

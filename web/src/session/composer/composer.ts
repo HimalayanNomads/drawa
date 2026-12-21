@@ -30,6 +30,8 @@ import { isSend, sendCombo, onSendKey } from '../../lib/sendkey';
 import { command } from '../../lib/keys';
 import { saveSoon } from '../../lib/store';
 import { keepImages } from './drafts';
+import { micButton } from './dictate';
+import { voiceModeButton } from './voicemode';
 
 command({
   label: 'Send (set in Settings)',
@@ -81,7 +83,7 @@ export function composer(S: Session, body: HTMLElement) {
   const note = effortNote(S);
   if (note) gen.append(note);
   gen.append(infoBadge(S));
-  form.append(ta, pick, stopBtn, sendBtn);
+  form.append(ta, micButton(S), voiceModeButton(S), pick, stopBtn, sendBtn);
   chips.hidden = true;
   const dock = make('div', 'dock'); // the card's footer: attached references above a clearly bordered message field
   /** Name the send key on the send button. */

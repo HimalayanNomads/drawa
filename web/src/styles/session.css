@@ -100,6 +100,14 @@
 .send:active{transform:scale(.94)}
 .send.stop{background:var(--ink);color:var(--bg)}
 .send.stop[data-state]{opacity:.5;cursor:progress}
+/* voice typing and voice mode (session/composer/dictate.ts, voicemode.ts): quiet icons until on; the field's border
+   says what the voice is doing, and the pressed button which one is on */
+.card .compose .voice{display:grid;place-items:center;width:30px;height:30px;flex:none;padding:0;border-radius:var(--r-ctl);color:var(--muted)}
+.card .compose .voice svg{width:17px;height:17px}
+.card .compose .voice:hover{background:var(--hover);color:var(--ink)}
+.card .compose .voice.on{background:var(--sel);color:var(--accent-text)}
+.card .compose:is([data-voice=listening],[data-voice=transcribing]){border-color:var(--accent)}
+.card .compose[data-voice=speaking]{border-color:var(--read-hue)}
 
 /* Claude's task list, pinned above the message box */
 .card .tasks{margin:0 0 8px}

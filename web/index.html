@@ -55,6 +55,7 @@
     <button type="button" role="tab" id="set-tab-editor" aria-controls="set-editor" aria-selected="false" tabindex="-1">Editor</button>
     <button type="button" role="tab" id="set-tab-terminal" aria-controls="set-terminal" aria-selected="false" tabindex="-1">Terminal</button>
     <button type="button" role="tab" id="set-tab-notifications" aria-controls="set-notifications" aria-selected="false" tabindex="-1">Sessions</button>
+    <button type="button" role="tab" id="set-tab-voice" aria-controls="set-voice" aria-selected="false" tabindex="-1">Voice</button>
     <button type="button" role="tab" id="set-tab-help" aria-controls="set-help" aria-selected="false" tabindex="-1">Help</button>
   </div>
   <section id="set-appearance" role="tabpanel" aria-labelledby="set-tab-appearance" hidden>
@@ -104,6 +105,24 @@
     <select id="completion"></select>
     <label for="session-activity">Edits and commands<small>Hide leaves just the card: no Files or commands windows, and no arrows</small></label>
     <select id="session-activity"></select>
+  </section>
+  <section id="set-voice" role="tabpanel" aria-labelledby="set-tab-voice" hidden>
+    <label for="voice-input">Voice typing<small>Auto uses local voice typing once it's installed</small></label>
+    <select id="voice-input"></select>
+    <label for="voice-output">Spoken replies<small>How voice mode reads replies aloud</small></label>
+    <select id="voice-output"></select>
+    <label for="voice-name">Browser voice<small>Kept in this browser</small></label>
+    <select id="voice-name"></select>
+    <h3>Local voices <small>free, offline, kept in ~/.drawa/voices</small></h3>
+    <label for="voice-install-speak">Piper<small id="voice-speak-status"></small></label>
+    <button id="voice-install-speak" type="button" class="btn">Install</button>
+    <label for="voice-model">whisper.cpp<small id="voice-typing-status"></small></label>
+    <select id="voice-model"></select>
+    <label for="voice-install-typing"><small>Builds whisper.cpp: needs git, cmake and a C++ compiler</small></label>
+    <button id="voice-install-typing" type="button" class="btn">Install</button>
+    <p id="voice-progress" class="voice-progress" role="status" hidden></p>
+    <label for="voice-remove">Remove<small>Deletes everything in ~/.drawa/voices</small></label>
+    <button id="voice-remove" type="button" class="btn">Remove</button>
   </section>
   <section id="set-help" role="tabpanel" aria-labelledby="set-tab-help" hidden>
     <label for="tour-start">Tour<small>A minute's walk around the canvas, one part at a time</small></label>
