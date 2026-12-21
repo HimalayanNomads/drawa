@@ -5,6 +5,7 @@
 
 import { CompletionMode } from '../types/prefs';
 import { TerminalCursor } from '../types/terminal';
+import { CardContent } from '../types/windows';
 import { api, post } from './api';
 import { toast } from './dom';
 
@@ -25,6 +26,7 @@ export interface Prefs {
   sessionActivity: 'show' | 'hide'; // canvas/graph: a session's Files and commands windows and its edit/command/made arrows
   canvasBg: 'dots' | 'grid' | 'plain'; // canvas/core/view.ts: the canvas's background pattern
   canvasTint: 'default' | 'paper' | 'cool' | 'sage' | 'slate'; // canvas/core/view.ts: the canvas's color (tokens.css)
+  cardContent: CardContent; // canvas/core/cardcontent.ts: what a session card makes opens inside it or on the canvas
 }
 const DEFAULTS: Prefs = {
   ui: 'full',
@@ -43,6 +45,7 @@ const DEFAULTS: Prefs = {
   sessionActivity: 'show',
   canvasBg: 'dots',
   canvasTint: 'default',
+  cardContent: CardContent.External,
 };
 const KEY = 'drawa:prefs';
 /** A JSON value from localStorage, or null when it's missing or doesn't parse. */

@@ -1,6 +1,7 @@
 // How the canvas knows session cards: saved with the layout (open cards by transcript id, which one had focus, the
 // arrows to items their agent made or edited), removable as part of a selection, and referable (dropped on another
 // card's message box, a conversation goes along as context). Imported by session.ts for these registrations.
+import { ownCardContent, setCardContent } from '../../canvas/core/cardcontent';
 import { byIds, type Rect, savedRect } from '../../canvas/core/items';
 import { fit } from '../../canvas/core/placement';
 import { referable } from '../../canvas/core/refs';
@@ -10,6 +11,7 @@ import { who } from '../../lib/agents';
 import { api } from '../../lib/api';
 import { each, persist } from '../../lib/store';
 import type { Session } from '../../types/session';
+import type { CardContent } from '../../types/windows';
 import { hasDraft } from '../composer/drafts';
 import { reportOf } from '../stream/notices';
 import { refreshFallbackPicker } from './backendpicker';
@@ -34,6 +36,7 @@ type SavedCard = Rect &
     model?: string;
     effort?: string;
     backend?: string;
+    content?: CardContent; // the card's own Card Content choice (none: as in Settings)
   }; // no backend: claude
 persist(
   'cards',
@@ -54,6 +57,7 @@ persist(
           standbyUntil: S.standbyUntil,
           limitedUntil: S.limitedUntil,
           switching: S.switching,
+          content: ownCardContent(S.card),
           ...savedRect(S.card),
         }),
       ),
@@ -82,6 +86,7 @@ persist(
           setModel(S, c.model ?? all.model ?? '');
           setEffort(S, c.effort ?? '');
           setRouting(S, c);
+          setCardContent(S.card, c.content, false);
           if (S.segments?.length) await restoreSegments(S);
           renderCard(S);
           continue;
@@ -96,6 +101,7 @@ persist(
           setModel(S, c.model ?? all.model ?? '');
           setEffort(S, c.effort ?? '');
           setRouting(S, c);
+          setCardContent(S.card, c.content, false);
         }
       } catch (e) {
         bad ??= e;
