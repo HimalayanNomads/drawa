@@ -23,7 +23,8 @@ import (
 // the computer's light or dark mode; each mode has its color scheme (the ids in web/src/lib/theme.ts). "symbols":
 // "auto" reads code symbols with universal-ctags when it's installed (internal/symbols), "off" never runs it.
 // "vim": "on" gives the file editor and scratchpads Vim motions. "completion": "toast" shows a notice while
-// present and a system notification while away; "none" skips completion alerts. The terminal* settings are the
+// present and a system notification while away; "none" skips completion alerts. "attention": "alert" notifies while
+// away for questions, approvals and plans; "none" skips those browser notifications. The terminal* settings are the
 // terminal windows' (internal/term, web/src/items/terminal): a font list ("" = an installed Nerd Font, else the code
 // font), a size in px, the cursor's shape, the shell new ones start ("" = $SHELL; else one listed in /etc/shells),
 // and whether what runs in one may set the clipboard (OSC 52: any output can carry it, a file you cat included, so
@@ -33,7 +34,7 @@ import (
 // "canvasBg" is the canvas's background: "dots" or "grid" lines on the 16px placement grid, or "plain".
 // "canvasTint" colors the canvas behind it: "default" (the scheme's own), "paper", "cool", "sage" or "slate"
 // (web/src/styles/tokens.css).
-var Defaults = map[string]any{"ui": "full", "theme": "system", "lightScheme": "claude-light", "darkScheme": "claude-dark", "symbols": "auto", "vim": "off", "completion": "toast",
+var Defaults = map[string]any{"ui": "full", "theme": "system", "lightScheme": "claude-light", "darkScheme": "claude-dark", "symbols": "auto", "vim": "off", "completion": "toast", "attention": "alert",
 	"terminalFont": "", "terminalFontSize": "13", "terminalCursor": "block", "terminalShell": "", "terminalClipboard": "off",
 	"scratchpadDblclick": "edit", "sessionActivity": "show", "canvasBg": "dots", "canvasTint": "default"}
 
@@ -47,6 +48,7 @@ var checks = map[string]func(string) bool{
 	"symbols":     oneOf("auto", "off"),
 	"vim":         oneOf("off", "on"),
 	"completion":  oneOf("browser", "toast", "none"), // browser is a legacy alias, migrated by withDefaults
+	"attention":   oneOf("alert", "none"),
 
 	"terminalFont": fontRe.MatchString,
 	// the same sizes as SIZES in web/src/items/terminal/termprefs.ts
