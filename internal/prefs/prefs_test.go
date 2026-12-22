@@ -93,9 +93,13 @@ func TestSet(t *testing.T) {
 	if got, err := Set(map[string]any{"canvasTint": "sage"}); err != nil || got["canvasTint"] != "sage" {
 		t.Fatalf("Set canvasTint = %v, %v", got, err)
 	}
+	if got, err := Set(map[string]any{"cardContent": "inline"}); err != nil || got["cardContent"] != "inline" {
+		t.Fatalf("Set cardContent = %v, %v", got, err)
+	}
 	for _, bad := range []map[string]any{{"ui": "tiny"}, {"ui": 1}, {"nope": "full"}, {"ui": "full", "nope": "x"},
 		{"theme": "auto"}, {"lightScheme": "../x"}, {"darkScheme": "Rose Pine"}, {"darkScheme": ""},
-		{"canvasBg": "lines"}, {"canvasBg": ""}, {"canvasTint": "#ff0000"}, {"canvasTint": ""}} {
+		{"canvasBg": "lines"}, {"canvasBg": ""}, {"canvasTint": "#ff0000"}, {"canvasTint": ""},
+		{"cardContent": "Inline"}, {"cardContent": ""}} {
 		if _, err := Set(bad); !errors.Is(err, ErrInvalid) {
 			t.Errorf("Set(%v) = %v, want ErrInvalid", bad, err)
 		}

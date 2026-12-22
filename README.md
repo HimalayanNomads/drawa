@@ -268,6 +268,7 @@ Settings that follow you to every project and browser live in `~/.drawa/config.j
 | `terminalClipboard` | `off` | `on` lets programs in a terminal copy to your clipboard (OSC 52, as vim and tmux do). Off by default: anything a terminal prints can carry it, a file you `cat` included. |
 | `canvasBg` | `dots` | The canvas's pattern: `dots`, `grid` or `plain`. Also in Settings → Appearance and Ctrl+K. |
 | `canvasTint` | `default` | The canvas's color: `default` (your color scheme's own), `paper` (warm), `cool` (blue-grey), `sage` (soft green) or `slate` (a step darker, so windows stand out more). Each follows light and dark mode. Also in Settings → Appearance and Ctrl+K. |
+| `cardContent` | `external` | Where the windows and agents a session makes open: `external` onto the canvas beside its card, `inline` as tabs inside the card (listed in its count menu, behind the chat; a plan to review shows in front). A card's right-click menu can pick its own, which wins and is saved with the layout. It only decides where new ones start: you can still pull windows in or pop them out. Also in Settings → Sessions. |
 
 Fonts and which key sends a message are kept per browser.
 

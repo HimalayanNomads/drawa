@@ -1,6 +1,15 @@
 // A card's windows and agents (canvas/core/windows.ts), and how they're saved with the layout (key 'windows'). The
 // saved shapes are a public format: never reshape them.
 
+/** Card Content: where the windows and agents a session card makes open (canvas/core/cardcontent.ts). The values are
+ *  what ~/.drawa/config.json and the saved layout hold: never change one. */
+export enum CardContent {
+  /** onto the canvas, in the card's lane (as before the setting) */
+  External = 'external',
+  /** inside the card, as tabs behind its chat */
+  Inline = 'inline',
+}
+
 /** What a card's sub-agent is doing. */
 export enum AgentState {
   Running = 'running',
