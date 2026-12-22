@@ -36,7 +36,8 @@ func oneShot(prompt, text string) (bool, string) {
 	}
 	in, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]any{"content": prompt + "\n\n" + text}})
 	r, err := procx.RunEnv(180*time.Second, string(in)+"\n", nil,
-		"agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "-p=")
+		"agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
+		"--settings", defaultSettings, "-p=")
 	if err != nil {
 		return false, err.Error()
 	}

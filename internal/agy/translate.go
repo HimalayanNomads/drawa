@@ -300,11 +300,15 @@ func toolOutput(v any) string {
 
 // tools maps agy's tool names to Claude's, which the page draws specially, and each one's input fields: Claude's
 // field, then agy's names for it. ponytail: agy's parameter names were read off its stream for the tools seen
-// (view_file, write_to_file, run_command); the rest are its documented names, and an unknown one is shown generic.
+// (view_file, write_to_file, run_command; since 1.5 read_file, write_file, edit_file with Path); the rest are its
+// documented names, and an unknown one is shown generic.
 var tools = map[string]struct {
 	name   string
 	fields [][]string
 }{
+	"read_file":                  {"Read", [][]string{{"file_path", "Path"}}},
+	"write_file":                 {"Write", [][]string{{"file_path", "Path"}, {"content", "Content", "CodeContent"}}},
+	"edit_file":                  {"Edit", [][]string{{"file_path", "Path"}}},
 	"view_file":                  {"Read", [][]string{{"file_path", "AbsolutePath", "FilePath", "TargetFile"}}},
 	"write_to_file":              {"Write", [][]string{{"file_path", "TargetFile", "AbsolutePath"}, {"content", "CodeContent", "Content"}}},
 	"replace_file_content":       {"Edit", [][]string{{"file_path", "TargetFile", "AbsolutePath"}, {"old_string", "TargetContent"}, {"new_string", "ReplacementContent"}}},
