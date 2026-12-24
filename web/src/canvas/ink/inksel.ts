@@ -15,7 +15,7 @@ function bbox(s: Stroke) {
   if (s.bb) return s.bb;
   if (s.t != null && !s.sh) {
     const [x, y] = s.p[0];
-    return (s.bb = [x, y, x + textWidth(s.t, s.s), y + textHeight(s.t, s.s)]);
+    return (s.bb = [x, y, x + textWidth(s.t, s.s, s.hand), y + textHeight(s.t, s.s)]);
   }
   const xs = s.p.map(q => q[0]),
     ys = s.p.map(q => q[1]),
@@ -36,11 +36,15 @@ export function strokesIn(r: Box) {
     .filter(s => !s.host && over(s, r))
     .map(s => {
       const line = s.el?.querySelector('.ink-line') ?? s.el; // a shape's or a filled pen stroke's outline
+      const label = s.el?.querySelector('.ink-label');
       return {
         d: line?.getAttribute('d') ?? '',
         area: s.el?.querySelector('.ink-fill')?.getAttribute('d') ?? '',
         color: s.el ? getComputedStyle(s.el).fill : '#000',
         text: s.t,
+        solid: s.solid,
+        hand: s.hand,
+        textColor: label ? getComputedStyle(label).fill : undefined, // on a solid fill: not the stroke's color
         ...(s.sh && s.t ? { at: labelAt(s), size: s.fs!, centered: true } : { at: s.p[0], size: s.s, centered: false }),
       };
     });

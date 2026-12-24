@@ -8,6 +8,7 @@ import { link } from '../graph/graph';
 import { addLink, endById, userLinks } from '../graph/links';
 import { canvasStrokes, hasInkOver, shapesOn, textsOn } from '../ink/inksel';
 import type { Stroke } from '../ink/stroke';
+import { handFont } from '../ink/textsize';
 import { answerBlocks, drawingBox, drawTools, listDrawings, readDrawing } from './drawtools';
 import { items, type Rect, rect, shortId } from './items';
 import { revealRect, spotBeside } from './placement';
@@ -223,6 +224,7 @@ async function runTool(S: Session, tool: string, a: Args): Promise<Block[]> {
     return textBlocks(JSON.stringify({ from: endId(from), to: endId(to) }));
   }
   const drawTool = drawTools.get(tool);
+  if (drawTool) await handFont(); // measured with, so there first
   if (drawTool) return answerBlocks(drawTool(S, a));
   throw new Error(`Unknown canvas tool ${tool}.`);
 }

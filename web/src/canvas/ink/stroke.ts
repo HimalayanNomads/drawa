@@ -22,6 +22,7 @@ import { fillPath, outlinePoints, type Shape } from './shapegeom';
 // `t` is then a label centered in it, `fs` the label's font size.
 // `row`, `bb` (bounding box) and `dx`/`dy` (how far a drag has shifted it so far, canvas units) are only kept in memory.
 // `id`: given the first time a canvas-level stroke joins a group (items/group/groupink.ts), so the group can name it.
+// `solid`: its fill is opaque, not a tint. `hand`: its text is handwritten.
 // `by`: the card whose agent drew it (canvas/core/drawtools.ts); none on yours.
 // `g`: the id of the frameless group it's in (Excalidraw's kind: selecting one selects all; canvas/ink/inksel.ts).
 export interface Stroke {
@@ -41,6 +42,8 @@ export interface Stroke {
   id?: string;
   g?: string;
   by?: string;
+  solid?: boolean;
+  hand?: boolean;
   host?: HTMLElement;
   el?: SVGPathElement | SVGTextElement | SVGGElement;
   row?: HTMLElement;
@@ -118,6 +121,8 @@ function part(cls: string, d: string) {
   path.setAttribute('d', d);
   return path;
 }
+/** The class of a stroke's fill: a tint, or solid. */
+const fillClass = (stroke: Stroke) => (stroke.solid ? 'ink-fill solid' : 'ink-fill');
 /** Draw a pen stroke: one path, or a group like a shape's when it's filled. */
 function paintPen(stroke: Stroke) {
   const tag = stroke.f ? 'g' : 'path';
@@ -130,7 +135,7 @@ function paintPen(stroke: Stroke) {
     stroke.el = fresh;
   }
   stroke.el.setAttribute('class', `ink-${stroke.c}${stroke.f ? ' ink-shape' : ''}`);
-  if (stroke.f) stroke.el.replaceChildren(part('ink-fill', pathOf(stroke.p)), part('ink-line', outline(stroke)));
+  if (stroke.f) stroke.el.replaceChildren(part(fillClass(stroke), pathOf(stroke.p)), part('ink-line', outline(stroke)));
   else stroke.el.setAttribute('d', outline(stroke));
 }
 /** Draw a shape: its outline, over its fill when it has one. */
@@ -139,7 +144,7 @@ function paintShape(s: Stroke) {
   g.setAttribute('class', `ink-${s.c} ink-shape`);
   const area = s.f ? fillPath(s.sh!, s.p[0], s.p[1]) : '';
   g.replaceChildren(
-    ...(area ? [part('ink-fill', area)] : []),
+    ...(area ? [part(fillClass(s), area)] : []),
     part('ink-line', shapeOutline(s)),
     ...(s.t ? [shapeLabel(s)] : []),
   );
@@ -154,7 +159,7 @@ export function labelAt(shape: Stroke): [number, number] {
 function shapeLabel(shape: Stroke) {
   const label = document.createElementNS(NS, 'text');
   const [x, top] = labelAt(shape);
-  label.setAttribute('class', 'ink-label');
+  label.setAttribute('class', shape.hand ? 'ink-label ink-hand' : 'ink-label');
   label.setAttribute('font-size', String(shape.fs));
   label.replaceChildren(...textLines(shape.t!, x, top, shape.fs!));
   return label;
@@ -163,7 +168,7 @@ function shapeLabel(shape: Stroke) {
 function paintText(s: Stroke) {
   const el = (s.el ??= layer(s.host).appendChild(document.createElementNS(NS, 'text'))) as SVGTextElement;
   const [x, y] = s.p[0];
-  el.setAttribute('class', `ink-${s.c} ink-text`);
+  el.setAttribute('class', `ink-${s.c} ink-text${s.hand ? ' ink-hand' : ''}`);
   el.setAttribute('font-size', String(s.s));
   el.replaceChildren(...textLines(s.t!, x, y, s.s));
 }
@@ -176,6 +181,10 @@ const textLines = (text: string, x: number, top: number, fontSize: number) =>
     span.textContent = line || ' ';
     return span;
   });
+// text measured before its font came is measured again
+document.fonts.addEventListener('loadingdone', () => {
+  for (const stroke of strokes) if (stroke.t != null) stroke.bb = undefined;
+});
 /** Take strokes off the drawing (any number at once: one pass over the list). */
 export function remove(...gone: Stroke[]) {
   if (!gone.length) return;
@@ -201,7 +210,7 @@ export function clearInk(host: HTMLElement) {
 /** A stroke as data: what's saved with the layout, and what actions carry (canvas/ink/inkactions.ts). */
 export type Saved = Omit<Stroke, 'el' | 'host' | 'row' | 'bb' | 'sel' | 'dx' | 'dy'>;
 /** A stroke as data, rounded. */
-export const strokeData = ({ c, s, sim, p, h, t, sh, f, fs, a, o, k, rid, id, g, by }: Stroke): Saved => ({
+export const strokeData = ({ c, s, sim, p, h, t, sh, f, fs, a, o, k, rid, id, g, by, solid, hand }: Stroke): Saved => ({
   c,
   s: +s.toFixed(2),
   sim,
@@ -211,7 +220,8 @@ export const strokeData = ({ c, s, sim, p, h, t, sh, f, fs, a, o, k, rid, id, g,
   ...(by ? { by } : {}),
   p: p.map(q => q.map(n => +n.toFixed(1))),
   ...(t != null ? { t } : {}),
-  ...(f ? { f } : {}),
+  ...(f ? { f, ...(solid ? { solid } : {}) } : {}),
+  ...(hand ? { hand } : {}),
   ...(sh ? { sh, ...(t && fs ? { fs: +fs.toFixed(2) } : {}) } : {}),
   ...(a != null ? { a, o: Math.round(o!), k, ...(rid ? { rid } : {}) } : {}),
 });

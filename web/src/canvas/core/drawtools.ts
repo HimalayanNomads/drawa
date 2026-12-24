@@ -16,6 +16,8 @@ import {
   COLORS,
   choiceOf,
   FONT_SIZE,
+  FONTS,
+  fillOf,
   labelRoom,
   lengthOf,
   numberOf,
@@ -87,7 +89,7 @@ function textBox(stroke: Stroke): Box | null {
   if (!stroke.t) return null;
   if (!stroke.sh) return strokeRect(stroke);
   const [middle, top] = labelAt(stroke),
-    w = textWidth(stroke.t, stroke.fs!);
+    w = textWidth(stroke.t, stroke.fs!, stroke.hand);
   return { x: middle - w / 2, y: top, w, h: textHeight(stroke.t, stroke.fs!) };
 }
 /** What's wrong with these drawings' text: labels too big for their shape, and text over other text. */
@@ -252,7 +254,7 @@ function notMoving(list: Stroke[]) {
 function redraw(S: Session, args: Args): Answer {
   const list = ownDrawings(S, args.ids),
     [first] = list,
-    fields = ['x', 'y', 'w', 'h', 'text', 'font_size', 'color', 'size', 'fill'];
+    fields = ['x', 'y', 'w', 'h', 'text', 'font', 'font_size', 'color', 'size', 'fill'];
   if (fields.every(field => args[field] == null)) throw new Error(`Nothing to change: pass ${fields.join(', ')}.`);
   // everything is checked before anything changes
   const from = pointsBox(list),
@@ -266,7 +268,9 @@ function redraw(S: Session, args: Args): Answer {
     scaleY = args.h != null ? lengthOf(args.h, 'h') / from.h : 1;
   const color = args.color != null ? choiceOf(COLORS, args.color, 'color', 'ink') : null,
     width = args.size != null ? choiceOf(PEN_WIDTHS, args.size, 'size', 'medium') : null,
-    fontSize = args.font_size != null ? lengthOf(args.font_size, 'font_size') : null;
+    fontSize = args.font_size != null ? lengthOf(args.font_size, 'font_size') : null,
+    hand = args.font != null ? choiceOf(FONTS, args.font, 'font', 'plain') : null,
+    fill = args.fill != null ? fillOf(args.fill, 'fill') : null;
   const text = args.text != null ? String(args.text).trim() : null;
   if (text != null && (list.length > 1 || (first.t == null && (!first.sh || first.sh === 'line'))))
     throw new Error('text needs one shape id: a text, or a rectangle, ellipse or diamond to label.');
@@ -276,14 +280,16 @@ function redraw(S: Session, args: Args): Answer {
     stroke.p = stroke.p.map(([pointX, pointY]) => [x + (pointX - from.x) * scaleX, y + (pointY - from.y) * scaleY]);
     if (color) stroke.c = color;
     if (width && (stroke.sh || stroke.t == null)) stroke.s = width; // a text's `s` is its font size
-    if (typeof args.fill === 'boolean' && stroke.sh !== 'line' && (stroke.sh || stroke.t == null)) stroke.f = args.fill;
+    if (fill && stroke.sh !== 'line' && (stroke.sh || stroke.t == null)) Object.assign(stroke, fill);
+    if (hand != null && (stroke.t != null || text)) stroke.hand = hand;
     if (text != null) stroke.t = text || undefined;
     if (stroke.sh) {
       if (stroke.t) stroke.fs = fontSize ?? stroke.fs ?? FONT_SIZE;
-      if (text) stroke.t = wrapText(text, stroke.fs!, labelRoom(stroke).w);
+      if (text) stroke.t = wrapText(text, stroke.fs!, labelRoom(stroke).w, stroke.hand);
     } else if (stroke.t != null) {
       stroke.s = fontSize ?? stroke.s;
-      if (loneText && newWidth) stroke.t = wrapText(text ?? stroke.t.replaceAll('\n', ' '), stroke.s, newWidth);
+      if (loneText && newWidth)
+        stroke.t = wrapText(text ?? stroke.t.replaceAll('\n', ' '), stroke.s, newWidth, stroke.hand);
     }
     paint(stroke);
   }

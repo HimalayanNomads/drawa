@@ -14,8 +14,24 @@ export const COLORS: Record<string, string> = {
   violet: 'write',
   amber: 'run',
   red: 'danger',
+  blue: 'blue',
+  green: 'green',
+  pink: 'pink',
+  gray: 'gray',
+  paper: 'paper',
 };
 export const PEN_WIDTHS: Record<string, number> = { thin: 2, medium: 4, thick: 9 };
+/** Handwriting, or the interface font. */
+export const FONTS: Record<string, boolean> = { plain: false, hand: true };
+/** A fill as a stroke holds it: filled or not, and whether it's opaque. */
+type Fill = Required<Pick<Stroke, 'f' | 'solid'>>;
+const FILLS: Record<string, Fill> = {
+  none: { f: false, solid: false },
+  light: { f: true, solid: false },
+  solid: { f: true, solid: true },
+  true: { f: true, solid: false }, // plain yes or no works too
+  false: { f: false, solid: false },
+};
 export const FONT_SIZE = 18;
 const MAX_SHAPES = 200; // per call, before repeats
 const MAX_STROKES = 1000; // per call, repeats included
@@ -42,6 +58,12 @@ export function choiceOf<Value>(table: Record<string, Value>, value: unknown, na
   if (!Object.hasOwn(table, key)) throw new Error(`${name} must be one of: ${Object.keys(table).join(', ')}.`);
   return table[key];
 }
+/** A fill argument as a stroke's fields. */
+export function fillOf(value: unknown, name: string): Fill {
+  const key = String(value ?? 'none');
+  if (!Object.hasOwn(FILLS, key)) throw new Error(`${name} must be one of: none, light, solid.`);
+  return FILLS[key];
+}
 /** A list of [x, y] points, checked. */
 function pointsOf(value: unknown, name: string): Point[] {
   if (!Array.isArray(value) || value.length < 2 || value.length > MAX_POINTS)
@@ -67,10 +89,12 @@ function strokeFrom(shape: Args, index: number, cid: string): Stroke {
   const kind = String(shape.kind);
   const width = choiceOf(PEN_WIDTHS, shape.size, name('size'), 'medium');
   const text = typeof shape.text === 'string' ? shape.text.trim() : '';
+  const hand = choiceOf(FONTS, shape.font, name('font'), 'plain'),
+    fill = fillOf(shape.fill, name('fill'));
   const base = { c: choiceOf(COLORS, shape.color, name('color'), 'ink'), s: width, sim: false, id: uuid(), by: cid };
   if (kind === 'pen' || kind === 'arrow') {
     const path = curveThrough(pointsOf(shape.points, name('points')), width * 1.5, shape.straight === true);
-    if (kind === 'pen') return { ...base, p: path, ...(shape.fill === true ? { f: true } : {}) };
+    if (kind === 'pen') return { ...base, p: path, ...(fill.f ? fill : {}) };
     const [start, end] = [path[0], path[path.length - 1]],
       headLength = Math.min(8 + width * 2, Math.max(4, Math.hypot(end[0] - start[0], end[1] - start[1]) / 2));
     return { ...base, p: arrowPath(path, headLength, width, shape.both_ends === true) };
@@ -85,13 +109,13 @@ function strokeFrom(shape: Args, index: number, cid: string): Stroke {
   const fontSize = lengthOf(shape.font_size, name('font_size'), FONT_SIZE);
   if (kind === 'text') {
     if (!text) throw new Error(`${name('text')} is required for text.`);
-    const wrapped = shape.w == null ? text : wrapText(text, fontSize, lengthOf(shape.w, name('w')));
-    return { ...base, s: fontSize, p: [[x, y]], t: wrapped };
+    const wrapped = shape.w == null ? text : wrapText(text, fontSize, lengthOf(shape.w, name('w')), hand);
+    return { ...base, hand, s: fontSize, p: [[x, y]], t: wrapped };
   }
   if (!isShape(kind)) throw new Error(`${name('kind')} must be one of: pen, arrow, text, ${SHAPES.join(', ')}.`);
   const corner: Point = [x + lengthOf(shape.w, name('w')), y + lengthOf(shape.h, name('h'))];
-  const stroke: Stroke = { ...base, sh: kind, p: [[x, y], corner], ...(shape.fill === true ? { f: true } : {}) };
-  return text ? { ...stroke, t: wrapText(text, fontSize, labelRoom(stroke).w), fs: fontSize } : stroke;
+  const stroke: Stroke = { ...base, sh: kind, p: [[x, y], corner], ...(fill.f ? fill : {}) };
+  return text ? { ...stroke, hand, t: wrapText(text, fontSize, labelRoom(stroke).w, hand), fs: fontSize } : stroke;
 }
 
 /** How far each copy of a shape is from the first (`repeat`: a grid); just the shape itself without one. */

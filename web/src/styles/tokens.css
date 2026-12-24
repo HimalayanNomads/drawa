@@ -21,6 +21,9 @@
   --read:oklch(from var(--read-hue) var(--text-l) c h);--edit:oklch(from var(--c-cyan) var(--text-l) c h);--write:oklch(from var(--c-purple) var(--text-l) c h);--run:oklch(from var(--c-orange) var(--text-l) c h);
   --code:color-mix(in oklab,var(--c-canvas) 55%,var(--c-bg));
   --syn-key:var(--write);--syn-str:oklch(from var(--c-green) var(--text-l) c h);--syn-num:var(--run);--syn-fn:oklch(from var(--c-blue) var(--text-l) c h);--syn-com:var(--c-muted);
+  /* more pens for drawings (canvas.css .ink-*); pink is the scheme's red turned to a pink hue */
+  --pen-blue:var(--c-blue);--pen-green:var(--c-green);--pen-pink:oklch(from var(--c-red) l c 350);--pen-gray:var(--c-muted);
+  --hand:"Virgil",system-ui,sans-serif; /* handwriting on drawings (its face: lib/fonts.ts) */
   --add-hue:var(--c-green);--del-hue:var(--c-red);
   --add:oklch(from var(--c-green) var(--text-l) c h);--add-bg:color-mix(in oklab,var(--c-green) 14%,var(--c-bg));
   --del:oklch(from var(--c-red) var(--text-l) c h);--del-bg:color-mix(in oklab,var(--c-red) 13%,var(--c-bg));

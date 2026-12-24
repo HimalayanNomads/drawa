@@ -45,7 +45,10 @@
 .ink-box{position:relative;aspect-ratio:var(--ar);width:min(100cqw,calc(100cqh * var(--ar)))}
 .ink-box>:not(svg.ink-local){display:block;width:100%;height:100%}
 body.erasing .ink-local path{pointer-events:visiblePainted;stroke:transparent;stroke-width:14px}
-.ink-ink{fill:var(--ink)}.ink-edit{fill:var(--edit-hue)}.ink-write{fill:var(--write-hue)}.ink-run{fill:var(--run-hue)}.ink-danger{fill:var(--del-hue)}
+:is(.ink-ink,.ink-edit,.ink-write,.ink-run,.ink-danger,.ink-blue,.ink-green,.ink-pink,.ink-gray,.ink-paper){fill:var(--pen)}
+.ink-ink{--pen:var(--ink)}.ink-edit{--pen:var(--edit-hue)}.ink-write{--pen:var(--write-hue)}.ink-run{--pen:var(--run-hue)}.ink-danger{--pen:var(--del-hue)}
+.ink-blue{--pen:var(--pen-blue)}.ink-green{--pen:var(--pen-green)}.ink-pink{--pen:var(--pen-pink)}.ink-gray{--pen:var(--pen-gray)}
+.ink-paper{--pen:var(--canvas)} /* the canvas's own color: text on a solid fill, or covering what's under it */
 #ink-capture{position:absolute;inset:0;cursor:crosshair;touch-action:none;background:color-mix(in oklab,var(--accent) 3%,transparent)}
 /* Draw mode reaches pinned windows too: the sidebar sits in the stage right before the capture layer, so dropping
    its z-index while you draw puts the capture layer on top of it */
@@ -60,6 +63,9 @@ body.erasing .ink-text:hover{opacity:.45}
 /* shapes (canvas/shapes.ts): outline in the ink color, a light fill when asked. In Select mode shapes and your text are
    objects: hover the drawn part (not an unfilled shape's inside) to move them. */
 .ink-shape .ink-fill{fill-opacity:.16}
+.ink-shape .ink-fill.solid{fill-opacity:1}
+.ink-fill.solid~.ink-label{fill:oklch(from var(--pen) var(--on-l) 0 0)} /* black or white, whichever reads better on it */
+:is(.ink-text,.ink-label,.ink-editor).ink-hand{font-family:var(--hand)}
 #stage:not(.hand) .ink-shape .ink-line{pointer-events:visiblePainted;cursor:grab} /* the outline only: a filled shape over a window mustn't eat its clicks */
 #stage:not(.hand) .ink-text{pointer-events:bounding-box;cursor:grab}
 /* a pen stroke on the canvas itself, by a few px of slack around it (a thin line is hard to hit) */
@@ -86,6 +92,8 @@ body:not(.drawing) #stage:not(.hand) .ink-label{pointer-events:visiblePainted;cu
 body.drawing .shape-sel{display:none}
 .ink-editor{position:fixed;z-index:var(--z-menu);min-width:40px;margin:0;padding:0 2px;border:1px dashed var(--accent);border-radius:var(--r-ctl);background:color-mix(in oklab,var(--bg) 70%,transparent);font-family:var(--sans);font-weight:500;line-height:1.25;resize:none;overflow:hidden;outline:none;white-space:pre;color:var(--ink)}
 .ink-editor.ink-c-edit{color:var(--edit-hue)}.ink-editor.ink-c-write{color:var(--write-hue)}.ink-editor.ink-c-run{color:var(--run-hue)}.ink-editor.ink-c-danger{color:var(--del-hue)}
+.ink-editor.ink-c-blue{color:var(--pen-blue)}.ink-editor.ink-c-green{color:var(--pen-green)}.ink-editor.ink-c-pink{color:var(--pen-pink)}.ink-editor.ink-c-gray{color:var(--pen-gray)}
+.ink-editor.ink-c-paper{color:var(--ink)} /* its box is the canvas's color: paper on it wouldn't show */
 body.erasing #ink path{pointer-events:visiblePainted;stroke:transparent;stroke-width:14px;vector-effect:non-scaling-stroke}
 body.erasing #ink path:hover{opacity:.45}
 

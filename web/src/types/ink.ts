@@ -25,6 +25,8 @@ export type StrokeSnapshot = {
   size?: number;
   labelSize?: number;
   filled?: boolean;
+  solid?: boolean;
+  hand?: boolean;
 };
 
 /** Strokes changed in place (resized, retyped, restyled): `before` and `after` line up with `ids`. */

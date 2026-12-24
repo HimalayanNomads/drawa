@@ -16,10 +16,12 @@ const Instructions = "This session runs inside Drawa: the user is looking at a v
 	"- To sketch, or to mark or circle something, draw with canvas_draw; you can redraw or erase only your own drawings.\n" +
 	"- Keep ordinary short answers in the chat."
 
-// The Draw toolbar's colors and pen widths as agents name them (COLORS and PEN_WIDTHS in canvas/core/drawtools.ts).
+// The colors, pen widths, fills and fonts of drawings as agents name them (COLORS, PEN_WIDTHS, FILLS and FONTS in canvas/core/drawshapes.ts).
 var (
-	drawColors = []string{"ink", "teal", "violet", "amber", "red"}
+	drawColors = []string{"ink", "teal", "violet", "amber", "red", "blue", "green", "pink", "gray", "paper"}
 	penWidths  = []string{"thin", "medium", "thick"}
+	fills      = []string{"none", "light", "solid"}
+	fonts      = []string{"plain", "hand"}
 	noPicture  = map[string]any{"type": "boolean", "description": "false: leave the picture out of the answer (default true)"}
 )
 
@@ -144,10 +146,11 @@ var Tools = []map[string]any{
 							"w":         map[string]any{"type": "number", "description": "rect, ellipse, diamond: width; text: wrap it to this width"},
 							"h":         map[string]any{"type": "number", "description": "rect, ellipse, diamond: height"},
 							"text":      map[string]any{"type": "string", "description": "text: what it says; rect, ellipse, diamond: a label centered in it, wrapped to fit its width (\\n breaks lines)"},
+							"font":      map[string]any{"type": "string", "enum": fonts, "description": "hand is handwriting, which suits the hand-drawn shapes: use it for titles and labels; plain (default) for numbers and longer text"},
 							"font_size": map[string]any{"type": "number", "description": "Text and labels (default 18; lines are 1.25 of it apart)"},
-							"color":     map[string]any{"type": "string", "enum": drawColors, "description": "Default ink (dark on light, light on dark)"},
+							"color":     map[string]any{"type": "string", "enum": drawColors, "description": "Each has a version for the light and the dark theme. Default ink (dark on light, light on dark); gray for secondary text; paper is the canvas's own color, for text on a solid fill or to cover something"},
 							"size":      map[string]any{"type": "string", "enum": penWidths, "description": "Pen width (default medium)"},
-							"fill":      map[string]any{"type": "boolean", "description": "rect, ellipse, diamond: tint the inside; pen: tint the area it encloses, its end joined to its start"},
+							"fill":      map[string]any{"type": "string", "enum": fills, "description": "rect, ellipse, diamond: the inside; pen: the area it encloses, its end joined to its start. light is a see-through tint, solid is opaque (a label on it turns black or white to stay readable). Default none"},
 							"repeat": map[string]any{
 								"type":        "object",
 								"description": "Draw it as a grid of copies, e.g. 100 dots: columns 10, rows 10, dx 20, dy 20 (at most 1000 shapes per call, copies included)",
@@ -187,7 +190,8 @@ var Tools = []map[string]any{
 				"font_size": map[string]any{"type": "number", "description": "Text and labels"},
 				"color":     map[string]any{"type": "string", "enum": drawColors},
 				"size":      map[string]any{"type": "string", "enum": penWidths, "description": "Pen width"},
-				"fill":      map[string]any{"type": "boolean"},
+				"fill":      map[string]any{"type": "string", "enum": fills},
+				"font":      map[string]any{"type": "string", "enum": fonts},
 				"picture":   noPicture,
 			},
 			"required": []string{"ids"},

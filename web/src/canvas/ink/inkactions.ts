@@ -72,6 +72,8 @@ defineAction<InkChange>(InkActionType.Change, {
       stroke.s = after.size ?? stroke.s;
       stroke.fs = after.labelSize ?? stroke.fs;
       stroke.f = after.filled ?? stroke.f;
+      stroke.solid = after.solid ?? stroke.solid;
+      stroke.hand = after.hand ?? stroke.hand;
       paint(stroke);
     }
     if (list.length) changed();
@@ -117,6 +119,8 @@ const snapshotOf = (list: Stroke[]): StrokeSnapshot[] =>
     size: stroke.s,
     labelSize: stroke.fs,
     filled: !!stroke.f,
+    solid: !!stroke.solid,
+    hand: !!stroke.hand,
   }));
 
 /** Call before strokes change in place (resized, retyped); call what it returns once they have, to record it. */
