@@ -3,9 +3,11 @@
 
 import { uuid } from '../../lib/dom';
 import type { Mover } from '../core/drag';
+import type { Rect } from '../core/items';
 import { changed, view } from '../core/view';
 import { recordStrokesMoved } from './inkactions';
-import { SHAPE_NAME } from './shapegeom';
+import { along, type Mark, roomTaken } from './inkroom';
+import { outlinePoints, SHAPE_NAME } from './shapegeom';
 import { FIT, inkPlaced, isFitHost, labelAt, paint, type Stroke, strokes, unitsPerHostPx } from './stroke';
 import { textHeight, textWidth } from './textsize';
 
@@ -106,6 +108,32 @@ export const strokeRect = (s: Stroke): Box => {
   const [x0, y0, x1, y1] = bbox(s);
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 };
+/** Each stroke's line as small rects, kept until the stroke changes (its measured box is a new one then). */
+const lines = new WeakMap<object, Rect[]>();
+function lineOf(s: Stroke) {
+  const key = bbox(s);
+  let line = lines.get(key);
+  if (!line) {
+    line = along(s.sh && s.sh !== 'line' ? outlinePoints(s.sh, s.p[0], s.p[1], 32) : s.p);
+    lines.set(key, line);
+  }
+  return line;
+}
+function markOf(s: Stroke): Mark {
+  const mark: Mark = { box: strokeRect(s), group: s.g };
+  if (s.f || (s.t != null && !s.sh)) return mark; // filled, or text: all of its box
+  mark.line = () => lineOf(s);
+  mark.outline = !!s.sh && s.sh !== 'line';
+  if (s.sh && s.t) {
+    const [middle, y] = labelAt(s),
+      w = textWidth(s.t, s.fs!, s.hand);
+    mark.label = { x: middle - w / 2, y, w, h: textHeight(s.t, s.fs!) };
+  }
+  return mark;
+}
+/** The room drawings take on the canvas when a free spot is looked for (inkroom.ts `roomTaken`). */
+export const inkRoom = (source: Rect | null, spot?: Rect, under?: Rect[], from = canvasStrokes()) =>
+  roomTaken(from.map(markOf), source, spot, under);
 /** Mark a stroke as selected or not. */
 export const markStroke = (s: Stroke, on: boolean) => {
   s.sel = on;

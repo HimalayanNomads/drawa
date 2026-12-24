@@ -35,20 +35,15 @@ import { changed, onChange } from './view';
 
 /** The box around strokes' own points, without the pen's width (text: its corner only). */
 const pointsBox = (list: Stroke[]) => around(list.flatMap(stroke => stroke.p.map(([x, y]) => ({ x, y, w: 0, h: 0 }))));
-/** A free spot for a drawing beside the card. Window placement doesn't know about ink, so step below any in the way.
- *  ponytail: gives up after 50 drawings in a row and overlaps; teach nearestFree about strokes if that happens. */
+/** A free spot for a drawing beside the card. */
 function freeSpot(card: HTMLElement, box: Box): Box {
-  const follow = shareInView(rect(card)) > 0; // you're looking at the card: the view goes along, as for its windows
-  let spot: Box = spotBeside(card, box.w, box.h);
-  spot = { ...spot, w: box.w, h: box.h }; // spotBeside narrows windows on a phone; a drawing keeps its size
-  for (let attempt = 0; attempt < 50; attempt++) {
-    const inTheWay = canvasStrokes(spot);
-    if (!inTheWay.length) break;
-    const taken = around(inTheWay.map(strokeRect));
-    spot = nearestFree({ ...spot, y: taken.y + taken.h + 32 });
-  }
-  if (follow) revealRect(spot);
-  return spot;
+  const spot = spotBeside(card, box.w, box.h);
+  if (spot.w >= box.w) return spot;
+  // spotBeside narrows windows on a phone; a drawing keeps its size, so it may need a wider spot
+  const follow = shareInView(rect(card)) > 0,
+    wide = nearestFree({ ...spot, w: box.w }, rect(card));
+  if (follow) revealRect(wide);
+  return wide;
 }
 
 /** Where a drawing's text is, a shape's label included; null without text. */

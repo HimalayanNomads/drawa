@@ -1,16 +1,21 @@
 // Where things go and where to look: a new window's spot (its source's lane, or the middle of the view, then the
 // nearest free spot on the grid), windows made at a spot, and bringing an item (or everything) into view.
 import { loading } from '../../lib/store';
+import { inkRoom } from '../ink/inksel';
 import { bulking, claim, occupied, onCanvas, overlaps, placed, type Rect, rect, savedRect } from './items';
 import { GRID, laneSlot, snap } from './placegeom';
 import { apply, clampZoom, FIT_MIN, view, viewCenter } from './view';
 
-/** The free spot nearest to `r` (in any direction, on the grid) where it overlaps nothing. Searches rings outward
- *  and stops at the first ring with a free spot. */
-export function nearestFree(r: Rect, step = GRID, reach = 90): Rect {
+/** How many grid steps out `nearestFree` looks. */
+const REACH = 90;
+/** The free spot nearest to `r` (in any direction, on the grid) where it overlaps no window and no drawing. Searches
+ *  rings outward and stops at the first ring with a free spot. `source`: the rect of what it's made by, if anything. */
+export function nearestFree(r: Rect, source: Rect | null = null): Rect {
+  const step = GRID,
+    reach = REACH;
   r = { ...r, x: snap(r.x), y: snap(r.y) };
   const near = { x: r.x - reach * step, y: r.y - reach * step, w: r.w + 2 * reach * step, h: r.h + 2 * reach * step };
-  const others = occupied().filter(o => overlaps(near, o)); // only what the search can bump into
+  const others = [...occupied(), ...inkRoom(source, r)].filter(o => overlaps(near, o)); // only what the search can bump into
   if (!others.some(o => overlaps(r, o))) return claim(r);
   for (let ring = 1; ring <= reach; ring++) {
     let best: Rect | null = null,
@@ -53,7 +58,7 @@ export function spotBeside(
     center = viewCenter();
   const spot =
     from && src
-      ? ((joins && spawnHook(joins, w, h)) ?? nearestFree(laneSlot(src, occupied(), w, h)))
+      ? ((joins && spawnHook(joins, w, h)) ?? nearestFree(laneSlot(src, [...occupied(), ...inkRoom(src)], w, h), src))
       : nearestFree({ x: center.x - w / 2, y: center.y - h / 2, w, h });
   if (!bulking() && !loading() && (!from || !src || !onCanvas(from) || inView(src))) revealRect(spot);
   return spot;
