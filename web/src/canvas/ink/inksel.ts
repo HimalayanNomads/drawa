@@ -46,13 +46,16 @@ export function strokesIn(r: Box) {
       };
     });
 }
-/** Is anything drawn on or over this window (canvas_list's drawnOn)? Cheaper than strokesIn: stops at the first. */
-export const hasInkOver = (el: HTMLElement, r: Box) => strokes.some(s => (s.host ? el.contains(s.host) : over(s, r)));
+/** Did you draw anything on or over this window (canvas_list's drawnOn; not what an agent drew)? Cheaper than
+ *  strokesIn: stops at the first. */
+export const hasInkOver = (el: HTMLElement, r: Box) =>
+  strokes.some(s => !s.by && (s.host ? el.contains(s.host) : over(s, r)));
 
-/** The shapes drawn on a window or over its area, for Claude to read as text: kind, and where. */
-export function shapesOn(el: HTMLElement, r: Box) {
+/** The shapes `by` drew (a card's agent; undefined: you) on a window or over its area, for Claude to read as text:
+ *  kind, and where. */
+export function shapesOn(el: HTMLElement, r: Box, by?: string) {
   return strokes
-    .filter(s => s.sh && (s.host ? el.contains(s.host) : over(s, r)))
+    .filter(s => s.sh && s.by === by && (s.host ? el.contains(s.host) : over(s, r)))
     .map(s => {
       const [x0, y0, x1, y1] = bbox(s),
         pct = (v: number, a: number, len: number) => Math.round(((v - a) / len) * 100);
@@ -68,9 +71,10 @@ export function shapesOn(el: HTMLElement, r: Box) {
     });
 }
 
-/** What the user wrote (Text tool) on a window or over its area, for Claude to read as text. */
-export function textsOn(el: HTMLElement, r: Box) {
-  return strokes.filter(s => s.t && (s.host ? el.contains(s.host) : over(s, r))).map(s => s.t!);
+/** What `by` wrote (a card's agent; undefined: you, with the Text tool) on a window or over its area, for Claude to
+ *  read as text. */
+export function textsOn(el: HTMLElement, r: Box, by?: string) {
+  return strokes.filter(s => s.t && s.by === by && (s.host ? el.contains(s.host) : over(s, r))).map(s => s.t!);
 }
 
 /* ---------- for moving drawn objects (canvas/ink/shapes.ts) ---------- */

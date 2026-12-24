@@ -1,5 +1,5 @@
 // Package canvastools holds the CANVAS_TOOLS schema Claude sees over MCP (list/read/create/update/link items on
-// the canvas), and the small MCP tool-error shape used whenever a canvas call can't be carried out.
+// the canvas, and draw on it), and the small MCP tool-error shape used whenever a canvas call can't be carried out.
 package canvastools
 
 // Instructions go out in the MCP initialize answer. Claude Code puts them in the system prompt even while the tools
@@ -13,7 +13,14 @@ const Instructions = "This session runs inside Drawa: the user is looking at a v
 	"- When the user says \"this\", \"here\", \"what I drew\" or mentions the canvas, run canvas_list and canvas_read first: " +
 	"pen drawings only show up in pictures.\n" +
 	"- Change an existing item with canvas_update rather than adding a duplicate; show how items relate with canvas_link.\n" +
+	"- To sketch, or to mark or circle something, draw with canvas_draw; you can redraw or erase only your own drawings.\n" +
 	"- Keep ordinary short answers in the chat."
+
+// The Draw toolbar's colors and pen widths as agents name them (COLORS and PEN_WIDTHS in canvas/core/drawtools.ts).
+var (
+	drawColors = []string{"ink", "teal", "violet", "amber", "red"}
+	penWidths  = []string{"thin", "medium", "thick"}
+)
 
 // Tools is CANVAS_TOOLS: the tool definitions served over MCP, and returned by tools/list.
 var Tools = []map[string]any{
@@ -24,7 +31,8 @@ var Tools = []map[string]any{
 			"calls a doc a scratchpad and a sketch a whiteboard; a preview is a project file they opened; a group is a named frame " +
 			"holding other windows), title, position and size in canvas " +
 			`pixels, and whether it's collapsed. Your own session card is marked "you": true; items the user drew on ` +
-			`(with the pen) are marked "drawnOn": true. Also lists the arrows drawn between items (from, to, label).`,
+			`(with the pen) are marked "drawnOn": true. Also lists the shapes and text drawn on the canvas (the ones you ` +
+			`drew are marked "mine": true) and the arrows drawn between items (from, to, label).`,
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 	},
 	{
@@ -102,6 +110,80 @@ var Tools = []map[string]any{
 				"label": map[string]any{"type": "string", "description": "A short label shown on the arrow"},
 			},
 			"required": []string{"from", "to"},
+		},
+	},
+	{
+		"name": "canvas_draw",
+		"description": "Draw on the user's canvas with its own pen, shapes and text: freehand sketches, boxes, circles, labels, " +
+			"marks around something. The user can select, move, edit, erase and undo what you draw. For flowcharts and other " +
+			"structured diagrams prefer canvas_create kind diagram. Units are canvas pixels, y goes down. Leave out x and y to put " +
+			"the drawing in a free spot beside your card; pass them to say where its 0,0 goes (x: 0, y: 0 means the shapes use " +
+			"canvas_list's coordinates, e.g. to circle an item; the marks don't move with that item). Later shapes go on top. " +
+			"Returns each shape's id, for canvas_redraw, canvas_erase and canvas_link (arrows).",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"shapes": map[string]any{
+					"type": "array", "minItems": 1, "maxItems": 200,
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"kind": map[string]any{"type": "string", "enum": []string{"pen", "line", "rect", "ellipse", "diamond", "text"}},
+							"points": map[string]any{
+								"type": "array", "minItems": 2, "maxItems": 500,
+								"items":       map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "minItems": 2, "maxItems": 2},
+								"description": "pen: the [x, y] points it passes through, joined by a smooth curve (repeat the first to close it); line: its two ends",
+							},
+							"straight":  map[string]any{"type": "boolean", "description": "pen: join the points with straight lines instead of a curve"},
+							"x":         map[string]any{"type": "number", "description": "rect, ellipse, diamond, text: left edge"},
+							"y":         map[string]any{"type": "number", "description": "rect, ellipse, diamond, text: top edge"},
+							"w":         map[string]any{"type": "number", "description": "rect, ellipse, diamond: width"},
+							"h":         map[string]any{"type": "number", "description": "rect, ellipse, diamond: height"},
+							"text":      map[string]any{"type": "string", "description": "text: what it says; rect, ellipse, diamond: a label centered in it (\\n breaks lines, nothing wraps by itself)"},
+							"font_size": map[string]any{"type": "number", "description": "Text and labels (default 18; a character is about 0.6 of it wide)"},
+							"color":     map[string]any{"type": "string", "enum": drawColors, "description": "Default ink (dark on light, light on dark)"},
+							"size":      map[string]any{"type": "string", "enum": penWidths, "description": "Pen width (default medium)"},
+							"fill":      map[string]any{"type": "boolean", "description": "rect, ellipse, diamond: tint the inside"},
+						},
+						"required": []string{"kind"},
+					},
+				},
+				"x":     map[string]any{"type": "number", "description": "Canvas x of the drawing's 0 (with y; leave both out for a free spot)"},
+				"y":     map[string]any{"type": "number", "description": "Canvas y of the drawing's 0"},
+				"group": map[string]any{"type": "boolean", "description": "Select and move as one (default true); false for separate pieces the user will rearrange"},
+			},
+			"required": []string{"shapes"},
+		},
+	},
+	{
+		"name": "canvas_redraw",
+		"description": "Move, resize, restyle or retype drawings you made with canvas_draw, in place. Only your own (\"mine\": true in " +
+			"canvas_list), never the user's. Several ids change together, as one picture.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"ids":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "description": "Drawing ids"},
+				"x":     map[string]any{"type": "number", "description": "New left edge on the canvas"},
+				"y":     map[string]any{"type": "number", "description": "New top edge on the canvas"},
+				"w":     map[string]any{"type": "number", "description": "New width (text keeps its font size)"},
+				"h":     map[string]any{"type": "number", "description": "New height"},
+				"text":  map[string]any{"type": "string", "description": "New text or label (one id only)"},
+				"color": map[string]any{"type": "string", "enum": drawColors},
+				"size":  map[string]any{"type": "string", "enum": penWidths, "description": "Pen width"},
+				"fill":  map[string]any{"type": "boolean"},
+			},
+			"required": []string{"ids"},
+		},
+	},
+	{
+		"name":        "canvas_erase",
+		"description": "Erase drawings you made with canvas_draw. Only your own (\"mine\": true in canvas_list), never the user's; they can undo it.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "description": "Drawing ids"},
+			},
+			"required": []string{"ids"},
 		},
 	},
 }

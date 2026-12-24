@@ -21,6 +21,7 @@ import { fillPath, outlinePoints, type Shape } from './shapegeom';
 // `t` is then a label centered in it, `fs` the label's font size.
 // `row`, `bb` (bounding box) and `dx`/`dy` (how far a drag has shifted it so far, canvas units) are only kept in memory.
 // `id`: given the first time a canvas-level stroke joins a group (items/group/groupink.ts), so the group can name it.
+// `by`: the card whose agent drew it (canvas/core/drawtools.ts); none on yours.
 // `g`: the id of the frameless group it's in (Excalidraw's kind: selecting one selects all; canvas/ink/inksel.ts).
 export interface Stroke {
   c: string;
@@ -38,6 +39,7 @@ export interface Stroke {
   h?: string;
   id?: string;
   g?: string;
+  by?: string;
   host?: HTMLElement;
   el?: SVGPathElement | SVGTextElement | SVGGElement;
   row?: HTMLElement;
@@ -187,13 +189,14 @@ export function clearInk(host: HTMLElement) {
 /** A stroke as data: what's saved with the layout, and what actions carry (canvas/ink/inkactions.ts). */
 export type Saved = Omit<Stroke, 'el' | 'host' | 'row' | 'bb' | 'sel' | 'dx' | 'dy'>;
 /** A stroke as data, rounded. */
-export const strokeData = ({ c, s, sim, p, h, t, sh, f, fs, a, o, k, rid, id, g }: Stroke): Saved => ({
+export const strokeData = ({ c, s, sim, p, h, t, sh, f, fs, a, o, k, rid, id, g, by }: Stroke): Saved => ({
   c,
   s: +s.toFixed(2),
   sim,
   h,
   ...(id ? { id } : {}),
   ...(g ? { g } : {}),
+  ...(by ? { by } : {}),
   p: p.map(q => q.map(n => +n.toFixed(1))),
   ...(t != null ? { t } : {}),
   ...(sh ? { sh, ...(f ? { f } : {}), ...(t && fs ? { fs: +fs.toFixed(2) } : {}) } : {}),

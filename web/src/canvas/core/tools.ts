@@ -7,10 +7,10 @@ import type { Session } from '../../types/session';
 import { link } from '../graph/graph';
 import { addLink, endById, userLinks } from '../graph/links';
 import { canvasStrokes, hasInkOver, shapesOn, strokeRect, textsOn } from '../ink/inksel';
-import { SHAPE_NAME } from '../ink/shapegeom';
 import type { Stroke } from '../ink/stroke';
+import { drawingBox, drawTools, kindOf } from './drawtools';
 import { items, type Rect, rect, shortId } from './items';
-import { spotBeside } from './placement';
+import { revealRect, spotBeside } from './placement';
 import { readItem } from './refs';
 import { snapshot } from './snapshot';
 import { changed } from './view';
@@ -71,10 +71,10 @@ function find(id: unknown): HTMLElement {
   return some[0];
 }
 
-/** Shapes and text drawn on the canvas itself, which arrows can join too (pen strokes are left out: there can be
- *  hundreds). Naming one gives it an id, saved with the drawing. */
-function drawings() {
-  const list = canvasStrokes().filter(s => s.sh || s.t != null);
+/** Shapes and text drawn on the canvas itself, which arrows can join too, and pen strokes this card's agent drew (the
+ *  user's are left out: there can be hundreds). Naming one gives it an id, saved with the drawing. */
+function drawings(S: Session) {
+  const list = canvasStrokes().filter(s => s.sh || s.t != null || s.by === S.cid);
   if (list.some(s => !s.id)) {
     list.forEach(s => (s.id ??= uuid()));
     changed();
@@ -83,7 +83,8 @@ function drawings() {
     const r = strokeRect(s);
     return {
       id: shortId(s.id!),
-      kind: s.sh ? SHAPE_NAME[s.sh] : 'text',
+      kind: kindOf(s),
+      ...(s.by === S.cid ? { mine: true } : {}),
       ...(s.t ? { text: s.t.slice(0, 80) } : {}),
       x: Math.round(r.x),
       y: Math.round(r.y),
@@ -116,12 +117,15 @@ function editing(el: HTMLElement) {
   );
 }
 
-/** Bring an item the agent made or changed into view (the chat's Canvas row): `id` as the tool answered it. */
+/** Bring an item or a drawing the agent made or changed into view (the chat's Canvas row): `id` as the tool answered
+ *  it. */
 export function showItem(id: string) {
   let el: HTMLElement;
   try {
     el = find(id);
   } catch {
+    const box = drawingBox(id);
+    if (box) return revealRect(box);
     return toast("That item isn't on the canvas any more.");
   }
   reveal(el); // on the canvas, in the sidebar or a tab inside its card
@@ -151,7 +155,7 @@ async function runTool(S: Session, tool: string, a: Args): Promise<Block[]> {
             ...(hasInkOver(el, r) ? { drawnOn: true } : {}),
           };
         }),
-        drawings: drawings(),
+        drawings: drawings(S),
         arrows: userLinks(),
       }),
     ); // arrows the user (or you) drew between items and drawings
@@ -163,20 +167,23 @@ async function runTool(S: Session, tool: string, a: Args): Promise<Block[]> {
     const drawn = await snapshot(el); // null unless there's ink on or over it
     const pic = drawn ?? c?.image ?? (a.image ? await snapshot(el, { always: true }) : null);
     const type = (!drawn && c?.image && c.imageType) || 'image/png';
-    const written = textsOn(el, rect(el)),
-      shapes = shapesOn(el, rect(el));
+    /** What one author wrote and drew on it, as text. */
+    const marks = (who: string, by?: string) => {
+      const written = textsOn(el, rect(el), by),
+        shapes = shapesOn(el, rect(el), by);
+      return (
+        (written.length ? `\n\n${who} wrote on it: ${written.map(text => JSON.stringify(text)).join(', ')}` : '') +
+        (shapes.length ? `\n\n${who} drew on it: ${shapes.join('; ')}.` : '')
+      );
+    };
     const out: Block[] = [
-      ...textBlocks(
-        (c?.text ?? `${el.dataset.kind} "${titleOf(el)}"`) +
-          (written.length ? `\n\nThe user wrote on it: ${written.map(t => JSON.stringify(t)).join(', ')}` : '') +
-          (shapes.length ? `\n\nThe user drew on it: ${shapes.join('; ')}.` : ''),
-      ),
+      ...textBlocks((c?.text ?? `${el.dataset.kind} "${titleOf(el)}"`) + marks('The user') + marks('You', S.cid)),
     ];
     if (pic)
       out.push(
         {
           type: 'text',
-          text: drawn ? 'How it looks on the canvas, including what the user drew on it:' : 'How it looks:',
+          text: drawn ? 'How it looks on the canvas, including what was drawn on it:' : 'How it looks:',
         },
         { type: 'image', data: pic, mimeType: type },
       );
@@ -235,5 +242,7 @@ async function runTool(S: Session, tool: string, a: Args): Promise<Block[]> {
     addLink(from, to, String(a.label ?? '').trim(), 'write');
     return textBlocks(JSON.stringify({ from: endId(from), to: endId(to) }));
   }
+  const drawTool = drawTools.get(tool);
+  if (drawTool) return textBlocks(JSON.stringify(drawTool(S, a)));
   throw new Error(`Unknown canvas tool ${tool}.`);
 }

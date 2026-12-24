@@ -81,3 +81,32 @@ export function constrain(sh: Shape, [x0, y0]: number[], [x, y]: number[]): numb
     r = Math.hypot(dx, dy);
   return [x0 + r * Math.cos(a), y0 + r * Math.sin(a)];
 }
+/** Points `step` apart along a path through `through`, as a smooth curve (Catmull-Rom) or straight pieces. The pen's
+ *  smoothing pulls far-apart points off their path, so a stroke described by a few points needs the ones between. */
+export function curveThrough(through: [number, number][], step: number, straight = false): number[][] {
+  const MAX_PIECES = 1000; // for the whole path, so a huge one doesn't swell the saved layout
+  const lengths = through.slice(1).map(([x, y], index) => Math.hypot(x - through[index][0], y - through[index][1]));
+  const spacing = Math.max(step, lengths.reduce((total, length) => total + length, 0) / MAX_PIECES);
+  const points: number[][] = [through[0]];
+  for (let index = 0; index < lengths.length; index++) {
+    const start = through[index],
+      end = through[index + 1],
+      before = through[index - 1] ?? start,
+      after = through[index + 2] ?? end,
+      pieces = Math.max(1, Math.ceil(lengths[index] / spacing));
+    /** The path at `t` (0 to 1) between start and end, on one axis. */
+    const at = (axis: 0 | 1, t: number) => {
+      if (straight) return start[axis] + (end[axis] - start[axis]) * t;
+      const leave = (end[axis] - before[axis]) / 2,
+        arrive = (after[axis] - start[axis]) / 2;
+      return (
+        start[axis] * (2 * t ** 3 - 3 * t ** 2 + 1) +
+        leave * (t ** 3 - 2 * t ** 2 + t) +
+        end[axis] * (3 * t ** 2 - 2 * t ** 3) +
+        arrive * (t ** 3 - t ** 2)
+      );
+    };
+    for (let piece = 1; piece <= pieces; piece++) points.push([at(0, piece / pieces), at(1, piece / pieces)]);
+  }
+  return points;
+}
