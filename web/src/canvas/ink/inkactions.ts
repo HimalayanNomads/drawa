@@ -70,6 +70,7 @@ defineAction<InkChange>(InkActionType.Change, {
       stroke.t = after.text;
       stroke.c = after.color ?? stroke.c;
       stroke.s = after.size ?? stroke.s;
+      stroke.fs = after.labelSize ?? stroke.fs;
       stroke.f = after.filled ?? stroke.f;
       paint(stroke);
     }
@@ -114,6 +115,7 @@ const snapshotOf = (list: Stroke[]): StrokeSnapshot[] =>
     text: stroke.t,
     color: stroke.c,
     size: stroke.s,
+    labelSize: stroke.fs,
     filled: !!stroke.f,
   }));
 

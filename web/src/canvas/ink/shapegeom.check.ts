@@ -1,5 +1,5 @@
-// The path a described pen stroke takes, checked without a browser. Run: cd web && npx --yes tsx src/canvas/ink/shapegeom.check.ts
-import { curveThrough } from './shapegeom';
+// The paths described pen strokes and arrows take, checked without a browser. Run: cd web && npx --yes tsx src/canvas/ink/shapegeom.check.ts
+import { arrowPath, curveThrough } from './shapegeom';
 
 const ok = (condition: boolean, what: string) => {
   if (!condition) throw new Error(what);
@@ -45,4 +45,22 @@ ok(
   ).every(point => point.every(Number.isFinite)),
   'a repeated point is fine',
 );
+const shaft = curveThrough(
+  [
+    [0, 0],
+    [100, 0],
+  ],
+  6,
+  true,
+);
+for (const both of [false, true]) {
+  const arrow = arrowPath(shaft, 16, 6, both);
+  const near = (x: number, y: number) => arrow.some(point => Math.hypot(point[0] - x, point[1] - y) < 0.5);
+  ok(near(86, 7.7) && near(86, -7.7), `a head points right at the end (both: ${both})`);
+  ok(near(14, 7.7) === both && near(14, -7.7) === both, `a head at the start only when asked (both: ${both})`);
+  ok(
+    arrow.every(([x]) => x > -1e-6 && x < 100 + 1e-6),
+    `no head sticks out past the ends (both: ${both})`,
+  );
+}
 console.log('shapegeom: ok');

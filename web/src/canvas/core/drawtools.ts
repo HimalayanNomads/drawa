@@ -1,103 +1,47 @@
-// Claude's drawing tools (canvas_draw, canvas_redraw, canvas_erase): pen strokes, shapes and text on the canvas, made
-// as the same strokes Draw mode makes, so they save, select, move, group and undo like yours. An agent changes or
-// erases only drawings its own card made (a stroke's `by`), never yours. canvas/core/tools.ts runs them.
+// Claude's drawing tools (canvas_draw, canvas_redraw, canvas_erase, canvas_look): pen strokes, shapes and text on the
+// canvas, made as the same strokes Draw mode makes, so they save, select, move, group and undo like yours. An agent
+// changes or erases only drawings its own card made (a stroke's `by`), never yours. Drawings go by their own id or
+// their group's. canvas/core/tools.ts runs the tools; drawshapes.ts reads the shapes, drawpicture.ts takes pictures.
 import { asOneUndoStep } from '../../lib/actions';
 import { uuid } from '../../lib/dom';
 import type { Session } from '../../types/session';
 import { eraseStrokes, recordStrokesAdded, startStrokeChange } from '../ink/inkactions';
 import { type Box, canvasStrokes, siblings, strokeRect } from '../ink/inksel';
-import { curveThrough, SHAPE_NAME, SHAPES, type Shape } from '../ink/shapegeom';
-import { inkPlaced, paint, type Stroke, strokes } from '../ink/stroke';
+import { SHAPE_NAME } from '../ink/shapegeom';
+import { inkPlaced, labelAt, paint, type Stroke, strokes } from '../ink/stroke';
+import { textHeight, textWidth, wrapText } from '../ink/textsize';
+import { pictureOf } from './drawpicture';
+import {
+  type Args,
+  COLORS,
+  choiceOf,
+  FONT_SIZE,
+  labelRoom,
+  lengthOf,
+  numberOf,
+  PEN_WIDTHS,
+  strokesFrom,
+} from './drawshapes';
 import { shortId } from './items';
 import { nearestFree, spotBeside } from './placement';
-import { changed } from './view';
+import { changed, view } from './view';
 
-type Args = Record<string, unknown>;
-type Point = [number, number];
-
-/** The toolbar's colors and pen widths, by the names agents use. */
-const COLORS: Record<string, string> = { ink: 'ink', teal: 'edit', violet: 'write', amber: 'run', red: 'danger' };
-const PEN_WIDTHS: Record<string, number> = { thin: 2, medium: 4, thick: 9 };
-const FONT_SIZE = 18;
-const MAX_SHAPES = 200; // per call
-const MAX_POINTS = 500; // per pen stroke, as sent
-const MAX_COORDINATE = 1_000_000;
-
-/** A number argument, checked; `fallback` when it's left out (without one it's required). */
-function numberOf(value: unknown, name: string, fallback?: number): number {
-  if (value == null && fallback != null) return fallback;
-  if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > MAX_COORDINATE)
-    throw new Error(`${name} must be a number.`);
-  return value;
-}
-/** A size argument: a number above zero. */
-function lengthOf(value: unknown, name: string, fallback?: number): number {
-  const length = numberOf(value, name, fallback);
-  if (length <= 0) throw new Error(`${name} must be more than 0.`);
-  return length;
-}
-/** What a name stands for in one of the tables above. */
-function choiceOf<Value>(table: Record<string, Value>, value: unknown, name: string, fallback: string): Value {
-  const key = String(value ?? fallback);
-  if (!Object.hasOwn(table, key)) throw new Error(`${name} must be one of: ${Object.keys(table).join(', ')}.`);
-  return table[key];
-}
-/** A list of [x, y] points, checked. */
-function pointsOf(value: unknown, name: string): Point[] {
-  if (!Array.isArray(value) || value.length < 2 || value.length > MAX_POINTS)
-    throw new Error(`${name} must be a list of 2 to ${MAX_POINTS} [x, y] points.`);
-  return value.map(point => {
-    if (!Array.isArray(point) || point.length !== 2) throw new Error(`Each of ${name} must be [x, y].`);
-    return [numberOf(point[0], name), numberOf(point[1], name)];
-  });
-}
-const isShape = (kind: string): kind is Shape => (SHAPES as string[]).includes(kind);
-
-/** One shape as Claude describes it, as a stroke (not on the canvas yet). */
-function strokeFrom(shape: Args, index: number, cid: string): Stroke {
-  const name = (field: string) => `shapes[${index}].${field}`;
-  if (!shape || typeof shape !== 'object') throw new Error(`shapes[${index}] must be an object.`);
-  const kind = String(shape.kind);
-  const width = choiceOf(PEN_WIDTHS, shape.size, name('size'), 'medium');
-  const text = typeof shape.text === 'string' ? shape.text.trim() : '';
-  const base = { c: choiceOf(COLORS, shape.color, name('color'), 'ink'), s: width, sim: false, id: uuid(), by: cid };
-  if (kind === 'pen') {
-    const points = pointsOf(shape.points, name('points'));
-    return { ...base, p: curveThrough(points, width * 1.5, shape.straight === true) };
-  }
-  if (kind === 'line') {
-    const points = pointsOf(shape.points, name('points'));
-    if (points.length !== 2) throw new Error(`${name('points')}: a line has exactly two; use pen for more.`);
-    return { ...base, sh: 'line', p: points };
-  }
-  const x = numberOf(shape.x, name('x')),
-    y = numberOf(shape.y, name('y'));
-  const fontSize = lengthOf(shape.font_size, name('font_size'), FONT_SIZE);
-  if (kind === 'text') {
-    if (!text) throw new Error(`${name('text')} is required for text.`);
-    return { ...base, s: fontSize, p: [[x, y]], t: text };
-  }
-  if (!isShape(kind)) throw new Error(`${name('kind')} must be one of: pen, text, ${SHAPES.join(', ')}.`);
-  const corner: Point = [x + lengthOf(shape.w, name('w')), y + lengthOf(shape.h, name('h'))];
-  return {
-    ...base,
-    sh: kind,
-    p: [[x, y], corner],
-    ...(shape.fill === true ? { f: true } : {}),
-    ...(text ? { t: text, fs: fontSize } : {}),
-  };
+/** A drawing tool's answer: what it says, and the part of the canvas to show with it. */
+interface Answer {
+  says: object;
+  shows?: Box;
 }
 
-/** The box around several boxes. */
+/** The box around several boxes (there can be thousands: too many to spread into Math.min). */
 function around(boxes: Box[]): Box {
-  const x = Math.min(...boxes.map(box => box.x)),
-    y = Math.min(...boxes.map(box => box.y));
-  return {
-    x,
-    y,
-    w: Math.max(...boxes.map(box => box.x + box.w)) - x,
-    h: Math.max(...boxes.map(box => box.y + box.h)) - y,
-  };
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const box of boxes) {
+    left = Math.min(left, box.x);
+    top = Math.min(top, box.y);
+    right = Math.max(right, box.x + box.w);
+    bottom = Math.max(bottom, box.y + box.h);
+  }
+  return { x: left, y: top, w: right - left, h: bottom - top };
 }
 /** The box around strokes' own points, without the pen's width (text: its corner only). */
 const pointsBox = (list: Stroke[]) => around(list.flatMap(stroke => stroke.p.map(([x, y]) => ({ x, y, w: 0, h: 0 }))));
@@ -127,12 +71,62 @@ function freeSpot(card: HTMLElement, box: Box): Box {
   return spot;
 }
 
+/** What a drawing is called in canvas_list. */
+const kindOf = (stroke: Stroke) => (stroke.sh ? SHAPE_NAME[stroke.sh] : stroke.t != null ? 'text' : 'pen');
+/** A drawing as agents read it. */
+const described = (stroke: Stroke, S: Session) => ({
+  id: shortId(stroke.id!),
+  kind: kindOf(stroke),
+  ...(stroke.by === S.cid ? { mine: true } : {}),
+  ...(stroke.t ? { text: stroke.t.slice(0, 80) } : {}),
+  ...rounded(strokeRect(stroke)),
+});
+
+/** Where a drawing's text is, a shape's label included; null without text. */
+function textBox(stroke: Stroke): Box | null {
+  if (!stroke.t) return null;
+  if (!stroke.sh) return strokeRect(stroke);
+  const [middle, top] = labelAt(stroke),
+    w = textWidth(stroke.t, stroke.fs!);
+  return { x: middle - w / 2, y: top, w, h: textHeight(stroke.t, stroke.fs!) };
+}
+/** What's wrong with these drawings' text: labels too big for their shape, and text over other text. */
+function textProblems(list: Stroke[]): string[] {
+  const problems: string[] = [];
+  const quoted = (stroke: Stroke) => JSON.stringify(stroke.t!.slice(0, 40));
+  const mine = new Set(list);
+  const texts = canvasStrokes()
+    .filter(stroke => stroke.t)
+    .map(stroke => ({ stroke, box: textBox(stroke)! }));
+  texts.forEach(({ stroke, box }, index) => {
+    if (mine.has(stroke) && stroke.sh) {
+      const room = labelRoom(stroke);
+      if (box.w > room.w + 8 || box.h > room.h)
+        problems.push(
+          `${quoted(stroke)} needs ${Math.ceil(box.w)}×${Math.ceil(box.h)} but its ${kindOf(stroke)} has room for ${Math.max(0, Math.floor(room.w))}×${Math.max(0, Math.floor(room.h))}`,
+        );
+    }
+    for (const other of texts.slice(index + 1)) {
+      if (!mine.has(stroke) && !mine.has(other.stroke)) continue;
+      const across = Math.min(box.x + box.w, other.box.x + other.box.w) - Math.max(box.x, other.box.x),
+        down = Math.min(box.y + box.h, other.box.y + other.box.h) - Math.max(box.y, other.box.y);
+      if (across > 1 && down > 1) problems.push(`${quoted(stroke)} overlaps ${quoted(other.stroke)}`);
+    }
+  });
+  return problems.length > 10 ? [...problems.slice(0, 10), `and ${problems.length - 10} more`] : problems;
+}
+/** The end of a draw or redraw answer: where it is, and what's wrong with its text. */
+function outcome(list: Stroke[]) {
+  const box = around(list.map(strokeRect)),
+    warnings = textProblems(list);
+  return { box, says: { box: rounded(box), ...(warnings.length ? { warnings } : {}) } };
+}
+
 /** canvas_draw: new strokes, one undo step. */
-function draw(S: Session, args: Args) {
-  if (!Array.isArray(args.shapes) || !args.shapes.length || args.shapes.length > MAX_SHAPES)
-    throw new Error(`shapes must be a list of 1 to ${MAX_SHAPES} shapes.`);
+function draw(S: Session, args: Args): Answer {
   if ((args.x == null) !== (args.y == null)) throw new Error('Pass both x and y, or neither.');
-  const list = args.shapes.map((shape, index) => strokeFrom(shape, index, S.cid)); // all checked before any is drawn
+  const shapes = strokesFrom(args.shapes, S.cid),
+    list = shapes.flat();
   if (args.x != null) {
     const x = numberOf(args.x, 'x'),
       y = numberOf(args.y, 'y');
@@ -142,7 +136,8 @@ function draw(S: Session, args: Args) {
       spot = freeSpot(S.card, box);
     for (const stroke of list) shift(stroke, spot.x - box.x, spot.y - box.y);
   }
-  if (list.length > 1 && args.group !== false) {
+  const grouped = list.length > 1 && args.group !== false;
+  if (grouped) {
     const group = uuid();
     for (const stroke of list) stroke.g = group;
   }
@@ -153,67 +148,142 @@ function draw(S: Session, args: Args) {
     inkPlaced(list);
   });
   changed();
+  const { box, says } = outcome(list);
   return {
-    drawn: list.map(stroke => ({ id: shortId(stroke.id!), kind: kindOf(stroke) })),
-    box: rounded(around(list.map(strokeRect))),
+    says: {
+      id: shortId((grouped ? list[0].g : list[0].id)!), // the whole drawing's (ungrouped: its first shape's)
+      shapes: shapes.map(copies => ({
+        id: shortId(copies[0].id!),
+        kind: kindOf(copies[0]),
+        ...(copies.length > 1 && grouped ? { copies: copies.length } : {}),
+        ...(copies.length > 1 && !grouped ? { ids: copies.map(copy => shortId(copy.id!)) } : {}),
+      })),
+      ...says,
+    },
+    ...(args.picture === false ? {} : { shows: box }),
   };
 }
-/** What a drawing is called in canvas_list. */
-export const kindOf = (stroke: Stroke) => (stroke.sh ? SHAPE_NAME[stroke.sh] : stroke.t != null ? 'text' : 'pen');
 
-/** Where a drawing is, with the ones grouped with it: null when none has this id (a unique prefix is enough). */
+/** The drawings an id names: one drawing, or all of a group's. Empty when there are none; throws when it's not clear
+ *  which. */
+function drawingsWith(id: unknown): Stroke[] {
+  const wanted = String(id ?? '').trim();
+  if (!wanted) return [];
+  const onCanvas = canvasStrokes(),
+    named = onCanvas.filter(stroke => stroke.id?.startsWith(wanted)),
+    grouped = onCanvas.filter(stroke => stroke.g?.startsWith(wanted));
+  if (named.length + new Set(grouped.map(stroke => stroke.g)).size > 1)
+    throw new Error(`More than one drawing matches "${wanted}". Use a longer id.`);
+  return named.length ? named : grouped;
+}
+/** Where a drawing is, with the ones grouped with it: null when none has this id. */
 export function drawingBox(id: string): Box | null {
-  const matches = id ? canvasStrokes().filter(stroke => stroke.id?.startsWith(id)) : [];
-  return matches.length === 1 ? around(siblings(matches[0]).map(strokeRect)) : null;
+  const [found] = drawingsWith(id);
+  return found ? around(siblings(found).map(strokeRect)) : null;
+}
+
+/** The drawings on the canvas for canvas_list: shapes and text, which arrows can join too, and what this card's agent
+ *  drew, each of its groups as one entry (the user's pen strokes are left out: there can be hundreds). Naming one
+ *  gives it an id, saved with the drawing. */
+export function listDrawings(S: Session) {
+  const list = canvasStrokes().filter(stroke => stroke.sh || stroke.t != null || stroke.by === S.cid);
+  if (list.some(stroke => !stroke.id)) {
+    for (const stroke of list) stroke.id ??= uuid();
+    changed();
+  }
+  const groups = new Map<string, Stroke[]>();
+  for (const stroke of list) {
+    const group = stroke.g ?? stroke.id!;
+    const members = groups.get(group);
+    if (members) members.push(stroke);
+    else groups.set(group, [stroke]);
+  }
+  return [...groups].flatMap(([group, members]) => {
+    if (members.length < 2 || members.some(stroke => stroke.by !== S.cid))
+      return members.map(stroke => described(stroke, S));
+    const text = members.flatMap(stroke => stroke.t ?? []).join(' · ');
+    return [
+      {
+        id: shortId(group),
+        kind: 'drawing',
+        mine: true,
+        shapes: members.length,
+        ...(text ? { text: text.slice(0, 80) } : {}),
+        ...rounded(around(members.map(strokeRect))),
+      },
+    ];
+  });
+}
+
+const MAX_READ = 200; // shapes listed by one canvas_read
+/** canvas_read on a drawing or a group of them: its shapes, each with its id, and a picture. Null: no such drawing. */
+export function readDrawing(S: Session, id: unknown): Answer | null {
+  const list = drawingsWith(id);
+  if (!list.length) return null;
+  const shapes = list.slice(0, MAX_READ).map(stroke => described(stroke, S));
+  return {
+    says: { shapes, ...(list.length > MAX_READ ? { more: list.length - MAX_READ } : {}) },
+    shows: around(list.map(strokeRect)),
+  };
 }
 
 /** The drawings these ids name, all made by this card's agent; anything else is refused. */
 function ownDrawings(S: Session, ids: unknown): Stroke[] {
   if (!Array.isArray(ids) || !ids.length) throw new Error('ids must be a list of drawing ids from canvas_list.');
-  const onCanvas = canvasStrokes();
-  const found = ids.map(id => {
-    const wanted = String(id).trim();
-    const matches = wanted ? onCanvas.filter(stroke => stroke.id?.startsWith(wanted)) : [];
-    if (matches.length !== 1)
+  const found = ids.flatMap(id => {
+    const matches = drawingsWith(id);
+    if (!matches.length) throw new Error(`No drawing with id "${id}". Call canvas_list for the current ids.`);
+    if (matches.some(stroke => stroke.by !== S.cid))
       throw new Error(
-        `${matches.length ? 'More than one drawing matches' : 'No drawing with id'} "${wanted}". Call canvas_list for the current ids.`,
+        `You didn't draw ${matches.length > 1 ? 'all of ' : ''}"${id}", so you can't change or erase it. Ask the user to.`,
       );
-    if (matches[0].by !== S.cid)
-      throw new Error(`You didn't draw "${wanted}", so you can't change or erase it. Ask the user to.`);
-    if (matches[0].dx != null) throw new Error(`The user is moving "${wanted}" right now. Try again in a moment.`);
-    return matches[0];
+    return matches;
   });
-  return [...new Set(found)];
+  return notMoving([...new Set(found)]);
+}
+/** These drawings, unless the user is dragging one of them. */
+function notMoving(list: Stroke[]) {
+  if (list.some(stroke => stroke.dx != null))
+    throw new Error('The user is moving that drawing right now. Try again in a moment.');
+  return list;
 }
 
 /** canvas_redraw: move, resize, restyle or retype drawings in place, one undo step. */
-function redraw(S: Session, args: Args) {
-  const list = ownDrawings(S, args.ids);
-  const fields = ['x', 'y', 'w', 'h', 'text', 'color', 'size', 'fill'].filter(field => args[field] != null);
-  if (!fields.length) throw new Error('Nothing to change: pass x, y, w, h, text, color, size and/or fill.');
+function redraw(S: Session, args: Args): Answer {
+  const list = ownDrawings(S, args.ids),
+    [first] = list,
+    fields = ['x', 'y', 'w', 'h', 'text', 'font_size', 'color', 'size', 'fill'];
+  if (fields.every(field => args[field] == null)) throw new Error(`Nothing to change: pass ${fields.join(', ')}.`);
   // everything is checked before anything changes
-  const from = pointsBox(list);
-  if ((args.w != null && !from.w) || (args.h != null && !from.h))
+  const from = pointsBox(list),
+    loneText = list.length === 1 && first.t != null && !first.sh; // its w is the width to wrap to
+  if ((args.w != null && !from.w && !loneText) || (args.h != null && !from.h))
     throw new Error('Text and straight lines have no width or height to change there: move them, or draw them again.');
   const x = numberOf(args.x, 'x', from.x),
     y = numberOf(args.y, 'y', from.y),
-    scaleX = args.w != null ? lengthOf(args.w, 'w') / from.w : 1,
+    newWidth = args.w != null ? lengthOf(args.w, 'w') : null,
+    scaleX = newWidth && from.w ? newWidth / from.w : 1,
     scaleY = args.h != null ? lengthOf(args.h, 'h') / from.h : 1;
   const color = args.color != null ? choiceOf(COLORS, args.color, 'color', 'ink') : null,
-    width = args.size != null ? choiceOf(PEN_WIDTHS, args.size, 'size', 'medium') : null;
+    width = args.size != null ? choiceOf(PEN_WIDTHS, args.size, 'size', 'medium') : null,
+    fontSize = args.font_size != null ? lengthOf(args.font_size, 'font_size') : null;
   const text = args.text != null ? String(args.text).trim() : null;
-  if (text != null && (list.length > 1 || (list[0].t == null && (!list[0].sh || list[0].sh === 'line'))))
-    throw new Error('text needs one id: a text, or a rectangle, ellipse or diamond to label.');
-  if (text === '' && !list[0].sh) throw new Error("text can't be empty. Use canvas_erase to take it off.");
+  if (text != null && (list.length > 1 || (first.t == null && (!first.sh || first.sh === 'line'))))
+    throw new Error('text needs one shape id: a text, or a rectangle, ellipse or diamond to label.');
+  if (text === '' && !first.sh) throw new Error("text can't be empty. Use canvas_erase to take it off.");
   const done = startStrokeChange(list);
   for (const stroke of list) {
     stroke.p = stroke.p.map(([pointX, pointY]) => [x + (pointX - from.x) * scaleX, y + (pointY - from.y) * scaleY]);
     if (color) stroke.c = color;
     if (width && (stroke.sh || stroke.t == null)) stroke.s = width; // a text's `s` is its font size
-    if (typeof args.fill === 'boolean' && stroke.sh && stroke.sh !== 'line') stroke.f = args.fill;
-    if (text != null) {
-      stroke.t = text || undefined;
-      if (stroke.sh) stroke.fs ??= FONT_SIZE;
+    if (typeof args.fill === 'boolean' && stroke.sh !== 'line' && (stroke.sh || stroke.t == null)) stroke.f = args.fill;
+    if (text != null) stroke.t = text || undefined;
+    if (stroke.sh) {
+      if (stroke.t) stroke.fs = fontSize ?? stroke.fs ?? FONT_SIZE;
+      if (text) stroke.t = wrapText(text, stroke.fs!, labelRoom(stroke).w);
+    } else if (stroke.t != null) {
+      stroke.s = fontSize ?? stroke.s;
+      if (loneText && newWidth) stroke.t = wrapText(text ?? stroke.t.replaceAll('\n', ' '), stroke.s, newWidth);
     }
     paint(stroke);
   }
@@ -222,20 +292,43 @@ function redraw(S: Session, args: Args) {
     inkPlaced(list);
   });
   changed();
-  return { redrawn: list.map(stroke => shortId(stroke.id!)), box: rounded(around(list.map(strokeRect))) };
+  const { box, says } = outcome(list);
+  return {
+    says: { id: shortId(first.id!), redrawn: list.length, ...says },
+    ...(args.picture === false ? {} : { shows: box }),
+  };
 }
 
-/** canvas_erase: take the agent's own drawings off; undo brings them back. */
-function erase(S: Session, args: Args) {
-  const list = ownDrawings(S, args.ids);
-  const erased = list.map(stroke => shortId(stroke.id!));
+/** canvas_erase: take the agent's own drawings off (some, or all of them); undo brings them back. */
+function erase(S: Session, args: Args): Answer {
+  const list =
+    args.all === true ? notMoving(canvasStrokes().filter(stroke => stroke.by === S.cid)) : ownDrawings(S, args.ids);
   eraseStrokes(...list);
-  return { erased };
+  return { says: { erased: list.length } };
 }
 
-/** The drawing tools by name; each returns its answer, or throws with a message the agent sees. */
-export const drawTools = new Map<string, (S: Session, args: Args) => object>([
+/** canvas_look: a picture of part of the canvas, or of what's on the user's screen. */
+function look(_S: Session, args: Args): Answer {
+  const sides = ['x', 'y', 'w', 'h'].filter(side => args[side] != null).length;
+  if (sides && sides < 4) throw new Error('Pass x, y, w and h together, or none for what the user sees now.');
+  const box = sides
+    ? { x: numberOf(args.x, 'x'), y: numberOf(args.y, 'y'), w: lengthOf(args.w, 'w'), h: lengthOf(args.h, 'h') }
+    : { x: -view.x / view.k, y: -view.y / view.k, w: innerWidth / view.k, h: innerHeight / view.k };
+  return { says: { box: rounded(box) }, shows: box };
+}
+
+/** Ways to run a tool by name; each throws with a message the agent sees. */
+export const drawTools = new Map<string, (S: Session, args: Args) => Answer>([
   ['canvas_draw', draw],
   ['canvas_redraw', redraw],
   ['canvas_erase', erase],
+  ['canvas_look', look],
 ]);
+/** An answer as MCP result blocks: the text first, then the picture. */
+export function answerBlocks({ says, shows }: Answer) {
+  const picture = shows && pictureOf(shows);
+  return [
+    { type: 'text' as const, text: JSON.stringify(says) },
+    ...(picture ? [{ type: 'image' as const, data: picture, mimeType: 'image/png' }] : []),
+  ];
+}

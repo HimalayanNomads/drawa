@@ -23,6 +23,7 @@ export type StrokeSnapshot = {
   text?: string;
   color?: string;
   size?: number;
+  labelSize?: number;
   filled?: boolean;
 };
 

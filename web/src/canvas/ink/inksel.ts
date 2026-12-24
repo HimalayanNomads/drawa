@@ -7,16 +7,15 @@ import { changed, view } from '../core/view';
 import { recordStrokesMoved } from './inkactions';
 import { SHAPE_NAME } from './shapegeom';
 import { FIT, inkPlaced, isFitHost, labelAt, paint, type Stroke, strokes, unitsPerHostPx } from './stroke';
+import { textHeight, textWidth } from './textsize';
 
 export type Box = { x: number; y: number; w: number; h: number };
 /** A stroke's bounding box (x0, y0, x1, y1), measured once after it changes. */
 function bbox(s: Stroke) {
   if (s.bb) return s.bb;
   if (s.t != null && !s.sh) {
-    // text: about 0.6em per character, 1.25em per line
-    const lines = s.t.split('\n'),
-      [x, y] = s.p[0];
-    return (s.bb = [x, y, x + s.s * 0.6 * Math.max(...lines.map(l => l.length)), y + s.s * 1.25 * lines.length]);
+    const [x, y] = s.p[0];
+    return (s.bb = [x, y, x + textWidth(s.t, s.s), y + textHeight(s.t, s.s)]);
   }
   const xs = s.p.map(q => q[0]),
     ys = s.p.map(q => q[1]),
@@ -36,7 +35,7 @@ export function strokesIn(r: Box) {
   return strokes
     .filter(s => !s.host && over(s, r))
     .map(s => {
-      const line = s.sh ? s.el?.querySelector('.ink-line') : s.el;
+      const line = s.el?.querySelector('.ink-line') ?? s.el; // a shape's or a filled pen stroke's outline
       return {
         d: line?.getAttribute('d') ?? '',
         area: s.el?.querySelector('.ink-fill')?.getAttribute('d') ?? '',

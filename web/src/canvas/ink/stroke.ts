@@ -17,7 +17,8 @@ import { fillPath, outlinePoints, type Shape } from './shapegeom';
 // then: rows off screen are laid out at an estimated height (content-visibility) until they render, so the stroke
 // follows its row, not the top of the log.
 // `rid` is the row's own id when it has one (tool rows): the surest way back to it after a reload.
-// A stroke with `sh` is a shape (canvas/ink/shapes.ts): p holds its two corners (a line's two ends), `f` fills it; its
+// A stroke with `sh` is a shape (canvas/ink/shapes.ts): p holds its two corners (a line's two ends), `f` fills it
+// (a pen stroke too: the area it encloses, its end joined to its start); its
 // `t` is then a label centered in it, `fs` the label's font size.
 // `row`, `bb` (bounding box) and `dx`/`dy` (how far a drag has shifted it so far, canvas units) are only kept in memory.
 // `id`: given the first time a canvas-level stroke joins a group (items/group/groupink.ts), so the group can name it.
@@ -107,24 +108,35 @@ export function paint(s: Stroke) {
   if (s.host && s.a != null) requestAnimationFrame(() => follow(s.host!));
   if (s.sh) paintShape(s);
   else if (s.t != null) paintText(s);
-  else {
-    s.el ??= layer(s.host).appendChild(document.createElementNS(NS, 'path'));
-    s.el.setAttribute('d', outline(s));
-    s.el.setAttribute('class', `ink-${s.c}`);
-  }
+  else paintPen(s);
   if (s.sel) s.el?.classList.add('ink-sel'); // painting resets the class: keep the selection's mark
+}
+/** One path of a shape or a filled pen stroke, with its class. */
+function part(cls: string, d: string) {
+  const path = document.createElementNS(NS, 'path');
+  path.setAttribute('class', cls);
+  path.setAttribute('d', d);
+  return path;
+}
+/** Draw a pen stroke: one path, or a group like a shape's when it's filled. */
+function paintPen(stroke: Stroke) {
+  const tag = stroke.f ? 'g' : 'path';
+  if (stroke.el?.tagName !== tag) {
+    const fresh = document.createElementNS(NS, tag);
+    if (stroke.el?.dataset.hiddenIn) fresh.dataset.hiddenIn = stroke.el.dataset.hiddenIn;
+    if (stroke.el)
+      stroke.el.replaceWith(fresh); // filled or emptied since: the same place in the stack
+    else layer(stroke.host).append(fresh);
+    stroke.el = fresh;
+  }
+  stroke.el.setAttribute('class', `ink-${stroke.c}${stroke.f ? ' ink-shape' : ''}`);
+  if (stroke.f) stroke.el.replaceChildren(part('ink-fill', pathOf(stroke.p)), part('ink-line', outline(stroke)));
+  else stroke.el.setAttribute('d', outline(stroke));
 }
 /** Draw a shape: its outline, over its fill when it has one. */
 function paintShape(s: Stroke) {
   const g = (s.el ??= layer(s.host).appendChild(document.createElementNS(NS, 'g'))) as SVGGElement;
   g.setAttribute('class', `ink-${s.c} ink-shape`);
-  /** One path of the shape, with its class. */
-  const part = (cls: string, d: string) => {
-    const e = document.createElementNS(NS, 'path');
-    e.setAttribute('class', cls);
-    e.setAttribute('d', d);
-    return e;
-  };
   const area = s.f ? fillPath(s.sh!, s.p[0], s.p[1]) : '';
   g.replaceChildren(
     ...(area ? [part('ink-fill', area)] : []),
@@ -199,7 +211,8 @@ export const strokeData = ({ c, s, sim, p, h, t, sh, f, fs, a, o, k, rid, id, g,
   ...(by ? { by } : {}),
   p: p.map(q => q.map(n => +n.toFixed(1))),
   ...(t != null ? { t } : {}),
-  ...(sh ? { sh, ...(f ? { f } : {}), ...(t && fs ? { fs: +fs.toFixed(2) } : {}) } : {}),
+  ...(f ? { f } : {}),
+  ...(sh ? { sh, ...(t && fs ? { fs: +fs.toFixed(2) } : {}) } : {}),
   ...(a != null ? { a, o: Math.round(o!), k, ...(rid ? { rid } : {}) } : {}),
 });
 /** The window a stroke's data belongs to, if it names one: undefined when it's on the canvas, null when its window

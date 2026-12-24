@@ -20,6 +20,7 @@ const Instructions = "This session runs inside Drawa: the user is looking at a v
 var (
 	drawColors = []string{"ink", "teal", "violet", "amber", "red"}
 	penWidths  = []string{"thin", "medium", "thick"}
+	noPicture  = map[string]any{"type": "boolean", "description": "false: leave the picture out of the answer (default true)"}
 )
 
 // Tools is CANVAS_TOOLS: the tool definitions served over MCP, and returned by tools/list.
@@ -31,16 +32,16 @@ var Tools = []map[string]any{
 			"calls a doc a scratchpad and a sketch a whiteboard; a preview is a project file they opened; a group is a named frame " +
 			"holding other windows), title, position and size in canvas " +
 			`pixels, and whether it's collapsed. Your own session card is marked "you": true; items the user drew on ` +
-			`(with the pen) are marked "drawnOn": true. Also lists the shapes and text drawn on the canvas (the ones you ` +
-			`drew are marked "mine": true) and the arrows drawn between items (from, to, label).`,
+			`(with the pen) are marked "drawnOn": true. Also lists the shapes and text drawn on the canvas (what you ` +
+			`drew is marked "mine": true, a group of shapes as one "drawing": canvas_read lists what's in it) and the arrows drawn between items (from, to, label).`,
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 	},
 	{
 		"name": "canvas_read",
-		"description": "Read one canvas item: its content as text (a note's text, a diagram's Mermaid source, a plan's markdown, a " +
+		"description": "Read one canvas item or drawing: its content as text (a note's text, a diagram's Mermaid source, a plan's markdown, a " +
 			"snippet's text, a file node's path), plus a picture of it whenever the user drew on or over it, since drawings " +
 			"never appear in the text. Sketches and images always come as a picture. Pass image: true to get a picture of any item. " +
-			"Use the id from canvas_list (a prefix is enough).",
+			"A drawing gives its shapes with their ids, and a picture. Use the id from canvas_list (a prefix is enough).",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -119,7 +120,9 @@ var Tools = []map[string]any{
 			"structured diagrams prefer canvas_create kind diagram. Units are canvas pixels, y goes down. Leave out x and y to put " +
 			"the drawing in a free spot beside your card; pass them to say where its 0,0 goes (x: 0, y: 0 means the shapes use " +
 			"canvas_list's coordinates, e.g. to circle an item; the marks don't move with that item). Later shapes go on top. " +
-			"Returns each shape's id, for canvas_redraw, canvas_erase and canvas_link (arrows).",
+			"Returns a picture of the result (look at it, and fix what's off), warnings about text that overlaps or doesn't fit, " +
+			"an id for the whole drawing and one per shape, for canvas_redraw, canvas_erase and canvas_read. For an arrow that stays attached to shapes or " +
+			"windows use canvas_link.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -128,29 +131,41 @@ var Tools = []map[string]any{
 					"items": map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"kind": map[string]any{"type": "string", "enum": []string{"pen", "line", "rect", "ellipse", "diamond", "text"}},
+							"kind": map[string]any{"type": "string", "enum": []string{"pen", "arrow", "line", "rect", "ellipse", "diamond", "text"}},
 							"points": map[string]any{
 								"type": "array", "minItems": 2, "maxItems": 500,
 								"items":       map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "minItems": 2, "maxItems": 2},
-								"description": "pen: the [x, y] points it passes through, joined by a smooth curve (repeat the first to close it); line: its two ends",
+								"description": "pen, arrow: the [x, y] points it passes through, joined by a smooth curve (an arrow points at the last; repeat a pen's first to close it); line: its two ends",
 							},
-							"straight":  map[string]any{"type": "boolean", "description": "pen: join the points with straight lines instead of a curve"},
+							"straight":  map[string]any{"type": "boolean", "description": "pen, arrow: join the points with straight lines instead of a curve"},
+							"both_ends": map[string]any{"type": "boolean", "description": "arrow: a head at the start too"},
 							"x":         map[string]any{"type": "number", "description": "rect, ellipse, diamond, text: left edge"},
 							"y":         map[string]any{"type": "number", "description": "rect, ellipse, diamond, text: top edge"},
-							"w":         map[string]any{"type": "number", "description": "rect, ellipse, diamond: width"},
+							"w":         map[string]any{"type": "number", "description": "rect, ellipse, diamond: width; text: wrap it to this width"},
 							"h":         map[string]any{"type": "number", "description": "rect, ellipse, diamond: height"},
-							"text":      map[string]any{"type": "string", "description": "text: what it says; rect, ellipse, diamond: a label centered in it (\\n breaks lines, nothing wraps by itself)"},
-							"font_size": map[string]any{"type": "number", "description": "Text and labels (default 18; a character is about 0.6 of it wide)"},
+							"text":      map[string]any{"type": "string", "description": "text: what it says; rect, ellipse, diamond: a label centered in it, wrapped to fit its width (\\n breaks lines)"},
+							"font_size": map[string]any{"type": "number", "description": "Text and labels (default 18; lines are 1.25 of it apart)"},
 							"color":     map[string]any{"type": "string", "enum": drawColors, "description": "Default ink (dark on light, light on dark)"},
 							"size":      map[string]any{"type": "string", "enum": penWidths, "description": "Pen width (default medium)"},
-							"fill":      map[string]any{"type": "boolean", "description": "rect, ellipse, diamond: tint the inside"},
+							"fill":      map[string]any{"type": "boolean", "description": "rect, ellipse, diamond: tint the inside; pen: tint the area it encloses, its end joined to its start"},
+							"repeat": map[string]any{
+								"type":        "object",
+								"description": "Draw it as a grid of copies, e.g. 100 dots: columns 10, rows 10, dx 20, dy 20 (at most 1000 shapes per call, copies included)",
+								"properties": map[string]any{
+									"columns": map[string]any{"type": "integer", "minimum": 1},
+									"rows":    map[string]any{"type": "integer", "minimum": 1},
+									"dx":      map[string]any{"type": "number", "description": "From one column to the next"},
+									"dy":      map[string]any{"type": "number", "description": "From one row to the next"},
+								},
+							},
 						},
 						"required": []string{"kind"},
 					},
 				},
-				"x":     map[string]any{"type": "number", "description": "Canvas x of the drawing's 0 (with y; leave both out for a free spot)"},
-				"y":     map[string]any{"type": "number", "description": "Canvas y of the drawing's 0"},
-				"group": map[string]any{"type": "boolean", "description": "Select and move as one (default true); false for separate pieces the user will rearrange"},
+				"x":       map[string]any{"type": "number", "description": "Canvas x of the drawing's 0 (with y; leave both out for a free spot)"},
+				"y":       map[string]any{"type": "number", "description": "Canvas y of the drawing's 0"},
+				"group":   map[string]any{"type": "boolean", "description": "Select and move as one (default true); false for separate pieces the user will rearrange"},
+				"picture": noPicture,
 			},
 			"required": []string{"shapes"},
 		},
@@ -158,32 +173,49 @@ var Tools = []map[string]any{
 	{
 		"name": "canvas_redraw",
 		"description": "Move, resize, restyle or retype drawings you made with canvas_draw, in place. Only your own (\"mine\": true in " +
-			"canvas_list), never the user's. Several ids change together, as one picture.",
+			"canvas_list), never the user's. Several ids change together, as one picture; a whole " +
+			"drawing's id changes all of it. Returns a picture of the result and the same warnings as canvas_draw.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"ids":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "description": "Drawing ids"},
-				"x":     map[string]any{"type": "number", "description": "New left edge on the canvas"},
-				"y":     map[string]any{"type": "number", "description": "New top edge on the canvas"},
-				"w":     map[string]any{"type": "number", "description": "New width (text keeps its font size)"},
-				"h":     map[string]any{"type": "number", "description": "New height"},
-				"text":  map[string]any{"type": "string", "description": "New text or label (one id only)"},
-				"color": map[string]any{"type": "string", "enum": drawColors},
-				"size":  map[string]any{"type": "string", "enum": penWidths, "description": "Pen width"},
-				"fill":  map[string]any{"type": "boolean"},
+				"ids":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "description": "Ids of whole drawings or of single shapes"},
+				"x":         map[string]any{"type": "number", "description": "New left edge on the canvas"},
+				"y":         map[string]any{"type": "number", "description": "New top edge on the canvas"},
+				"w":         map[string]any{"type": "number", "description": "New width (text keeps its font size; for one text id, the width to wrap it to)"},
+				"h":         map[string]any{"type": "number", "description": "New height"},
+				"text":      map[string]any{"type": "string", "description": "New text or label (one shape id only)"},
+				"font_size": map[string]any{"type": "number", "description": "Text and labels"},
+				"color":     map[string]any{"type": "string", "enum": drawColors},
+				"size":      map[string]any{"type": "string", "enum": penWidths, "description": "Pen width"},
+				"fill":      map[string]any{"type": "boolean"},
+				"picture":   noPicture,
 			},
 			"required": []string{"ids"},
 		},
 	},
 	{
 		"name":        "canvas_erase",
-		"description": "Erase drawings you made with canvas_draw. Only your own (\"mine\": true in canvas_list), never the user's; they can undo it.",
+		"description": "Erase drawings you made with canvas_draw. Only your own (\"mine\": true in canvas_list), never the user's; they can undo it. Pass ids, or all: true to clear everything you drew.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "description": "Drawing ids"},
+				"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "description": "Ids of whole drawings or of single shapes"},
+				"all": map[string]any{"type": "boolean", "description": "Erase everything you drew"},
 			},
-			"required": []string{"ids"},
+		},
+	},
+	{
+		"name": "canvas_look",
+		"description": "A picture of part of the canvas: drawings and arrows as they look, windows as titled outlines (canvas_read shows " +
+			"what's in one). Give a region in canvas pixels (canvas_list's coordinates), or nothing for what the user sees now.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"x": map[string]any{"type": "number", "description": "Left edge"},
+				"y": map[string]any{"type": "number", "description": "Top edge"},
+				"w": map[string]any{"type": "number", "description": "Width"},
+				"h": map[string]any{"type": "number", "description": "Height"},
+			},
 		},
 	},
 }

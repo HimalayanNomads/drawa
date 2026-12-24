@@ -320,12 +320,10 @@ function toolResult(S: Session, r: ContentBlock) {
   }
 }
 
-/** The item id in a canvas tool's answer ({"id": …}), or the first drawing's ({"drawn": [{"id": …}]} or
- *  {"redrawn": [id]}). */
+/** The item's or drawing's id in a canvas tool's answer ({"id": …}). */
 const idIn = (t: string): string | undefined => {
   try {
-    const answer = JSON.parse(t);
-    return answer.id ?? answer.drawn?.[0]?.id ?? answer.redrawn?.[0];
+    return JSON.parse(t).id;
   } catch {}
 };
 

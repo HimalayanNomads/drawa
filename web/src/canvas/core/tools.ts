@@ -2,13 +2,13 @@
 // this page, which carries it out here and posts the answer back. Item kinds register what Claude may create
 // (`creatable`); reading reuses what `referable` already knows about each kind.
 import { post } from '../../lib/api';
-import { ping, toast, uuid } from '../../lib/dom';
+import { ping, toast } from '../../lib/dom';
 import type { Session } from '../../types/session';
 import { link } from '../graph/graph';
 import { addLink, endById, userLinks } from '../graph/links';
-import { canvasStrokes, hasInkOver, shapesOn, strokeRect, textsOn } from '../ink/inksel';
+import { canvasStrokes, hasInkOver, shapesOn, textsOn } from '../ink/inksel';
 import type { Stroke } from '../ink/stroke';
-import { drawingBox, drawTools, kindOf } from './drawtools';
+import { answerBlocks, drawingBox, drawTools, listDrawings, readDrawing } from './drawtools';
 import { items, type Rect, rect, shortId } from './items';
 import { revealRect, spotBeside } from './placement';
 import { readItem } from './refs';
@@ -71,28 +71,6 @@ function find(id: unknown): HTMLElement {
   return some[0];
 }
 
-/** Shapes and text drawn on the canvas itself, which arrows can join too, and pen strokes this card's agent drew (the
- *  user's are left out: there can be hundreds). Naming one gives it an id, saved with the drawing. */
-function drawings(S: Session) {
-  const list = canvasStrokes().filter(s => s.sh || s.t != null || s.by === S.cid);
-  if (list.some(s => !s.id)) {
-    list.forEach(s => (s.id ??= uuid()));
-    changed();
-  }
-  return list.map(s => {
-    const r = strokeRect(s);
-    return {
-      id: shortId(s.id!),
-      kind: kindOf(s),
-      ...(s.by === S.cid ? { mine: true } : {}),
-      ...(s.t ? { text: s.t.slice(0, 80) } : {}),
-      x: Math.round(r.x),
-      y: Math.round(r.y),
-      w: Math.round(r.w),
-      h: Math.round(r.h),
-    };
-  });
-}
 /** An arrow end: an item, else a drawing from canvas_list (exact id or a unique prefix). */
 function findEnd(id: unknown): HTMLElement | Stroke {
   try {
@@ -155,13 +133,15 @@ async function runTool(S: Session, tool: string, a: Args): Promise<Block[]> {
             ...(hasInkOver(el, r) ? { drawnOn: true } : {}),
           };
         }),
-        drawings: drawings(S),
+        drawings: listDrawings(S),
         arrows: userLinks(),
       }),
     ); // arrows the user (or you) drew between items and drawings
   }
   if (tool === 'canvas_read') {
     // its content as text, and a picture when someone drew on it (or when asked): ink never shows up in the text
+    const drawing = !items().some(item => item.dataset.id === a.id) && readDrawing(S, a.id);
+    if (drawing) return answerBlocks(drawing);
     const el = find(a.id),
       c = await readItem(el);
     const drawn = await snapshot(el); // null unless there's ink on or over it
@@ -243,6 +223,6 @@ async function runTool(S: Session, tool: string, a: Args): Promise<Block[]> {
     return textBlocks(JSON.stringify({ from: endId(from), to: endId(to) }));
   }
   const drawTool = drawTools.get(tool);
-  if (drawTool) return textBlocks(JSON.stringify(drawTool(S, a)));
+  if (drawTool) return answerBlocks(drawTool(S, a));
   throw new Error(`Unknown canvas tool ${tool}.`);
 }

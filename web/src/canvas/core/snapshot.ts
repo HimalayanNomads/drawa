@@ -24,6 +24,12 @@ export async function snapshot(el: HTMLElement, o: { always?: boolean; skip?: st
   const ctx = canvas.getContext('2d')!;
   ctx.scale(canvas.width / el.offsetWidth, canvas.height / el.offsetHeight);
   ctx.translate(-r.x, -r.y); // canvas strokes are in world coordinates
+  drawInk(ctx, strokes);
+  return canvas.toDataURL('image/png').split(',')[1];
+}
+
+/** Paint strokes (from strokesIn) onto a picture whose units are the canvas's. */
+export function drawInk(ctx: CanvasRenderingContext2D, strokes: ReturnType<typeof strokesIn>) {
   for (const s of strokes) {
     ctx.fillStyle = s.color;
     if (s.area) {
@@ -37,7 +43,6 @@ export async function snapshot(el: HTMLElement, o: { always?: boolean; skip?: st
     ctx.font = `500 ${s.size}px ${getComputedStyle(document.body).fontFamily}`; // text written with the Text tool
     s.text.split('\n').forEach((line, i) => ctx.fillText(line, s.at[0], s.at[1] + s.size * (0.95 + i * 1.25)));
   }
-  return canvas.toDataURL('image/png').split(',')[1];
 }
 
 const INK_PAINT = [

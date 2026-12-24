@@ -110,3 +110,23 @@ export function curveThrough(through: [number, number][], step: number, straight
   }
   return points;
 }
+/** An arrow as one pen path: along `path`, then out to both sides of the head and back to its tip. `both`: a head at
+ *  the start too. The head points the way the path arrives, over the head's own length (so a curve's last bend counts).
+ *  ponytail: the head is part of the path, so stretching an arrow stretches its head. */
+export function arrowPath(path: number[][], headLength: number, step: number, both = false): number[][] {
+  /** The way round a head at the end of `along`, starting and ending at its tip. */
+  const head = (along: number[][]): number[][] => {
+    const tip = along[along.length - 1];
+    const back =
+      [...along].reverse().find(([x, y]) => Math.hypot(x - tip[0], y - tip[1]) >= headLength * 0.8) ?? along[0];
+    const angle = Math.atan2(back[1] - tip[1], back[0] - tip[0]);
+    /** A point of the head, `turn` radians off the line. */
+    const side = (turn: number): [number, number] => [
+      tip[0] + headLength * Math.cos(angle + turn),
+      tip[1] + headLength * Math.sin(angle + turn),
+    ];
+    const at: [number, number] = [tip[0], tip[1]];
+    return curveThrough([at, side(0.5), at, side(-0.5), at], step, true);
+  };
+  return [...(both ? head([...path].reverse()) : []), ...path, ...head(path)];
+}
