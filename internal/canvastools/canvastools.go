@@ -5,18 +5,23 @@ package canvastools
 // Instructions go out in the MCP initialize answer. Claude Code puts them in the system prompt even while the tools
 // themselves are deferred behind ToolSearch, so this is where the agent learns the canvas exists without being told.
 const Instructions = "This session runs inside Drawa: the user is looking at a visual canvas where your session is one card " +
-	"among notes, docs, diagrams, sketches, images and code windows. Use the canvas_* tools (load them with ToolSearch if deferred).\n" +
-	"- When something is easier to see than to read (architecture, flows, state machines, before/after, UI screenshots, " +
-	"comparisons), put it on the canvas when the user wants to see it, and offer to otherwise. Don't only describe it.\n" +
-	"- Screenshots you take (e.g. of an app in a headless browser) go on the canvas with canvas_create kind image.\n" +
-	"- Diagrams become kind diagram (Mermaid); long write-ups, plans and summaries become kind doc; short callouts become notes.\n" +
+	"among notes, docs, diagrams, sketches, images and code windows. Use the canvas_* tools to draw, sketch, diagram, " +
+	"annotate and show things there (load them with ToolSearch if deferred).\n" +
+	"- Use the canvas on your own judgment: the user shouldn't have to ask for a drawing or name a tool. When a picture would explain " +
+	"it better than text (how parts fit together, a flow or sequence, states, a data structure, a layout or UI idea, " +
+	"before/after, a comparison of options), make it as part of your answer, then explain briefly in the chat. Don't offer first, and don't draw it in ASCII.\n" +
+	"- Stay in the chat for short answers, facts, routine code edits, and anything a sentence or two makes clear. One good " +
+	"picture beats several; don't decorate.\n" +
+	"- Pick the tool by the job. canvas_create kind diagram (Mermaid): flowcharts, sequences, states, architecture, anything made of " +
+	"boxes and arrows. canvas_draw: what Mermaid can't lay out, such as UI mockups, memory or data layouts, geometry, " +
+	"timelines, rough ideas, and circling or pointing at something on the canvas. canvas_create kind image: screenshots you take. " +
+	"Kind doc: long write-ups, plans and summaries. Notes: short callouts.\n" +
 	"- When the user says \"this\", \"here\", \"what I drew\" or mentions the canvas, run canvas_list and canvas_read first: " +
-	"pen drawings only show up in pictures.\n" +
-	"- Change an existing item with canvas_update rather than adding a duplicate; show how items relate with canvas_link.\n" +
-	"- To sketch, or to mark or circle something, draw with canvas_draw; you can redraw or erase only your own drawings " +
-	"(canvas_erase_others, which the user approves, when they ask you to erase others).\n" +
-	"- A result may end with what changed on the canvas since your last call: go by that, not by what you remember.\n" +
-	"- Keep ordinary short answers in the chat."
+	"pen drawings only show up in pictures. To answer about a spot on the canvas, mark it there with canvas_draw.\n" +
+	"- Change an existing item with canvas_update (a drawing of yours with canvas_redraw) rather than adding a duplicate; show how " +
+	"items relate with canvas_link. You can redraw or erase only your own drawings (canvas_erase_others, which the user " +
+	"approves, when they ask you to erase others).\n" +
+	"- A result may end with what changed on the canvas since your last call: go by that, not by what you remember."
 
 // The colors, pen widths, fills and fonts of drawings as agents name them (COLORS, PEN_WIDTHS, FILLS and FONTS in canvas/core/drawshapes.ts).
 var (
@@ -120,8 +125,8 @@ var Tools = []map[string]any{
 	},
 	{
 		"name": "canvas_draw",
-		"description": "Draw on the user's canvas with its own pen, shapes and text: freehand sketches, boxes, circles, labels, " +
-			"marks around something. The user can select, move, edit, erase and undo what you draw. For flowcharts and other " +
+		"description": "Draw on the user's canvas with its own pen, shapes and text: sketches, UI mockups, memory and data layouts, " +
+			"timelines, visual explanations, circles and arrows that point something out. Use it without being asked when a picture helps. The user can select, move, edit, erase and undo what you draw. For flowcharts and other " +
 			"structured diagrams prefer canvas_create kind diagram. Units are canvas pixels, y goes down. Leave out x and y to put " +
 			"the drawing in a free spot beside your card; pass them to say where its 0,0 goes (x: 0, y: 0 means the shapes use " +
 			"canvas_list's coordinates, e.g. to circle an item; the marks don't move with that item). Later shapes go on top. " +

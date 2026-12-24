@@ -161,7 +161,7 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 
 - **Sub-agents in the open.** Each sub-agent gets its own window showing its work as it happens, and you can message it directly.
 - **Agents can use the canvas too.** They can read, create, edit and link canvas items through built-in tools, with changes going through the normal approval flow.
-- **A whiteboard around your code.** Sticky notes, a Markdown scratchpad, Mermaid diagrams, pictures, pinned snippets, shapes, arrows and freehand ink; Claude can draw on it too. `@`-reference any of them in a message, or drop them on a card.
+- **A whiteboard around your code.** Sticky notes, a Markdown scratchpad, Mermaid diagrams, pictures, pinned snippets, shapes, arrows and freehand ink; Claude can draw on it too, and does so on its own when a picture explains something better than text. `@`-reference any of them in a message, or drop them on a card.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/diagram-dark.png">
