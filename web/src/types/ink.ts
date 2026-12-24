@@ -16,13 +16,20 @@ export type InkAdd = {
   strokes: Saved[];
 };
 
-/** A stroke's points and text at one moment: what a change in place sets. */
+/** A stroke's points, text and look at one moment: what a change in place sets. Logs saved before the look was kept
+ *  lack it: it then stays as it is. */
 export type StrokeSnapshot = {
   points: number[][];
   text?: string;
+  color?: string;
+  size?: number;
+  labelSize?: number;
+  filled?: boolean;
+  solid?: boolean;
+  hand?: boolean;
 };
 
-/** Strokes changed in place (resized, retyped): `before` and `after` line up with `ids`. */
+/** Strokes changed in place (resized, retyped, restyled): `before` and `after` line up with `ids`. */
 export type InkChange = {
   type: InkActionType.Change;
   ids: string[];

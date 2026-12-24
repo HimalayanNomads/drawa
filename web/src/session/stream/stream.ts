@@ -302,7 +302,9 @@ function toolResult(S: Session, r: ContentBlock) {
         ? 'Result'
         : 'Output';
   const made =
-    !r.is_error && /^Canvas · (create|update)$/.test(d.querySelector('summary b')?.textContent ?? '') && idIn(t);
+    !r.is_error &&
+    /^Canvas · (create|update|draw|redraw)$/.test(d.querySelector('summary b')?.textContent ?? '') &&
+    idIn(t);
   if (made) {
     // it may have landed off-screen: the row takes you there
     const j = make('button', 'jump', 'Show');
@@ -318,10 +320,10 @@ function toolResult(S: Session, r: ContentBlock) {
   }
 }
 
-/** The item id in a canvas tool's answer ({"id": …}). */
+/** The item's or drawing's id in a canvas tool's answer ({"id": …}). */
 const idIn = (t: string): string | undefined => {
   try {
-    return JSON.parse(t).id;
+    return JSON.parse(t.split('\n')[0]).id; // what changed meanwhile may follow on its own line
   } catch {}
 };
 

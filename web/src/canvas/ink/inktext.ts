@@ -34,10 +34,10 @@ export function writeAt(e: PointerEvent, color: string, size: number, closed?: (
   };
   const px = s.s / scale; // font size on screen now
   const ta = (editor = document.body.appendChild(document.createElement('textarea')));
-  ta.className = `ink-editor ink-c-${s.c}`;
+  ta.className = `ink-editor ink-c-${s.c}${s.hand ? ' ink-hand' : ''}`;
   ta.value = s.t ?? '';
   ta.setAttribute('aria-label', 'Text on the drawing');
-  ta.style.cssText = `left:${at.clientX}px;top:${at.clientY}px;font-size:${px}px`;
+  ta.style.cssText = `left:${at.clientX}px;top:${at.clientY}px;font-size:${px}px${s.mid ? ';text-align:center' : ''}`;
   /** Grow the text box to fit what's typed. */
   const fitSize = () => {
     ta.style.height = 'auto';
@@ -93,7 +93,7 @@ export function labelShape(shape: Stroke) {
     centerX = box.left + box.width / 2,
     centerY = box.top + box.height / 2;
   const textarea = (editor = document.body.appendChild(document.createElement('textarea')));
-  textarea.className = `ink-editor ink-c-${shape.c}`;
+  textarea.className = `ink-editor ink-c-${shape.c}${shape.hand ? ' ink-hand' : ''}`;
   textarea.value = shape.t ?? '';
   textarea.setAttribute('aria-label', 'Shape label');
   textarea.style.cssText = `font-size:${shape.fs / unitsPerPx(shape)}px;text-align:center`;

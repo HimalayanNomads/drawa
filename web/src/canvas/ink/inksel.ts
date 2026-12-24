@@ -3,20 +3,23 @@
 
 import { uuid } from '../../lib/dom';
 import type { Mover } from '../core/drag';
+import type { Rect } from '../core/items';
 import { changed, view } from '../core/view';
 import { recordStrokesMoved } from './inkactions';
-import { SHAPE_NAME } from './shapegeom';
+import { along, type Mark, roomTaken } from './inkroom';
+import { outlinePoints, SHAPE_NAME } from './shapegeom';
 import { FIT, inkPlaced, isFitHost, labelAt, paint, type Stroke, strokes, unitsPerHostPx } from './stroke';
+import { textHeight, textWidth } from './textsize';
 
 export type Box = { x: number; y: number; w: number; h: number };
 /** A stroke's bounding box (x0, y0, x1, y1), measured once after it changes. */
 function bbox(s: Stroke) {
   if (s.bb) return s.bb;
   if (s.t != null && !s.sh) {
-    // text: about 0.6em per character, 1.25em per line
-    const lines = s.t.split('\n'),
-      [x, y] = s.p[0];
-    return (s.bb = [x, y, x + s.s * 0.6 * Math.max(...lines.map(l => l.length)), y + s.s * 1.25 * lines.length]);
+    const [at, y] = s.p[0],
+      width = textWidth(s.t, s.s, s.hand),
+      x = s.mid ? at - width / 2 : at;
+    return (s.bb = [x, y, x + width, y + textHeight(s.t, s.s)]);
   }
   const xs = s.p.map(q => q[0]),
     ys = s.p.map(q => q[1]),
@@ -36,23 +39,32 @@ export function strokesIn(r: Box) {
   return strokes
     .filter(s => !s.host && over(s, r))
     .map(s => {
-      const line = s.sh ? s.el?.querySelector('.ink-line') : s.el;
+      const line = s.el?.querySelector('.ink-line') ?? s.el; // a shape's or a filled pen stroke's outline
+      const label = s.el?.querySelector('.ink-label');
       return {
         d: line?.getAttribute('d') ?? '',
         area: s.el?.querySelector('.ink-fill')?.getAttribute('d') ?? '',
         color: s.el ? getComputedStyle(s.el).fill : '#000',
         text: s.t,
-        ...(s.sh && s.t ? { at: labelAt(s), size: s.fs!, centered: true } : { at: s.p[0], size: s.s, centered: false }),
+        solid: s.solid,
+        hand: s.hand,
+        textColor: label ? getComputedStyle(label).fill : undefined, // on a solid fill: not the stroke's color
+        ...(s.sh && s.t
+          ? { at: labelAt(s), size: s.fs!, centered: true }
+          : { at: s.p[0], size: s.s, centered: !!s.mid }),
       };
     });
 }
-/** Is anything drawn on or over this window (canvas_list's drawnOn)? Cheaper than strokesIn: stops at the first. */
-export const hasInkOver = (el: HTMLElement, r: Box) => strokes.some(s => (s.host ? el.contains(s.host) : over(s, r)));
+/** Did you draw anything on or over this window (canvas_list's drawnOn; not what an agent drew)? Cheaper than
+ *  strokesIn: stops at the first. */
+export const hasInkOver = (el: HTMLElement, r: Box) =>
+  strokes.some(s => !s.by && (s.host ? el.contains(s.host) : over(s, r)));
 
-/** The shapes drawn on a window or over its area, for Claude to read as text: kind, and where. */
-export function shapesOn(el: HTMLElement, r: Box) {
+/** The shapes `by` drew (a card's agent; undefined: you) on a window or over its area, for Claude to read as text:
+ *  kind, and where. */
+export function shapesOn(el: HTMLElement, r: Box, by?: string) {
   return strokes
-    .filter(s => s.sh && (s.host ? el.contains(s.host) : over(s, r)))
+    .filter(s => s.sh && s.by === by && (s.host ? el.contains(s.host) : over(s, r)))
     .map(s => {
       const [x0, y0, x1, y1] = bbox(s),
         pct = (v: number, a: number, len: number) => Math.round(((v - a) / len) * 100);
@@ -68,9 +80,10 @@ export function shapesOn(el: HTMLElement, r: Box) {
     });
 }
 
-/** What the user wrote (Text tool) on a window or over its area, for Claude to read as text. */
-export function textsOn(el: HTMLElement, r: Box) {
-  return strokes.filter(s => s.t && (s.host ? el.contains(s.host) : over(s, r))).map(s => s.t!);
+/** What `by` wrote (a card's agent; undefined: you, with the Text tool) on a window or over its area, for Claude to
+ *  read as text. */
+export function textsOn(el: HTMLElement, r: Box, by?: string) {
+  return strokes.filter(s => s.t && s.by === by && (s.host ? el.contains(s.host) : over(s, r))).map(s => s.t!);
 }
 
 /* ---------- for moving drawn objects (canvas/ink/shapes.ts) ---------- */
@@ -95,6 +108,32 @@ export const strokeRect = (s: Stroke): Box => {
   const [x0, y0, x1, y1] = bbox(s);
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 };
+/** Each stroke's line as small rects, kept until the stroke changes (its measured box is a new one then). */
+const lines = new WeakMap<object, Rect[]>();
+function lineOf(s: Stroke) {
+  const key = bbox(s);
+  let line = lines.get(key);
+  if (!line) {
+    line = along(s.sh && s.sh !== 'line' ? outlinePoints(s.sh, s.p[0], s.p[1], 32) : s.p);
+    lines.set(key, line);
+  }
+  return line;
+}
+function markOf(s: Stroke): Mark {
+  const mark: Mark = { box: strokeRect(s), group: s.g };
+  if (s.f || (s.t != null && !s.sh)) return mark; // filled, or text: all of its box
+  mark.line = () => lineOf(s);
+  mark.outline = !!s.sh && s.sh !== 'line';
+  if (s.sh && s.t) {
+    const [middle, y] = labelAt(s),
+      w = textWidth(s.t, s.fs!, s.hand);
+    mark.label = { x: middle - w / 2, y, w, h: textHeight(s.t, s.fs!) };
+  }
+  return mark;
+}
+/** The room drawings take on the canvas when a free spot is looked for (inkroom.ts `roomTaken`). */
+export const inkRoom = (source: Rect | null, spot?: Rect, under?: Rect[], from = canvasStrokes()) =>
+  roomTaken(from.map(markOf), source, spot, under);
 /** Mark a stroke as selected or not. */
 export const markStroke = (s: Stroke, on: boolean) => {
   s.sel = on;

@@ -108,6 +108,22 @@ function writeLink(l: Link, k: ReturnType<typeof shape> | null) {
   l.text.hidden = !l.label && selected !== l;
 }
 
+/** The arrows showing now, as paths in canvas units (for pictures of the canvas). */
+export const linkPaths = () =>
+  links
+    .filter(l => l.g.style.display !== 'none')
+    .map(l => {
+      const [, line, tip] = l.g.children as unknown as SVGPathElement[];
+      return {
+        line: line.getAttribute('d') ?? '',
+        head: tip.getAttribute('d') ?? '',
+        color: getComputedStyle(tip).fill,
+        label: l.label,
+        x: parseFloat(l.text.style.left) || 0,
+        y: parseFloat(l.text.style.top) || 0,
+      };
+    });
+
 /** An arrow's SVG: a wide invisible hit path, the line, and its head. */
 function group(cls: string) {
   const g = svg.appendChild(document.createElementNS(NS, 'g')) as SVGGElement;

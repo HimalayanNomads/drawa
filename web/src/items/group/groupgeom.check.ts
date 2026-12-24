@@ -255,4 +255,16 @@ eq(
   { x: 0, y: 124, w: 100, h: 50 },
   "a tall window to the right doesn't push one on the left further right",
 );
+{
+  // pushed right is shortest, but a drawing is there: it goes the next shortest way that's clear
+  const frames = [
+    { id: 'a', r: { x: 0, y: 0, w: 400, h: 400 } },
+    { id: 'b', r: { x: 350, y: 300, w: 200, h: 200 } },
+  ];
+  const drawing = { x: 560, y: 300, w: 60, h: 200 };
+  const way = (ink: (typeof drawing)[]) => settle(frames, ['a'], [], () => ink).get('b')!;
+  eq(way([]).dx > 0 && way([]).dy === 0, true, 'without a drawing it slides right');
+  eq(way([drawing]).dy > 0 && way([drawing]).dx === 0, true, 'a drawing there sends it down');
+  eq(way([{ x: -5000, y: -5000, w: 10000, h: 10000 }]), way([]), 'drawings everywhere: the shortest way');
+}
 console.log('groupgeom: ok');

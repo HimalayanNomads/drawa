@@ -2,15 +2,18 @@
 // this page, which carries it out here and posts the answer back. Item kinds register what Claude may create
 // (`creatable`); reading reuses what `referable` already knows about each kind.
 import { post } from '../../lib/api';
-import { ping, toast, uuid } from '../../lib/dom';
+import { ping, toast } from '../../lib/dom';
 import type { Session } from '../../types/session';
 import { link } from '../graph/graph';
 import { addLink, endById, userLinks } from '../graph/links';
-import { canvasStrokes, hasInkOver, shapesOn, strokeRect, textsOn } from '../ink/inksel';
-import { SHAPE_NAME } from '../ink/shapegeom';
+import { canvasStrokes, hasInkOver, shapesOn, textsOn } from '../ink/inksel';
 import type { Stroke } from '../ink/stroke';
+import { handFont } from '../ink/textsize';
+import { withChanges } from './changes';
+import { drawingBox, listDrawings, readDrawing } from './drawfind';
+import { answerBlocks, drawTools } from './drawtools';
 import { items, type Rect, rect, shortId } from './items';
-import { spotBeside } from './placement';
+import { seenNow, showRect, spotBeside } from './placement';
 import { readItem } from './refs';
 import { snapshot } from './snapshot';
 import { changed } from './view';
@@ -35,10 +38,19 @@ export const creatable = (kind: string, c: Creatable) => {
 /** A call relayed from the server: run it, answer with an MCP tool result. */
 export async function canvasCall(S: Session, m: { id: string; tool: string; args?: Args }) {
   let result: object;
+  /** The call's own result, an error included. */
+  const run = async () => {
+    try {
+      return { content: await runTool(S, m.tool, m.args ?? {}) };
+    } catch (e) {
+      return { content: textBlocks((e as Error).message), isError: true };
+    }
+  };
   try {
-    result = { content: await runTool(S, m.tool, m.args ?? {}) };
+    const [own, news] = await withChanges(S, run);
+    result = news ? { ...own, content: [...own.content, ...textBlocks(news)] } : own;
   } catch (e) {
-    result = { content: [{ type: 'text', text: (e as Error).message }], isError: true };
+    result = { content: textBlocks((e as Error).message), isError: true };
   }
   /** Send the tool call's result back to the server. */
   // lost, Claude would wait out the server's timeout: try once more, then say which call it was
@@ -71,27 +83,6 @@ function find(id: unknown): HTMLElement {
   return some[0];
 }
 
-/** Shapes and text drawn on the canvas itself, which arrows can join too (pen strokes are left out: there can be
- *  hundreds). Naming one gives it an id, saved with the drawing. */
-function drawings() {
-  const list = canvasStrokes().filter(s => s.sh || s.t != null);
-  if (list.some(s => !s.id)) {
-    list.forEach(s => (s.id ??= uuid()));
-    changed();
-  }
-  return list.map(s => {
-    const r = strokeRect(s);
-    return {
-      id: shortId(s.id!),
-      kind: s.sh ? SHAPE_NAME[s.sh] : 'text',
-      ...(s.t ? { text: s.t.slice(0, 80) } : {}),
-      x: Math.round(r.x),
-      y: Math.round(r.y),
-      w: Math.round(r.w),
-      h: Math.round(r.h),
-    };
-  });
-}
 /** An arrow end: an item, else a drawing from canvas_list (exact id or a unique prefix). */
 function findEnd(id: unknown): HTMLElement | Stroke {
   try {
@@ -116,12 +107,15 @@ function editing(el: HTMLElement) {
   );
 }
 
-/** Bring an item the agent made or changed into view (the chat's Canvas row): `id` as the tool answered it. */
+/** Bring an item or a drawing the agent made or changed into view (the chat's Canvas row): `id` as the tool answered
+ *  it. */
 export function showItem(id: string) {
   let el: HTMLElement;
   try {
     el = find(id);
   } catch {
+    const box = drawingBox(id);
+    if (box) return showRect(box);
     return toast("That item isn't on the canvas any more.");
   }
   reveal(el); // on the canvas, in the sidebar or a tab inside its card
@@ -151,32 +145,38 @@ async function runTool(S: Session, tool: string, a: Args): Promise<Block[]> {
             ...(hasInkOver(el, r) ? { drawnOn: true } : {}),
           };
         }),
-        drawings: drawings(),
+        user_sees: Object.fromEntries(Object.entries(seenNow()).map(([side, value]) => [side, Math.round(value)])),
+        drawings: listDrawings(S),
         arrows: userLinks(),
       }),
     ); // arrows the user (or you) drew between items and drawings
   }
   if (tool === 'canvas_read') {
     // its content as text, and a picture when someone drew on it (or when asked): ink never shows up in the text
+    const drawing = !items().some(item => item.dataset.id === a.id) && readDrawing(S, a.id);
+    if (drawing) return answerBlocks(drawing);
     const el = find(a.id),
       c = await readItem(el);
     const drawn = await snapshot(el); // null unless there's ink on or over it
     const pic = drawn ?? c?.image ?? (a.image ? await snapshot(el, { always: true }) : null);
     const type = (!drawn && c?.image && c.imageType) || 'image/png';
-    const written = textsOn(el, rect(el)),
-      shapes = shapesOn(el, rect(el));
+    /** What one author wrote and drew on it, as text. */
+    const marks = (who: string, by?: string) => {
+      const written = textsOn(el, rect(el), by),
+        shapes = shapesOn(el, rect(el), by);
+      return (
+        (written.length ? `\n\n${who} wrote on it: ${written.map(text => JSON.stringify(text)).join(', ')}` : '') +
+        (shapes.length ? `\n\n${who} drew on it: ${shapes.join('; ')}.` : '')
+      );
+    };
     const out: Block[] = [
-      ...textBlocks(
-        (c?.text ?? `${el.dataset.kind} "${titleOf(el)}"`) +
-          (written.length ? `\n\nThe user wrote on it: ${written.map(t => JSON.stringify(t)).join(', ')}` : '') +
-          (shapes.length ? `\n\nThe user drew on it: ${shapes.join('; ')}.` : ''),
-      ),
+      ...textBlocks((c?.text ?? `${el.dataset.kind} "${titleOf(el)}"`) + marks('The user') + marks('You', S.cid)),
     ];
     if (pic)
       out.push(
         {
           type: 'text',
-          text: drawn ? 'How it looks on the canvas, including what the user drew on it:' : 'How it looks:',
+          text: drawn ? 'How it looks on the canvas, including what was drawn on it:' : 'How it looks:',
         },
         { type: 'image', data: pic, mimeType: type },
       );
@@ -235,5 +235,8 @@ async function runTool(S: Session, tool: string, a: Args): Promise<Block[]> {
     addLink(from, to, String(a.label ?? '').trim(), 'write');
     return textBlocks(JSON.stringify({ from: endId(from), to: endId(to) }));
   }
+  const drawTool = drawTools.get(tool);
+  if (drawTool) await handFont(); // measured with, so there first
+  if (drawTool) return answerBlocks(drawTool(S, a));
   throw new Error(`Unknown canvas tool ${tool}.`);
 }

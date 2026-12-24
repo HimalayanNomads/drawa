@@ -68,6 +68,12 @@ defineAction<InkChange>(InkActionType.Change, {
       const after = action.after[action.ids.indexOf(stroke.id!)];
       stroke.p = after.points.map(point => [...point]);
       stroke.t = after.text;
+      stroke.c = after.color ?? stroke.c;
+      stroke.s = after.size ?? stroke.s;
+      stroke.fs = after.labelSize ?? stroke.fs;
+      stroke.f = after.filled ?? stroke.f;
+      stroke.solid = after.solid ?? stroke.solid;
+      stroke.hand = after.hand ?? stroke.hand;
       paint(stroke);
     }
     if (list.length) changed();
@@ -104,9 +110,18 @@ export function eraseStrokes(...list: Stroke[]) {
   recordActions({ type: InkActionType.Remove, strokes: saved });
 }
 
-/** A copy of the strokes' points and text, which later edits to the strokes can't reach. */
+/** A copy of the strokes' points, text and look, which later edits to the strokes can't reach. */
 const snapshotOf = (list: Stroke[]): StrokeSnapshot[] =>
-  list.map(stroke => ({ points: stroke.p.map(point => [...point]), text: stroke.t }));
+  list.map(stroke => ({
+    points: stroke.p.map(point => [...point]),
+    text: stroke.t,
+    color: stroke.c,
+    size: stroke.s,
+    labelSize: stroke.fs,
+    filled: !!stroke.f,
+    solid: !!stroke.solid,
+    hand: !!stroke.hand,
+  }));
 
 /** Call before strokes change in place (resized, retyped); call what it returns once they have, to record it. */
 export function startStrokeChange(list: Stroke[]) {
