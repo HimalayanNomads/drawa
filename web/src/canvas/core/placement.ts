@@ -119,6 +119,26 @@ const inView = (r: Rect) =>
   (r.x + r.w) * view.k + view.x > 0 &&
   r.y * view.k + view.y < innerHeight &&
   (r.y + r.h) * view.k + view.y > 0;
+/** The part of the canvas on screen now. */
+export const seenNow = (): Rect => ({
+  x: -view.x / view.k,
+  y: -view.y / view.k,
+  w: innerWidth / view.k,
+  h: innerHeight / view.k,
+});
+/** How much of `r` is on screen, 0 to 1. */
+export function shareInView(r: Rect) {
+  const seen = seenNow();
+  const across = Math.min(r.x + r.w, seen.x + seen.w) - Math.max(r.x, seen.x),
+    down = Math.min(r.y + r.h, seen.y + seen.h) - Math.max(r.y, seen.y);
+  return across > 0 && down > 0 ? (across * down) / (r.w * r.h) : 0;
+}
+/** Bring all of `r` into view: a pan when it fits at this zoom, else zoomed out to fit. */
+export function showRect(r: Rect) {
+  const seen = seenNow();
+  if (r.w > seen.w - 64 / view.k || r.h > seen.h - 96 / view.k) fit(true, [r]);
+  else revealRect(r);
+}
 /** Pan (no zoom) just enough to show `r`'s top-left part, clear of the toolbar; nothing when it's already in view. */
 export function revealRect(r: Rect, pad = 32, top = 64) {
   const left = r.x * view.k + view.x,

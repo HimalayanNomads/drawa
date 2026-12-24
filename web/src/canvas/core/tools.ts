@@ -9,9 +9,11 @@ import { addLink, endById, userLinks } from '../graph/links';
 import { canvasStrokes, hasInkOver, shapesOn, textsOn } from '../ink/inksel';
 import type { Stroke } from '../ink/stroke';
 import { handFont } from '../ink/textsize';
-import { answerBlocks, drawingBox, drawTools, listDrawings, readDrawing } from './drawtools';
+import { withChanges } from './changes';
+import { drawingBox, listDrawings, readDrawing } from './drawfind';
+import { answerBlocks, drawTools } from './drawtools';
 import { items, type Rect, rect, shortId } from './items';
-import { revealRect, spotBeside } from './placement';
+import { seenNow, showRect, spotBeside } from './placement';
 import { readItem } from './refs';
 import { snapshot } from './snapshot';
 import { changed } from './view';
@@ -36,10 +38,19 @@ export const creatable = (kind: string, c: Creatable) => {
 /** A call relayed from the server: run it, answer with an MCP tool result. */
 export async function canvasCall(S: Session, m: { id: string; tool: string; args?: Args }) {
   let result: object;
+  /** The call's own result, an error included. */
+  const run = async () => {
+    try {
+      return { content: await runTool(S, m.tool, m.args ?? {}) };
+    } catch (e) {
+      return { content: textBlocks((e as Error).message), isError: true };
+    }
+  };
   try {
-    result = { content: await runTool(S, m.tool, m.args ?? {}) };
+    const [own, news] = await withChanges(S, run);
+    result = news ? { ...own, content: [...own.content, ...textBlocks(news)] } : own;
   } catch (e) {
-    result = { content: [{ type: 'text', text: (e as Error).message }], isError: true };
+    result = { content: textBlocks((e as Error).message), isError: true };
   }
   /** Send the tool call's result back to the server. */
   // lost, Claude would wait out the server's timeout: try once more, then say which call it was
@@ -104,7 +115,7 @@ export function showItem(id: string) {
     el = find(id);
   } catch {
     const box = drawingBox(id);
-    if (box) return revealRect(box);
+    if (box) return showRect(box);
     return toast("That item isn't on the canvas any more.");
   }
   reveal(el); // on the canvas, in the sidebar or a tab inside its card
@@ -134,6 +145,7 @@ async function runTool(S: Session, tool: string, a: Args): Promise<Block[]> {
             ...(hasInkOver(el, r) ? { drawnOn: true } : {}),
           };
         }),
+        user_sees: Object.fromEntries(Object.entries(seenNow()).map(([side, value]) => [side, Math.round(value)])),
         drawings: listDrawings(S),
         arrows: userLinks(),
       }),

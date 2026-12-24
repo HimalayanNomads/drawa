@@ -1,6 +1,7 @@
 // A picture of part of the canvas for an agent (canvas_draw's result, canvas_look): the drawings and arrows as they
 // look, and windows as titled outlines. ponytail: a window's inside isn't drawn (rendering several is slow, and
 // canvas_read shows one); draw each with snapshot() if agents need them all in one picture.
+import { inTheme, type Mode } from '../../lib/theme';
 import { linkPaths } from '../graph/links';
 import { type Box, strokesIn } from '../ink/inksel';
 import { liveRect, placed } from './items';
@@ -11,8 +12,10 @@ const MARGIN = 24; // canvas units around what was asked for
 const MAX_SIDE = 1200; // pixels: bigger costs the agent more and shows it no more
 const MAX_ZOOM = 2; // a small drawing is enlarged this much at most
 
-/** PNG (base64) of this part of the canvas. */
-export function pictureOf(box: Box): string {
+/** PNG (base64) of this part of the canvas, as it looks now or in a theme. */
+export const pictureOf = (box: Box, theme?: Mode): string => (theme ? inTheme(theme, () => draw(box)) : draw(box));
+/** Draw the picture, in one go. */
+function draw(box: Box): string {
   const area = { x: box.x - MARGIN, y: box.y - MARGIN, w: box.w + 2 * MARGIN, h: box.h + 2 * MARGIN };
   const zoom = Math.min(MAX_ZOOM, MAX_SIDE / Math.max(area.w, area.h));
   const canvas = document.createElement('canvas');

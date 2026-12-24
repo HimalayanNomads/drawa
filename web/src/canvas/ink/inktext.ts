@@ -37,7 +37,7 @@ export function writeAt(e: PointerEvent, color: string, size: number, closed?: (
   ta.className = `ink-editor ink-c-${s.c}${s.hand ? ' ink-hand' : ''}`;
   ta.value = s.t ?? '';
   ta.setAttribute('aria-label', 'Text on the drawing');
-  ta.style.cssText = `left:${at.clientX}px;top:${at.clientY}px;font-size:${px}px`;
+  ta.style.cssText = `left:${at.clientX}px;top:${at.clientY}px;font-size:${px}px${s.mid ? ';text-align:center' : ''}`;
   /** Grow the text box to fit what's typed. */
   const fitSize = () => {
     ta.style.height = 'auto';

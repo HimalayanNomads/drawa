@@ -1,20 +1,24 @@
-// Claude's drawing tools (canvas_draw, canvas_redraw, canvas_erase, canvas_look): pen strokes, shapes and text on the
+// Claude's drawing tools (canvas_draw, canvas_redraw, canvas_erase, canvas_erase_others, canvas_look): pen strokes, shapes and text on the
 // canvas, made as the same strokes Draw mode makes, so they save, select, move, group and undo like yours. An agent
-// changes or erases only drawings its own card made (a stroke's `by`), never yours. Drawings go by their own id or
-// their group's. canvas/core/tools.ts runs the tools; drawshapes.ts reads the shapes, drawpicture.ts takes pictures.
+// changes or erases only drawings its own card made (a stroke's `by`); any other goes only through canvas_erase_others,
+// which you approve. Drawings go by their own id or
+// their group's. canvas/core/tools.ts runs the tools; drawfind.ts finds drawings, drawshapes.ts reads the shapes, drawpicture.ts takes pictures.
 import { asOneUndoStep } from '../../lib/actions';
-import { uuid } from '../../lib/dom';
+import { button, ICON, iconButton, notice, uuid } from '../../lib/dom';
+import { isDark, type Mode } from '../../lib/theme';
 import type { Session } from '../../types/session';
 import { eraseStrokes, recordStrokesAdded, startStrokeChange } from '../ink/inkactions';
-import { type Box, canvasStrokes, siblings, strokeRect } from '../ink/inksel';
-import { SHAPE_NAME } from '../ink/shapegeom';
+import { type Box, canvasStrokes, strokeRect } from '../ink/inksel';
 import { inkPlaced, labelAt, paint, type Stroke, strokes } from '../ink/stroke';
 import { textHeight, textWidth, wrapText } from '../ink/textsize';
+import { type Answer, drawingsWith, kindOf, rounded } from './drawfind';
 import { pictureOf } from './drawpicture';
 import {
   type Args,
+  around,
   COLORS,
   choiceOf,
+  type Drawn,
   FONT_SIZE,
   FONTS,
   fillOf,
@@ -22,46 +26,19 @@ import {
   lengthOf,
   numberOf,
   PEN_WIDTHS,
-  strokesFrom,
+  shapesFrom,
+  shift,
 } from './drawshapes';
-import { shortId } from './items';
-import { nearestFree, spotBeside } from './placement';
-import { changed, view } from './view';
+import { rect, shortId } from './items';
+import { nearestFree, revealRect, seenNow, shareInView, showRect, spotBeside } from './placement';
+import { changed, onChange } from './view';
 
-/** A drawing tool's answer: what it says, and the part of the canvas to show with it. */
-interface Answer {
-  says: object;
-  shows?: Box;
-}
-
-/** The box around several boxes (there can be thousands: too many to spread into Math.min). */
-function around(boxes: Box[]): Box {
-  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const box of boxes) {
-    left = Math.min(left, box.x);
-    top = Math.min(top, box.y);
-    right = Math.max(right, box.x + box.w);
-    bottom = Math.max(bottom, box.y + box.h);
-  }
-  return { x: left, y: top, w: right - left, h: bottom - top };
-}
 /** The box around strokes' own points, without the pen's width (text: its corner only). */
 const pointsBox = (list: Stroke[]) => around(list.flatMap(stroke => stroke.p.map(([x, y]) => ({ x, y, w: 0, h: 0 }))));
-const rounded = (box: Box): Box => ({
-  x: Math.round(box.x),
-  y: Math.round(box.y),
-  w: Math.round(box.w),
-  h: Math.round(box.h),
-});
-/** Shift points by an offset. */
-const shift = (stroke: Stroke, offsetX: number, offsetY: number) => {
-  stroke.p = stroke.p.map(([x, y]) => [x + offsetX, y + offsetY]);
-  stroke.bb = undefined;
-};
-
 /** A free spot for a drawing beside the card. Window placement doesn't know about ink, so step below any in the way.
  *  ponytail: gives up after 50 drawings in a row and overlaps; teach nearestFree about strokes if that happens. */
 function freeSpot(card: HTMLElement, box: Box): Box {
+  const follow = shareInView(rect(card)) > 0; // you're looking at the card: the view goes along, as for its windows
   let spot: Box = spotBeside(card, box.w, box.h);
   spot = { ...spot, w: box.w, h: box.h }; // spotBeside narrows windows on a phone; a drawing keeps its size
   for (let attempt = 0; attempt < 50; attempt++) {
@@ -70,19 +47,9 @@ function freeSpot(card: HTMLElement, box: Box): Box {
     const taken = around(inTheWay.map(strokeRect));
     spot = nearestFree({ ...spot, y: taken.y + taken.h + 32 });
   }
+  if (follow) revealRect(spot);
   return spot;
 }
-
-/** What a drawing is called in canvas_list. */
-const kindOf = (stroke: Stroke) => (stroke.sh ? SHAPE_NAME[stroke.sh] : stroke.t != null ? 'text' : 'pen');
-/** A drawing as agents read it. */
-const described = (stroke: Stroke, S: Session) => ({
-  id: shortId(stroke.id!),
-  kind: kindOf(stroke),
-  ...(stroke.by === S.cid ? { mine: true } : {}),
-  ...(stroke.t ? { text: stroke.t.slice(0, 80) } : {}),
-  ...rounded(strokeRect(stroke)),
-});
 
 /** Where a drawing's text is, a shape's label included; null without text. */
 function textBox(stroke: Stroke): Box | null {
@@ -120,15 +87,52 @@ function textProblems(list: Stroke[]): string[] {
 /** The end of a draw or redraw answer: where it is, and what's wrong with its text. */
 function outcome(list: Stroke[]) {
   const box = around(list.map(strokeRect)),
-    warnings = textProblems(list);
+    warnings = textProblems(list),
+    share = shareInView(box);
+  if (share < 0.95) {
+    warnings.push(
+      `${share < 0.05 ? "The user can't see this: it's outside their view" : `The user sees only ${Math.round(share * 100)}% of this`}. They see ${JSON.stringify(rounded(seenNow()))}. Move it there with canvas_redraw, or tell them it's elsewhere (they have a Show button).`,
+    );
+  }
+  offerToShow(share < 0.5 ? box : null);
   return { box, says: { box: rounded(box), ...(warnings.length ? { warnings } : {}) } };
+}
+let offer: { message: HTMLElement; box: Box } | null = null;
+/** Tell you about a drawing outside your view, with a button that goes there; gone once you've seen it. One at a time:
+ *  the newest. Null takes it away. */
+function offerToShow(box: Box | null) {
+  offer?.message.remove();
+  offer = null;
+  if (!box) return;
+  const show = button('Show', '', () => {
+    showRect(box);
+    offerToShow(null);
+  });
+  const dismiss = iconButton(ICON.x, 'Dismiss', () => offerToShow(null));
+  offer = { message: notice('A new drawing is outside your view.', show, dismiss), box };
+}
+onChange(() => {
+  if (offer && shareInView(offer.box) >= 0.5) offerToShow(null);
+});
+
+/** A shape just drawn, as the answer names it; one a row or column placed says where it went. */
+function madeShape({ kind, strokes: made, copies, inside }: Drawn, grouped: boolean, placed = false): object {
+  if (inside)
+    return { kind, shapes: inside.map(one => madeShape(one, grouped, true)), ...(copies > 1 ? { copies } : {}) };
+  return {
+    id: shortId(made[0].id!),
+    kind,
+    ...(placed ? { box: rounded(strokeRect(made[0])) } : {}),
+    ...(copies > 1 && grouped ? { copies } : {}),
+    ...(copies > 1 && !grouped ? { ids: made.map(copy => shortId(copy.id!)) } : {}),
+  };
 }
 
 /** canvas_draw: new strokes, one undo step. */
 function draw(S: Session, args: Args): Answer {
   if ((args.x == null) !== (args.y == null)) throw new Error('Pass both x and y, or neither.');
-  const shapes = strokesFrom(args.shapes, S.cid),
-    list = shapes.flat();
+  const shapes = shapesFrom(args.shapes, S.cid),
+    list = shapes.flatMap(shape => shape.strokes);
   if (args.x != null) {
     const x = numberOf(args.x, 'x'),
       y = numberOf(args.y, 'y');
@@ -154,78 +158,10 @@ function draw(S: Session, args: Args): Answer {
   return {
     says: {
       id: shortId((grouped ? list[0].g : list[0].id)!), // the whole drawing's (ungrouped: its first shape's)
-      shapes: shapes.map(copies => ({
-        id: shortId(copies[0].id!),
-        kind: kindOf(copies[0]),
-        ...(copies.length > 1 && grouped ? { copies: copies.length } : {}),
-        ...(copies.length > 1 && !grouped ? { ids: copies.map(copy => shortId(copy.id!)) } : {}),
-      })),
+      shapes: shapes.map(shape => madeShape(shape, grouped)),
       ...says,
     },
     ...(args.picture === false ? {} : { shows: box }),
-  };
-}
-
-/** The drawings an id names: one drawing, or all of a group's. Empty when there are none; throws when it's not clear
- *  which. */
-function drawingsWith(id: unknown): Stroke[] {
-  const wanted = String(id ?? '').trim();
-  if (!wanted) return [];
-  const onCanvas = canvasStrokes(),
-    named = onCanvas.filter(stroke => stroke.id?.startsWith(wanted)),
-    grouped = onCanvas.filter(stroke => stroke.g?.startsWith(wanted));
-  if (named.length + new Set(grouped.map(stroke => stroke.g)).size > 1)
-    throw new Error(`More than one drawing matches "${wanted}". Use a longer id.`);
-  return named.length ? named : grouped;
-}
-/** Where a drawing is, with the ones grouped with it: null when none has this id. */
-export function drawingBox(id: string): Box | null {
-  const [found] = drawingsWith(id);
-  return found ? around(siblings(found).map(strokeRect)) : null;
-}
-
-/** The drawings on the canvas for canvas_list: shapes and text, which arrows can join too, and what this card's agent
- *  drew, each of its groups as one entry (the user's pen strokes are left out: there can be hundreds). Naming one
- *  gives it an id, saved with the drawing. */
-export function listDrawings(S: Session) {
-  const list = canvasStrokes().filter(stroke => stroke.sh || stroke.t != null || stroke.by === S.cid);
-  if (list.some(stroke => !stroke.id)) {
-    for (const stroke of list) stroke.id ??= uuid();
-    changed();
-  }
-  const groups = new Map<string, Stroke[]>();
-  for (const stroke of list) {
-    const group = stroke.g ?? stroke.id!;
-    const members = groups.get(group);
-    if (members) members.push(stroke);
-    else groups.set(group, [stroke]);
-  }
-  return [...groups].flatMap(([group, members]) => {
-    if (members.length < 2 || members.some(stroke => stroke.by !== S.cid))
-      return members.map(stroke => described(stroke, S));
-    const text = members.flatMap(stroke => stroke.t ?? []).join(' · ');
-    return [
-      {
-        id: shortId(group),
-        kind: 'drawing',
-        mine: true,
-        shapes: members.length,
-        ...(text ? { text: text.slice(0, 80) } : {}),
-        ...rounded(around(members.map(strokeRect))),
-      },
-    ];
-  });
-}
-
-const MAX_READ = 200; // shapes listed by one canvas_read
-/** canvas_read on a drawing or a group of them: its shapes, each with its id, and a picture. Null: no such drawing. */
-export function readDrawing(S: Session, id: unknown): Answer | null {
-  const list = drawingsWith(id);
-  if (!list.length) return null;
-  const shapes = list.slice(0, MAX_READ).map(stroke => described(stroke, S));
-  return {
-    says: { shapes, ...(list.length > MAX_READ ? { more: list.length - MAX_READ } : {}) },
-    shows: around(list.map(strokeRect)),
   };
 }
 
@@ -237,7 +173,7 @@ function ownDrawings(S: Session, ids: unknown): Stroke[] {
     if (!matches.length) throw new Error(`No drawing with id "${id}". Call canvas_list for the current ids.`);
     if (matches.some(stroke => stroke.by !== S.cid))
       throw new Error(
-        `You didn't draw ${matches.length > 1 ? 'all of ' : ''}"${id}", so you can't change or erase it. Ask the user to.`,
+        `You didn't draw ${matches.length > 1 ? 'all of ' : ''}"${id}", so you can't change or erase it. If the user asks you to erase it, use canvas_erase_others: they approve it.`,
       );
     return matches;
   });
@@ -257,8 +193,8 @@ function redraw(S: Session, args: Args): Answer {
     fields = ['x', 'y', 'w', 'h', 'text', 'font', 'font_size', 'color', 'size', 'fill'];
   if (fields.every(field => args[field] == null)) throw new Error(`Nothing to change: pass ${fields.join(', ')}.`);
   // everything is checked before anything changes
-  const from = pointsBox(list),
-    loneText = list.length === 1 && first.t != null && !first.sh; // its w is the width to wrap to
+  const loneText = list.length === 1 && first.t != null && !first.sh, // its w is the width to wrap to
+    from = loneText ? { ...strokeRect(first), w: 0, h: 0 } : pointsBox(list);
   if ((args.w != null && !from.w && !loneText) || (args.h != null && !from.h))
     throw new Error('Text and straight lines have no width or height to change there: move them, or draw them again.');
   const x = numberOf(args.x, 'x', from.x),
@@ -313,14 +249,65 @@ function erase(S: Session, args: Args): Answer {
   return { says: { erased: list.length } };
 }
 
+/** What canvas_erase_others would take off: the drawings named by id, or every one wholly inside a region. */
+function anyDrawings(args: Args): Stroke[] {
+  if (Array.isArray(args.ids) && args.ids.length)
+    return [
+      ...new Set(
+        args.ids.flatMap(id => {
+          const found = drawingsWith(id);
+          if (!found.length) throw new Error(`No drawing with id "${id}". Call canvas_list for the current ids.`);
+          return found;
+        }),
+      ),
+    ];
+  const { x, y, w, h } = regionOf(args) ?? {};
+  if (x == null || y == null || w == null || h == null) throw new Error('Pass ids, or a region: x, y, w and h.');
+  const list = canvasStrokes({ x, y, w, h }).filter(stroke => {
+    const box = strokeRect(stroke);
+    return box.x >= x && box.y >= y && box.x + box.w <= x + w && box.y + box.h <= y + h;
+  });
+  if (!list.length) throw new Error('No drawing is wholly inside that region.');
+  return list;
+}
+/** For the approval prompt: what would really be erased, worked out here rather than taken from the agent, and what
+ *  shows it on the canvas. */
+export function erasePreview(args: Args): { text: string; show?: () => void } {
+  try {
+    const list = anyDrawings(args),
+      yours = list.filter(stroke => !stroke.by).length,
+      words = list.flatMap(stroke => stroke.t ?? []).join(' \u00b7 ');
+    const whose = [yours && `${yours} you drew`, list.length - yours && `${list.length - yours} drawn by sessions`];
+    return {
+      text: `Erases ${list.length} shape${list.length === 1 ? '' : 's'}: ${whose.filter(Boolean).join(', ')}.${words ? ` Text in them: ${words.replace(/\s+/g, ' ').slice(0, 200)}.` : ''} Undo (Ctrl+Z) brings them back.`,
+      show: () => showRect(around(list.map(strokeRect))),
+    };
+  } catch (error) {
+    return { text: (error as Error).message };
+  }
+}
+/** canvas_erase_others: take off drawings whoever made them, once the user allowed it (the normal approval prompt). */
+function eraseOthers(_S: Session, args: Args): Answer {
+  const list = notMoving(anyDrawings(args));
+  eraseStrokes(...list);
+  return { says: { erased: list.length } };
+}
+
+/** The region a call names with x, y, w and h, or null when it names none. */
+function regionOf(args: Args): Box | null {
+  const sides = ['x', 'y', 'w', 'h'].filter(side => args[side] != null).length;
+  if (!sides) return null;
+  if (sides < 4) throw new Error('Pass x, y, w and h together.');
+  return { x: numberOf(args.x, 'x'), y: numberOf(args.y, 'y'), w: lengthOf(args.w, 'w'), h: lengthOf(args.h, 'h') };
+}
+const THEMES: Record<string, Mode> = { light: 'light', dark: 'dark' };
+
 /** canvas_look: a picture of part of the canvas, or of what's on the user's screen. */
 function look(_S: Session, args: Args): Answer {
-  const sides = ['x', 'y', 'w', 'h'].filter(side => args[side] != null).length;
-  if (sides && sides < 4) throw new Error('Pass x, y, w and h together, or none for what the user sees now.');
-  const box = sides
-    ? { x: numberOf(args.x, 'x'), y: numberOf(args.y, 'y'), w: lengthOf(args.w, 'w'), h: lengthOf(args.h, 'h') }
-    : { x: -view.x / view.k, y: -view.y / view.k, w: innerWidth / view.k, h: innerHeight / view.k };
-  return { says: { box: rounded(box) }, shows: box };
+  const now: Mode = isDark() ? 'dark' : 'light',
+    theme = choiceOf(THEMES, args.theme, 'theme', now);
+  const box = regionOf(args) ?? seenNow();
+  return { says: { box: rounded(box), theme, user_theme: now }, shows: box, theme };
 }
 
 /** Ways to run a tool by name; each throws with a message the agent sees. */
@@ -328,11 +315,12 @@ export const drawTools = new Map<string, (S: Session, args: Args) => Answer>([
   ['canvas_draw', draw],
   ['canvas_redraw', redraw],
   ['canvas_erase', erase],
+  ['canvas_erase_others', eraseOthers],
   ['canvas_look', look],
 ]);
 /** An answer as MCP result blocks: the text first, then the picture. */
-export function answerBlocks({ says, shows }: Answer) {
-  const picture = shows && pictureOf(shows);
+export function answerBlocks({ says, shows, theme }: Answer) {
+  const picture = shows && pictureOf(shows, theme);
   return [
     { type: 'text' as const, text: JSON.stringify(says) },
     ...(picture ? [{ type: 'image' as const, data: picture, mimeType: 'image/png' }] : []),

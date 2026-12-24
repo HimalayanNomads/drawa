@@ -323,7 +323,7 @@ function toolResult(S: Session, r: ContentBlock) {
 /** The item's or drawing's id in a canvas tool's answer ({"id": …}). */
 const idIn = (t: string): string | undefined => {
   try {
-    return JSON.parse(t).id;
+    return JSON.parse(t.split('\n')[0]).id; // what changed meanwhile may follow on its own line
   } catch {}
 };
 

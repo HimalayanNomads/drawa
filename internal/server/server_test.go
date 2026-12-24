@@ -89,7 +89,7 @@ func TestMcpRoundTrip(t *testing.T) {
 	for _, tl := range tools {
 		names[tl.(map[string]any)["name"]] = true
 	}
-	for _, want := range []string{"canvas_create", "canvas_draw", "canvas_redraw", "canvas_erase", "canvas_look"} {
+	for _, want := range []string{"canvas_create", "canvas_draw", "canvas_redraw", "canvas_erase", "canvas_erase_others", "canvas_look"} {
 		if !names[want] {
 			t.Fatalf("%s missing from tools/list: %s", want, body)
 		}

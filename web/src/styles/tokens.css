@@ -94,3 +94,6 @@
    view): the toolbar is smaller on phones (chrome.css), so they move up with it */
 :root{--below-bar:64px}
 @media (max-width:560px){:root{--below-bar:54px}}
+
+/* while a picture of the other theme is taken (inTheme in lib/theme.ts) */
+.no-transitions,.no-transitions *,.no-transitions ::before,.no-transitions ::after{transition:none!important}

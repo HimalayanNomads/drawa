@@ -23,6 +23,7 @@ import { fillPath, outlinePoints, type Shape } from './shapegeom';
 // `row`, `bb` (bounding box) and `dx`/`dy` (how far a drag has shifted it so far, canvas units) are only kept in memory.
 // `id`: given the first time a canvas-level stroke joins a group (items/group/groupink.ts), so the group can name it.
 // `solid`: its fill is opaque, not a tint. `hand`: its text is handwritten.
+// `mid`: its text is centered on p[0], the middle of its top edge, instead of starting there.
 // `by`: the card whose agent drew it (canvas/core/drawtools.ts); none on yours.
 // `g`: the id of the frameless group it's in (Excalidraw's kind: selecting one selects all; canvas/ink/inksel.ts).
 export interface Stroke {
@@ -44,6 +45,7 @@ export interface Stroke {
   by?: string;
   solid?: boolean;
   hand?: boolean;
+  mid?: boolean;
   host?: HTMLElement;
   el?: SVGPathElement | SVGTextElement | SVGGElement;
   row?: HTMLElement;
@@ -168,7 +170,7 @@ function shapeLabel(shape: Stroke) {
 function paintText(s: Stroke) {
   const el = (s.el ??= layer(s.host).appendChild(document.createElementNS(NS, 'text'))) as SVGTextElement;
   const [x, y] = s.p[0];
-  el.setAttribute('class', `ink-${s.c} ink-text${s.hand ? ' ink-hand' : ''}`);
+  el.setAttribute('class', `ink-${s.c} ink-text${s.hand ? ' ink-hand' : ''}${s.mid ? ' mid' : ''}`);
   el.setAttribute('font-size', String(s.s));
   el.replaceChildren(...textLines(s.t!, x, y, s.s));
 }
@@ -210,7 +212,27 @@ export function clearInk(host: HTMLElement) {
 /** A stroke as data: what's saved with the layout, and what actions carry (canvas/ink/inkactions.ts). */
 export type Saved = Omit<Stroke, 'el' | 'host' | 'row' | 'bb' | 'sel' | 'dx' | 'dy'>;
 /** A stroke as data, rounded. */
-export const strokeData = ({ c, s, sim, p, h, t, sh, f, fs, a, o, k, rid, id, g, by, solid, hand }: Stroke): Saved => ({
+export const strokeData = ({
+  c,
+  s,
+  sim,
+  p,
+  h,
+  t,
+  sh,
+  f,
+  fs,
+  a,
+  o,
+  k,
+  rid,
+  id,
+  g,
+  by,
+  solid,
+  hand,
+  mid,
+}: Stroke): Saved => ({
   c,
   s: +s.toFixed(2),
   sim,
@@ -222,6 +244,7 @@ export const strokeData = ({ c, s, sim, p, h, t, sh, f, fs, a, o, k, rid, id, g,
   ...(t != null ? { t } : {}),
   ...(f ? { f, ...(solid ? { solid } : {}) } : {}),
   ...(hand ? { hand } : {}),
+  ...(mid ? { mid } : {}),
   ...(sh ? { sh, ...(t && fs ? { fs: +fs.toFixed(2) } : {}) } : {}),
   ...(a != null ? { a, o: Math.round(o!), k, ...(rid ? { rid } : {}) } : {}),
 });

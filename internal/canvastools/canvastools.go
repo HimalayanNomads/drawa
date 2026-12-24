@@ -13,7 +13,9 @@ const Instructions = "This session runs inside Drawa: the user is looking at a v
 	"- When the user says \"this\", \"here\", \"what I drew\" or mentions the canvas, run canvas_list and canvas_read first: " +
 	"pen drawings only show up in pictures.\n" +
 	"- Change an existing item with canvas_update rather than adding a duplicate; show how items relate with canvas_link.\n" +
-	"- To sketch, or to mark or circle something, draw with canvas_draw; you can redraw or erase only your own drawings.\n" +
+	"- To sketch, or to mark or circle something, draw with canvas_draw; you can redraw or erase only your own drawings " +
+	"(canvas_erase_others, which the user approves, when they ask you to erase others).\n" +
+	"- A result may end with what changed on the canvas since your last call: go by that, not by what you remember.\n" +
 	"- Keep ordinary short answers in the chat."
 
 // The colors, pen widths, fills and fonts of drawings as agents name them (COLORS, PEN_WIDTHS, FILLS and FONTS in canvas/core/drawshapes.ts).
@@ -22,6 +24,7 @@ var (
 	penWidths  = []string{"thin", "medium", "thick"}
 	fills      = []string{"none", "light", "solid"}
 	fonts      = []string{"plain", "hand"}
+	anchors    = []string{"top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"}
 	noPicture  = map[string]any{"type": "boolean", "description": "false: leave the picture out of the answer (default true)"}
 )
 
@@ -33,7 +36,7 @@ var Tools = []map[string]any{
 			"(session, note, doc, diagram, sketch, plan, snippet, image, file, files, run, git, github, agent, preview, group; the user " +
 			"calls a doc a scratchpad and a sketch a whiteboard; a preview is a project file they opened; a group is a named frame " +
 			"holding other windows), title, position and size in canvas " +
-			`pixels, and whether it's collapsed. Your own session card is marked "you": true; items the user drew on ` +
+			`pixels, whether it's collapsed, and the part of the canvas the user sees now (user_sees). Your own session card is marked "you": true; items the user drew on ` +
 			`(with the pen) are marked "drawnOn": true. Also lists the shapes and text drawn on the canvas (what you ` +
 			`drew is marked "mine": true, a group of shapes as one "drawing": canvas_read lists what's in it) and the arrows drawn between items (from, to, label).`,
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
@@ -122,7 +125,7 @@ var Tools = []map[string]any{
 			"structured diagrams prefer canvas_create kind diagram. Units are canvas pixels, y goes down. Leave out x and y to put " +
 			"the drawing in a free spot beside your card; pass them to say where its 0,0 goes (x: 0, y: 0 means the shapes use " +
 			"canvas_list's coordinates, e.g. to circle an item; the marks don't move with that item). Later shapes go on top. " +
-			"Returns a picture of the result (look at it, and fix what's off), warnings about text that overlaps or doesn't fit, " +
+			"Returns a picture of the result (look at it, and fix what's off), warnings (text that overlaps or doesn't fit, a drawing the user can't see), " +
 			"an id for the whole drawing and one per shape, for canvas_redraw, canvas_erase and canvas_read. For an arrow that stays attached to shapes or " +
 			"windows use canvas_link.",
 		"inputSchema": map[string]any{
@@ -133,7 +136,7 @@ var Tools = []map[string]any{
 					"items": map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"kind": map[string]any{"type": "string", "enum": []string{"pen", "arrow", "line", "rect", "ellipse", "diamond", "text"}},
+							"kind": map[string]any{"type": "string", "enum": []string{"pen", "arrow", "line", "rect", "ellipse", "diamond", "text", "row", "column"}, "description": "row and column place the shapes in them by their real size, so you don't work out coordinates or text widths; they nest"},
 							"points": map[string]any{
 								"type": "array", "minItems": 2, "maxItems": 500,
 								"items":       map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "minItems": 2, "maxItems": 2},
@@ -141,10 +144,14 @@ var Tools = []map[string]any{
 							},
 							"straight":  map[string]any{"type": "boolean", "description": "pen, arrow: join the points with straight lines instead of a curve"},
 							"both_ends": map[string]any{"type": "boolean", "description": "arrow: a head at the start too"},
-							"x":         map[string]any{"type": "number", "description": "rect, ellipse, diamond, text: left edge"},
-							"y":         map[string]any{"type": "number", "description": "rect, ellipse, diamond, text: top edge"},
-							"w":         map[string]any{"type": "number", "description": "rect, ellipse, diamond: width; text: wrap it to this width"},
-							"h":         map[string]any{"type": "number", "description": "rect, ellipse, diamond: height"},
+							"x":         map[string]any{"type": "number", "description": "rect, ellipse, diamond, text, row, column: left edge, or the point anchor names. Leave x and y out inside a row or column"},
+							"y":         map[string]any{"type": "number", "description": "The same for the top edge"},
+							"anchor":    map[string]any{"type": "string", "enum": anchors, "description": "Which point of the shape x and y are (default top-left). center puts it in the middle of a point; top, center and bottom also center a text's lines"},
+							"shapes":    map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object"}, "description": "row, column: what's in it, first to last; each has these same fields"},
+							"gap":       map[string]any{"type": "number", "description": "row, column: space between shapes (default 16)"},
+							"align":     map[string]any{"type": "string", "enum": []string{"start", "center", "end"}, "description": "row, column: how shapes of different sizes line up across it (default center)"},
+							"w":         map[string]any{"type": "number", "description": "rect, ellipse, diamond: width (left out: fits the label); text: wrap it to this width"},
+							"h":         map[string]any{"type": "number", "description": "rect, ellipse, diamond: height (left out: fits the label)"},
 							"text":      map[string]any{"type": "string", "description": "text: what it says; rect, ellipse, diamond: a label centered in it, wrapped to fit its width (\\n breaks lines)"},
 							"font":      map[string]any{"type": "string", "enum": fonts, "description": "hand is handwriting, which suits the hand-drawn shapes: use it for titles and labels; plain (default) for numbers and longer text"},
 							"font_size": map[string]any{"type": "number", "description": "Text and labels (default 18; lines are 1.25 of it apart)"},
@@ -209,16 +216,34 @@ var Tools = []map[string]any{
 		},
 	},
 	{
-		"name": "canvas_look",
-		"description": "A picture of part of the canvas: drawings and arrows as they look, windows as titled outlines (canvas_read shows " +
-			"what's in one). Give a region in canvas pixels (canvas_list's coordinates), or nothing for what the user sees now.",
+		"name": "canvas_erase_others",
+		"description": "Erase drawings you didn't make: the user's or another session's. Only when the user asked for it; they get a prompt " +
+			"showing what would go, and can undo it. Pass ids from canvas_list, or a region to erase every drawing wholly inside it (the user's " +
+			"pen strokes aren't in canvas_list). For your own use canvas_erase.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"x": map[string]any{"type": "number", "description": "Left edge"},
-				"y": map[string]any{"type": "number", "description": "Top edge"},
-				"w": map[string]any{"type": "number", "description": "Width"},
-				"h": map[string]any{"type": "number", "description": "Height"},
+				"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Ids of whole drawings or of single shapes"},
+				"x":   map[string]any{"type": "number", "description": "Region: left edge"},
+				"y":   map[string]any{"type": "number", "description": "Region: top edge"},
+				"w":   map[string]any{"type": "number", "description": "Region: width"},
+				"h":   map[string]any{"type": "number", "description": "Region: height"},
+			},
+		},
+	},
+	{
+		"name": "canvas_look",
+		"description": "A picture of part of the canvas: drawings and arrows as they look, windows as titled outlines (canvas_read shows " +
+			"what's in one). Give a region in canvas pixels (canvas_list's coordinates), or nothing for what the user sees now. theme shows it in " +
+			"light or dark without changing the user's.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"x":     map[string]any{"type": "number", "description": "Left edge"},
+				"y":     map[string]any{"type": "number", "description": "Top edge"},
+				"w":     map[string]any{"type": "number", "description": "Width"},
+				"h":     map[string]any{"type": "number", "description": "Height"},
+				"theme": map[string]any{"type": "string", "enum": []string{"light", "dark"}, "description": "Default: the user's"},
 			},
 		},
 	},
