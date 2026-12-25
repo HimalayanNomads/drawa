@@ -3,10 +3,14 @@ package images
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestStoreIsPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no modes: the user folder's own permissions keep it private")
+	}
 	old := Store_
 	t.Cleanup(func() { Store_ = old })
 	Store_ = filepath.Join(t.TempDir(), "images")

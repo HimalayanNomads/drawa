@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"drawa/internal/config"
 	"drawa/internal/procx"
 )
 
@@ -37,7 +38,7 @@ func ReadCheckout(root string) (repo, commit string, err error) {
 		return strings.TrimSpace(result.Stdout), true
 	}
 	top, ok := git("rev-parse", "--show-toplevel")
-	if !ok || top != root {
+	if !ok || !config.SamePath(top, root) {
 		return "", "", errors.New("open the Git checkout root to continue on a host")
 	}
 	origin, _ := git("config", "--get", "remote.origin.url")

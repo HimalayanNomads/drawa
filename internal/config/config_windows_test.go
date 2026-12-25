@@ -24,6 +24,8 @@ func TestInsideWindows(t *testing.T) {
 		`\\?\C:\Windows\win.ini`:          false,
 		"a.txt:hidden":                    false,
 		`.git::$INDEX_ALLOCATION\config`:  false,
+		`\Windows\win.ini`:                false,
+		"/etc/passwd":                     false,
 		"NUL":                             false,
 		"C:a.txt":                         false,
 		`C:\Windows\win.ini`:              false,

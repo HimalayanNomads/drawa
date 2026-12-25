@@ -331,7 +331,7 @@ func TestWorktrees(t *testing.T) {
 	}
 	reset()
 	t.Cleanup(func() { config.Root = saved; reset() })
-	if Check(plain) == nil || Check(filepath.Join(other, ".git")) == nil || Check(outside) != nil {
+	if Check(plain) == nil || Check(filepath.Join(other, ".git")) == nil || Check(filepath.ToSlash(outside)) != nil {
 		t.Fatal("Check trusts a forged worktree, or not a real one")
 	}
 
@@ -382,11 +382,11 @@ func TestParseWorktrees(t *testing.T) {
 		"worktree /w1\x00HEAD b\x00detached\x00locked\x00\x00" +
 		"worktree /w2\x00HEAD c\x00branch refs/heads/x/y\x00locked why not\x00\x00" +
 		"worktree /gone\x00HEAD d\x00branch refs/heads/g\x00prunable gitdir file points to non-existent location\x00\x00"
-	want := []Worktree{{Path: "/w1", Locked: true}, {Path: "/w2", Branch: "x/y", Locked: true}}
-	if got := parseWorktrees(out, "/r"); !reflect.DeepEqual(got, want) {
+	want := []Worktree{{Path: filepath.FromSlash("/w1"), Locked: true}, {Path: filepath.FromSlash("/w2"), Branch: "x/y", Locked: true}}
+	if got := parseWorktrees(out, filepath.FromSlash("/r")); !reflect.DeepEqual(got, want) {
 		t.Fatalf("parse = %+v, want %+v", got, want)
 	}
-	if got := parseWorktrees(out, "/w1"); got != nil {
+	if got := parseWorktrees(out, filepath.FromSlash("/w1")); got != nil {
 		t.Fatalf("from a linked worktree = %+v", got)
 	}
 }
@@ -469,7 +469,7 @@ func TestWorktreeRepos(t *testing.T) {
 	run(root, "init", "-q", "-b", "main")
 	run(root, "add", ".")
 	run(root, "commit", "-qm", "init")
-	inside, outside := filepath.Join(root, "wtin"), filepath.Join(base, "out")
+	inside, outside := filepath.Join(root, "wtin"), filepath.ToSlash(filepath.Join(base, "out")) // as ids are written
 	run(root, "worktree", "add", "-q", "-b", "feat-in", inside)
 	run(root, "worktree", "add", "-q", "-b", "feat-out", outside)
 	write(filepath.Join(outside, "a.txt"), "a\nb\n")
@@ -491,7 +491,7 @@ func TestWorktreeRepos(t *testing.T) {
 			t.Fatalf("Check(%q) = %v", id, err)
 		}
 	}
-	if Path(outside) != outside || Path("wtin") != inside {
+	if Path(outside) != filepath.FromSlash(outside) || Path("wtin") != inside {
 		t.Fatalf("Path = %q %q", Path(outside), Path("wtin"))
 	}
 	for _, id := range []string{filepath.Join(base, "random"), base, "/", "wt", "wtin/..", "../out"} {
@@ -562,8 +562,12 @@ func TestRefs(t *testing.T) {
 	repo, _ := filepath.EvalSymlinks(t.TempDir())
 	os.WriteFile(filepath.Join(repo, "a.go"), []byte("func fooBar() {}\nvar x = fooBarBaz\n"), 0o644)
 	os.WriteFile(filepath.Join(repo, "b.go"), []byte("// calls\n  fooBar()\n"), 0o644)
-	os.MkdirAll(filepath.Join(repo, "d:x"), 0o755)
-	os.WriteFile(filepath.Join(repo, "d:x", "c.go"), []byte(strings.Repeat("fooBar\n", 30)), 0o644)
+	dir := "d:x" // a colon in the path
+	if runtime.GOOS == "windows" {
+		dir = "d" // where names can't have one
+	}
+	os.MkdirAll(filepath.Join(repo, dir), 0o755)
+	os.WriteFile(filepath.Join(repo, dir, "c.go"), []byte(strings.Repeat("fooBar\n", 30)), 0o644)
 	cmd := exec.Command("git", "init", "-q")
 	cmd.Dir = repo
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -578,8 +582,8 @@ func TestRefs(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Ref{{"a.go", 1, "func fooBar() {}"}, {"b.go", 2, "fooBar()"}}
-	for i := 1; i <= 20; i++ { // a colon in the path, and 20 a file at most
-		want = append(want, Ref{"d:x/c.go", i, "fooBar"})
+	for i := 1; i <= 20; i++ { // 20 a file at most
+		want = append(want, Ref{dir + "/c.go", i, "fooBar"})
 	}
 	if !reflect.DeepEqual(got, want) || !more { // c.go's last 10 are left out
 		t.Fatalf("Refs = %v (more %v), want %v (more)", got, more, want)
@@ -646,6 +650,7 @@ func TestBlobAndDiscard(t *testing.T) {
 	os.MkdirAll(filepath.Dir(f), 0o755)
 	os.WriteFile(f, []byte("one\n"), 0o644)
 	run("init", "-q")
+	run("config", "core.autocrlf", "false") // Git for Windows turns it on
 	run("add", ".")
 	run("commit", "-qm", "init")
 	head := run("rev-parse", "HEAD")

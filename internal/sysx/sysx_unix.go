@@ -39,7 +39,7 @@ func (g *Group) signal(s syscall.Signal) error {
 func (g *Group) Release() {}
 
 // Detach gives cmd its own session: no controlling terminal to ask questions on, and the terminal's Ctrl+C or hangup
-// doesn't reach it.
+// doesn't reach it. A session is a group of its own too, so it can follow NewGroup.
 func Detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 
 // Restart replaces this process with exe, keeping its arguments. It returns only when that failed.

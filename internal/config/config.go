@@ -245,6 +245,9 @@ var ErrOutside = errors.New("outside project folder")
 func Inside(rel string) (string, error) {
 	p := rel
 	if !filepath.IsAbs(p) {
+		if rel != "" && os.IsPathSeparator(rel[0]) {
+			return "", ErrOutside // Windows: \x is on some drive's top, and joining it would call it ours
+		}
 		p = filepath.Join(Root, rel)
 	}
 	if !strings.EqualFold(filepath.VolumeName(p), filepath.VolumeName(Root)) {

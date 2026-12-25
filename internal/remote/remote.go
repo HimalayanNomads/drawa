@@ -151,8 +151,13 @@ func fetch(dir string) {
 	// empty askpass values switch off desktop password pop-ups too: git skips an empty askpass, ssh obeys _REQUIRE
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "SSH_ASKPASS_REQUIRE=never")
 	// own session, so no controlling terminal: nothing can ask for a key passphrase on /dev/tty either
+	group := sysx.NewGroup(cmd)
+	defer group.Release()
 	sysx.Detach(cmd)
-	_ = cmd.Run()
+	cmd.Cancel = group.Kill // with the ssh it started
+	if group.Start() == nil {
+		_ = cmd.Wait()
+	}
 }
 
 // guard starts a git command in a clone without running anything its .git/config names: the fetch runs before
