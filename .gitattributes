@@ -1,0 +1,2 @@
+# the same line endings on every system: a Windows checkout with CRLF breaks the shell scripts and Biome
+* text=auto eol=lf

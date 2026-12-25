@@ -259,6 +259,7 @@ func (f *fakeBackendForPDF) Kill()                                        {}
 func TestPDFContentValidationAndTextOnly(t *testing.T) {
 	tempUploads := t.TempDir()
 	t.Setenv("HOME", tempUploads)
+	t.Setenv("USERPROFILE", tempUploads) // Windows
 	t.Setenv("USERPROFILE", tempUploads)
 
 	fakeTextOnly := &fakeBackendForPDF{}

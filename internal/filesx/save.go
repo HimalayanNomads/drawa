@@ -6,10 +6,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 	"unicode/utf8"
 
 	"drawa/internal/config"
+	"drawa/internal/sysx"
 )
 
 // ErrChanged: the file on disk isn't the text the editor started from (changed since, or not editable when it
@@ -39,9 +39,6 @@ func uneditable(data []byte) string {
 	return ""
 }
 
-// writable: whether the user may write the file itself (rename would replace it even when it's read-only).
-func writable(p string) bool { return syscall.Access(p, 2) == nil } // 2: W_OK
-
 // Save writes text over an existing project file, only if the file still holds base, the text the page read
 // with Get. It writes a temporary file beside it and renames it over, so a failed write leaves the file as it
 // was, keeping its permissions and (as far as it's allowed to) its owner and group. Where the folder can't take
@@ -69,7 +66,7 @@ func Save(rel, base, text string) error {
 	if err != nil {
 		return err
 	}
-	if !writable(p) {
+	if !sysx.Writable(p) { // the rename would replace it even so
 		return ErrReadOnly
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(p), "."+filepath.Base(p)+".drawa-*")
@@ -80,9 +77,7 @@ func Save(rel, base, text string) error {
 		return err
 	}
 	defer os.Remove(tmp.Name()) // gone once renamed; cleans up after a failure
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		tmp.Chown(int(st.Uid), int(st.Gid)) // best effort: only root may give a file away
-	}
+	sysx.CopyOwner(tmp, info)
 	if _, err = tmp.WriteString(text); err == nil {
 		err = tmp.Chmod(info.Mode().Perm())
 	}

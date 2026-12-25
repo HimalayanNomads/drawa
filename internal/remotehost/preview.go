@@ -13,8 +13,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+
+	"drawa/internal/sysx"
 )
 
 func validPreview(value string) bool {
@@ -60,9 +61,13 @@ func (h *Host) capturePreview(preview string) (screenshot, message string) {
 		"--proxy-server=http://127.0.0.1:1", "--screenshot="+path, preview,
 	)
 	cmd.Dir = h.root
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	if err := cmd.Run(); err != nil {
+	group := sysx.NewGroup(cmd)
+	defer group.Release()
+	cmd.Cancel = group.Kill
+	if err := group.Start(); err != nil {
+		return "", fail
+	}
+	if err := cmd.Wait(); err != nil {
 		return "", fail
 	}
 	file, err := os.Open(path)

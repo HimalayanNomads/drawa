@@ -50,7 +50,7 @@ body:
     id: env
     attributes:
       label: OS and browser
-      description: macOS or Linux (Windows isn't supported yet).
+      description: macOS, Linux or Windows (beta). On Windows, say how the agent was installed (npm, winget, its own installer).
       placeholder: macOS 15, Chrome 140
     validations:
       required: true

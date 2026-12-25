@@ -23,7 +23,7 @@ export function cliNotice(S: Session, text: string) {
   const skill = /^Base directory for this skill: (\S+)/.exec(text);
   const d = appendToLog(
     S,
-    toolRow('meta', skill ? `Skill · ${skill[1].split('/').filter(Boolean).pop()}` : 'Added by Claude Code'),
+    toolRow('meta', skill ? `Skill · ${skill[1].split(/[\\/]/).filter(Boolean).pop()}` : 'Added by Claude Code'),
   );
   onOpen(d, skill ? text.slice(skill[0].length).trim() : text);
 }

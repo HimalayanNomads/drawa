@@ -245,7 +245,13 @@ var ErrOutside = errors.New("outside project folder")
 func Inside(rel string) (string, error) {
 	p := rel
 	if !filepath.IsAbs(p) {
+		if rel != "" && os.IsPathSeparator(rel[0]) {
+			return "", ErrOutside // Windows: \x is on some drive's top, and joining it would call it ours
+		}
 		p = filepath.Join(Root, rel)
+	}
+	if !strings.EqualFold(filepath.VolumeName(p), filepath.VolumeName(Root)) {
+		return "", ErrOutside // Windows: before touching it, since only looking at \\server\share signs in to that server
 	}
 	resolved, err := resolve(filepath.Clean(p))
 	if err != nil {
@@ -260,7 +266,18 @@ func Inside(rel string) (string, error) {
 // contains: Rel, not a string prefix: /root2 isn't inside /root, and everything is inside Root == "/".
 func contains(abs string) bool {
 	r, err := filepath.Rel(Root, abs)
+	if runtime.GOOS == "windows" && err == nil && (!filepath.IsLocal(r) || strings.Contains(r, ":")) {
+		return false // a device (NUL, COM1) or a file's hidden stream (.git::$INDEX_ALLOCATION)
+	}
 	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
+}
+
+// SamePath: a and b name one folder, however an agent wrote it. Windows ignores case and allows a \\?\ prefix.
+func SamePath(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(filepath.Clean(strings.TrimPrefix(a, `\\?\`)), filepath.Clean(strings.TrimPrefix(b, `\\?\`)))
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
 }
 
 // Opened re-checks, after the open, that f (opened from path p, which Inside approved) is still inside Root:
@@ -299,10 +316,10 @@ func resolve(p string) (string, error) {
 }
 
 // Within checks rel (relative, slash or not) names a path inside dir, a folder outside Root (a linked worktree), once
-// links are resolved, and returns it cleaned: what git gets when it runs in dir.
+// links are resolved, and returns it cleaned, with slashes: what git gets when it runs in dir.
 func Within(dir, rel string) (string, error) {
 	rel = filepath.Clean(filepath.FromSlash(rel))
-	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if filepath.IsAbs(rel) || os.IsPathSeparator(rel[0]) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", ErrOutside
 	}
 	base, err := resolve(dir)
@@ -316,5 +333,5 @@ func Within(dir, rel string) (string, error) {
 	if r, err := filepath.Rel(base, p); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		return "", ErrOutside
 	}
-	return rel, nil
+	return filepath.ToSlash(rel), nil
 }

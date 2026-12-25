@@ -299,7 +299,7 @@ func TestMCPConfigFile(t *testing.T) {
 	waitExit(t, l)
 	lines, _ := l.LinesFrom(0)
 	all := strings.Join(lines, "")
-	if !strings.Contains(all, "-rw-------") || !strings.Contains(all, "/mcp/card/"+l.Token) {
+	if !strings.Contains(all, "-rw-------") && runtime.GOOS != "windows" || !strings.Contains(all, "/mcp/card/"+l.Token) {
 		t.Fatalf("config file not passed as expected: %s", all)
 	}
 	<-l.done

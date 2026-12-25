@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -13,6 +14,9 @@ import (
 // fakeGh puts a gh on PATH that answers `repo view` (the repo gh picks: up/drawa; origin by its URL: fork) and logs
 // every call with its GH_REPO, for a project that's a clone with origin pointing at a bare repo.
 func fakeGh(t *testing.T, fails bool) (log string) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in gh is a shell script")
+	}
 	dir := t.TempDir()
 	log = filepath.Join(dir, "log")
 	script := `#!/bin/sh

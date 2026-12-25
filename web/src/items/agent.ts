@@ -186,7 +186,7 @@ export function workflowTask(inp: Record<string, any>) {
     str('name', meta) ??
     inp.name ??
     String(inp.scriptPath ?? 'Workflow')
-      .split('/')
+      .split(/[\\/]/)
       .pop()!
       .replace(/\.js$/, '');
   const description = str('description', meta) ?? '';
