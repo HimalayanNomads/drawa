@@ -2,42 +2,43 @@
 # in Git's bash, restarts itself after a source change on the same port, and leaves nothing running once stopped.
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot\..\..").Path
-$tmp = Join-Path $env:RUNNER_TEMP 'smoke'
-New-Item -ItemType Directory "$tmp\release", "$tmp\bin", "$tmp\my project" | Out-Null
+# not $tmp: install.ps1 has one, and the stand-in below would see that
+$work = Join-Path $env:RUNNER_TEMP 'smoke'
+New-Item -ItemType Directory "$work\release", "$work\bin", "$work\my project" | Out-Null
 function Check($what, $ok) { if (-not $ok) { throw "FAILED: $what" }; Write-Host "ok: $what" }
 
 # a release archive of this checkout, with a page standing in for the built UI
 Set-Content "$repo\internal\webassets\dist\index.html" '<title>smoke</title>'
 Push-Location $repo
-go build -ldflags '-X drawa/internal/config.Version=v0.0.1' -o "$tmp\release\drawa.exe" .
+go build -ldflags '-X drawa/internal/config.Version=v0.0.1' -o "$work\release\drawa.exe" .
 Pop-Location
 Check 'builds' ($LASTEXITCODE -eq 0)
-& "$env:SystemRoot\System32\tar.exe" -czf "$tmp\release\drawa-windows-amd64.tar.gz" -C "$tmp\release" drawa.exe
-$hash = (Get-FileHash "$tmp\release\drawa-windows-amd64.tar.gz").Hash.ToLower()
-Set-Content "$tmp\release\checksums.txt" "$hash  drawa-windows-amd64.tar.gz"
+& "$env:SystemRoot\System32\tar.exe" -czf "$work\release\drawa-windows-amd64.tar.gz" -C "$work\release" drawa.exe
+$hash = (Get-FileHash "$work\release\drawa-windows-amd64.tar.gz").Hash.ToLower()
+Set-Content "$work\release\checksums.txt" "$hash  drawa-windows-amd64.tar.gz"
 
 # install.ps1 as it is, with only its downloads coming from that folder
-function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) { Copy-Item "$tmp\release\$(Split-Path $Uri -Leaf)" $OutFile }
-$env:DRAWA_INSTALL_DIR = "$tmp\installed"
+function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) { Copy-Item "$work\release\$(Split-Path $Uri -Leaf)" $OutFile }
+$env:DRAWA_INSTALL_DIR = "$work\installed"
 foreach ($run in 1, 2) { Get-Content "$repo\install.ps1" -Raw | Invoke-Expression }
-$exe = "$tmp\installed\drawa.exe"
+$exe = "$work\installed\drawa.exe"
 Check 'installs, and again over itself' ((& $exe --version) -eq 'drawa v0.0.1')
-Check 'is on the PATH' ((Get-ItemProperty HKCU:\Environment).Path -like "*$tmp\installed*")
-Set-Content "$tmp\release\checksums.txt" "$('0' * 64)  drawa-windows-amd64.tar.gz"
+Check 'is on the PATH' ((Get-ItemProperty HKCU:\Environment).Path -like "*$work\installed*")
+Set-Content "$work\release\checksums.txt" "$('0' * 64)  drawa-windows-amd64.tar.gz"
 $refused = $false
 try { Get-Content "$repo\install.ps1" -Raw | Invoke-Expression } catch { $refused = $_.Exception.Message -like '*checksum*' }
 Check 'refuses a wrong checksum' $refused
 Remove-Item function:Invoke-WebRequest
 
-Set-Content "$tmp\bin\claude.cmd" '@echo 1.0.0'
-$env:Path = "$tmp\bin;$env:Path"
+Set-Content "$work\bin\claude.cmd" '@echo 1.0.0'
+$env:Path = "$work\bin;$env:Path"
 $env:DRAWA_PORT = '8799'
 $url = 'http://127.0.0.1:8799'
-$server = Start-Process $exe -ArgumentList '--headless', "`"$tmp\my project`"" -PassThru -NoNewWindow -RedirectStandardOutput "$tmp\out.txt" -RedirectStandardError "$tmp\err.txt"
+$server = Start-Process $exe -ArgumentList '--headless', "`"$work\my project`"" -PassThru -NoNewWindow -RedirectStandardOutput "$work\out.txt" -RedirectStandardError "$work\err.txt"
 function Listener { (Get-NetTCPConnection -LocalPort 8799 -State Listen -ErrorAction SilentlyContinue).OwningProcess }
 function WaitFor($what, $test) {
     foreach ($i in 1..240) { if (& $test) { Write-Host "ok: $what"; return }; Start-Sleep -Milliseconds 250 }
-    Get-Content "$tmp\out.txt", "$tmp\err.txt" | Write-Host
+    Get-Content "$work\out.txt", "$work\err.txt" | Write-Host
     throw "FAILED: $what"
 }
 try {
@@ -66,6 +67,6 @@ try {
     WaitFor 'nothing is left once drawa is killed' { (Sleepers) -eq 0 }
     Remove-Job $job -Force
 } finally {
-    Get-Content "$tmp\out.txt", "$tmp\err.txt" | Write-Host
+    Get-Content "$work\out.txt", "$work\err.txt" | Write-Host
     if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
 }

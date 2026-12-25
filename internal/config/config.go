@@ -319,7 +319,7 @@ func resolve(p string) (string, error) {
 // links are resolved, and returns it cleaned, with slashes: what git gets when it runs in dir.
 func Within(dir, rel string) (string, error) {
 	rel = filepath.Clean(filepath.FromSlash(rel))
-	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if filepath.IsAbs(rel) || os.IsPathSeparator(rel[0]) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", ErrOutside
 	}
 	base, err := resolve(dir)
