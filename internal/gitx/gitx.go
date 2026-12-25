@@ -292,7 +292,7 @@ func rootRel(rel string) (string, error) {
 	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		return "", config.ErrOutside // "../x" can resolve back inside through a link, but git would take it literally
 	}
-	return r, nil
+	return filepath.ToSlash(r), nil
 }
 
 // undiscardable says why discarding p (relative to repo's folder) would lose more than the one file's edits, or "".

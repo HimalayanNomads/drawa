@@ -93,7 +93,7 @@ func ok(body any, err error) (any, int, error) {
 var getRoutes = map[string]routeFunc{
 	"/api/remote": remoteRoute,
 	"/api/info": func(q url.Values) (any, int, error) {
-		return map[string]any{"root": config.Root, "version": config.Version}, 200, nil
+		return map[string]any{"root": filepath.ToSlash(config.Root), "version": config.Version}, 200, nil
 	},
 	"/api/version": func(q url.Values) (any, int, error) {
 		info, _ := update.Check() // offline: no newer release to offer, which is the right answer
@@ -405,6 +405,14 @@ func serveRaw(w http.ResponseWriter, r *http.Request, rel string) {
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
 	h.Set("Cache-Control", "no-cache") // the file may change on disk; ServeContent revalidates by mtime
 	http.ServeContent(w, r, "", info.ModTime(), f)
+}
+
+// Windows takes these from the registry, where another program may have made .js text/plain: browsers then refuse to
+// run the page's scripts.
+func init() {
+	for ext, kind := range map[string]string{".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml"} {
+		mime.AddExtensionType(ext, kind)
+	}
 }
 
 var errNoUI = errors.New("UI not built: run `pnpm install && pnpm run build` in web/")

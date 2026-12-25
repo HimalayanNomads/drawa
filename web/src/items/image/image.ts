@@ -252,7 +252,7 @@ creatable('image', {
     // storing that copy (the same key when no scaling was needed)
     const res = await fetch(`/api/images/${encodeURIComponent(String(a.image ?? ''))}`);
     if (!res.ok) throw new Error("The image didn't reach the canvas page. Try again.");
-    const name = String(a.path).split('/').pop() ?? 'image';
+    const name = String(a.path).split(/[\\/]/).pop() ?? 'image';
     return addImage(await res.blob(), String(a.title ?? name), { x: r.x, y: r.y });
   },
 });

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -744,6 +745,9 @@ func TestBlobAndDiscard(t *testing.T) {
 // Nested and Check share the worktree cache: a slow git costs one listing per repo per refresh, not one per call, and
 // no lock is held while it runs.
 func TestNestedGitOncePerRefresh(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in git is a shell script")
+	}
 	real, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("no git")

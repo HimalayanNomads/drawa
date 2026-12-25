@@ -11,12 +11,12 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"drawa/internal/config"
 	"drawa/internal/gitx"
+	"drawa/internal/sysx"
 )
 
 type TreeItem struct {
@@ -129,7 +129,7 @@ func projectFiles() ([]string, []string) {
 			}
 			rel, err := filepath.Rel(config.Root, path)
 			if err == nil {
-				files = append(files, rel)
+				files = append(files, filepath.ToSlash(rel))
 			}
 			return nil
 		})
@@ -252,7 +252,7 @@ func Open(rel string) (*os.File, os.FileInfo, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0) // a plain open of a FIFO waits for a writer forever
+	f, err := os.OpenFile(p, os.O_RDONLY|sysx.NonBlock, 0) // a plain open of a FIFO waits for a writer forever
 	if err != nil {
 		return nil, nil, err
 	}
@@ -294,7 +294,7 @@ func Get(rel string) (map[string]any, error) {
 	}
 	if why := uneditable(data); why != "" {
 		out["noEdit"] = why
-	} else if !writable(f.Name()) {
+	} else if !sysx.Writable(f.Name()) {
 		out["noEdit"] = "it's read-only"
 	}
 	return out, nil

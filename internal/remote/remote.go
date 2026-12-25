@@ -11,8 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
+
+	"drawa/internal/sysx"
 )
 
 // Base is where clones live: <UserCacheDir>/drawa/repos, symlinks resolved so Root is identical before and
@@ -150,7 +151,7 @@ func fetch(dir string) {
 	// empty askpass values switch off desktop password pop-ups too: git skips an empty askpass, ssh obeys _REQUIRE
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "SSH_ASKPASS_REQUIRE=never")
 	// own session, so no controlling terminal: nothing can ask for a key passphrase on /dev/tty either
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	sysx.Detach(cmd)
 	_ = cmd.Run()
 }
 

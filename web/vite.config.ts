@@ -17,7 +17,7 @@ export default defineConfig({
       // Project folder: DRAWA_ROOT, default the repo; resolved here because the server runs from the repo.
       // Built and run directly rather than `go run`, which leaves its child server holding the port when killed.
       configureServer() {
-        const bin = resolve('../.bin/drawa-server');
+        const bin = resolve(`../.bin/drawa-server${process.platform === 'win32' ? '.exe' : ''}`);
         if (spawnSync('go', ['build', '-o', bin, '.'], { cwd: '..', stdio: 'inherit' }).status)
           throw new Error('go build failed');
         // DRAWA_DEV makes the server trust this dev server's origin, which it refuses otherwise

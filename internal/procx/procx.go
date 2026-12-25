@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"drawa/internal/config"
+	"drawa/internal/sysx"
 )
 
 type Result struct {
@@ -47,8 +47,9 @@ func run(dir string, timeout time.Duration, limit int, stdin string, env []strin
 	cmd.Dir = dir
 	cmd.Env = env
 	// on timeout kill the whole group (git push's ssh too), and stop waiting on pipes an escaped child still holds
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	group := sysx.NewGroup(cmd)
+	defer group.Release()
+	cmd.Cancel = group.Kill
 	cmd.WaitDelay = 5 * time.Second
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
@@ -56,7 +57,10 @@ func run(dir string, timeout time.Duration, limit int, stdin string, env []strin
 	var errb bytes.Buffer
 	out := &capped{max: limit, full: cancel}
 	cmd.Stdout, cmd.Stderr = out, &errb
-	runErr := cmd.Run()
+	runErr := group.Start()
+	if runErr == nil {
+		runErr = cmd.Wait()
+	}
 	if out.over {
 		return &Result{Stdout: out.String(), Stderr: errb.String(), Code: -1, Truncated: true}, nil
 	}

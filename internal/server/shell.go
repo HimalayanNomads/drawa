@@ -7,9 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 
 	"drawa/internal/config"
+	"drawa/internal/sysx"
 )
 
 // runShell is shell mode (! in the message box): run the command in the project folder, streaming its output.
@@ -19,17 +19,23 @@ func runShell(w http.ResponseWriter, r *http.Request, cmd string) {
 		http.Error(w, "", 400)
 		return
 	}
-	c := exec.Command("bash", "-c", cmd)
+	bash, err := sysx.Bash()
+	if err != nil { // answered as a shell does, so the page shows why
+		w.Write([]byte(err.Error() + "\n\x00" + `{"exit":127}`))
+		return
+	}
+	c := exec.Command(bash, "-c", cmd)
 	c.Dir = config.Root
 	c.Env = append(append([]string{}, os.Environ()...), "NO_COLOR=1", "TERM=dumb")
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // its own process group
+	group := sysx.NewGroup(c)
+	defer group.Release()
 	stdout, err := c.StdoutPipe()
 	if err != nil {
 		http.Error(w, "", 500)
 		return
 	}
 	c.Stderr = c.Stdout // merged, like Python's stderr=STDOUT
-	if err := c.Start(); err != nil {
+	if err := group.Start(); err != nil {
 		http.Error(w, "", 500)
 		return
 	}
@@ -38,7 +44,7 @@ func runShell(w http.ResponseWriter, r *http.Request, cmd string) {
 	// (pipelines and whatever the command started), and close our end so a process that left the group and
 	// still holds the pipe can't keep the read below blocked
 	stop := func() {
-		syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+		group.Kill()
 		stdout.Close()
 	}
 	stopWatch := context.AfterFunc(r.Context(), stop)

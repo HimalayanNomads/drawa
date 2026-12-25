@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -353,7 +352,7 @@ func (s *server) ownThread(sid string) error {
 	if err := s.call("thread/read", map[string]any{"threadId": sid}, &r); err != nil {
 		return err
 	}
-	if filepath.Clean(r.Thread.Cwd) != filepath.Clean(config.Root) {
+	if !config.SamePath(r.Thread.Cwd, config.Root) {
 		return fmt.Errorf("that Codex thread belongs to another folder")
 	}
 	return nil

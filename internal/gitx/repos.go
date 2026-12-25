@@ -169,5 +169,5 @@ func inRepo(repo, rel string) (string, error) {
 	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		return "", config.ErrOutside
 	}
-	return r, nil
+	return filepath.ToSlash(r), nil
 }
