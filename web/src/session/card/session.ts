@@ -4,7 +4,8 @@
 // Its types are types.ts, drawing it render.ts, how the canvas saves and references it saved.ts.
 import { bringToFront, items, onCanvas, type Rect } from '../../canvas/core/items';
 import { W } from '../../canvas/core/placegeom';
-import { centerOn, spotBeside } from '../../canvas/core/placement';
+import { centerOn, spotAt, spotBeside } from '../../canvas/core/placement';
+import { viewCenter } from '../../canvas/core/view';
 import { expand, makeWindow } from '../../canvas/core/window';
 import { moveAllOut } from '../../canvas/core/windows';
 import { dropSession, redraw } from '../../canvas/graph/graph';
@@ -19,9 +20,10 @@ import { save, saveSoon } from '../../lib/store';
 import { composer } from '../composer/composer';
 import { keepImages } from '../composer/drafts';
 import { lastEffort, lastModel, seedInfo } from './gen';
-import { loadSessions } from './history';
+import { loadSessions, rememberHandover } from './history';
 import { attach } from './live';
 import { lastMode } from './mode';
+import { addHostControls, canSendLocally } from './remote';
 import { pinToBottom, renderCard } from './render';
 import { unwatchTurns, watchTurns } from './turns';
 import { windowCount } from './wincount';
@@ -85,10 +87,11 @@ function emptyState(S: Session) {
   return e;
 }
 
-/** A new card goes in a free spot in the view (spotBeside with no source), so `here` (the card a reload makes when
- *  none was saved) needs nothing more: it's kept for its callers. */
+/** A new card goes in a free spot in the view (spotBeside with no source), panned to if it lands off screen. `here`
+ *  (the card a reload makes when none was saved) takes the free spot without panning: the reload must leave the view
+ *  where you saved it, or every reload of a canvas without a card would shift it and save the shift. */
 export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; here?: boolean } = {}) {
-  const r = opts.rect ?? spotBeside(null, W.L, 608); // W.L: clamped to a phone's screen
+  const r = opts.rect ?? (opts.here ? spotInView(W.L, 608) : spotBeside(null, W.L, 608)); // W.L: clamped to a phone's screen
   const close = iconButton(ICON.x, 'Close session', () => askClose(S), 'closebtn');
   // Claude Code's own resume list hides -p sessions, so this is how you open a card's session in a terminal
   const sidBtn = copyButton(() => S.sid ?? '', 'Copy session ID');
@@ -191,6 +194,7 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
   log.dataset.inkRows = ''; // and stays on the message it was drawn over (see canvas/ink/inkrows.ts)
   log.append(emptyState(S));
   cards.push(S);
+  addHostControls(S);
   attach(); // the page's one stream reads this card too, from its process's first line once it starts
 
   card.addEventListener('rename', e => {
@@ -280,6 +284,7 @@ export const nothingToWorkIn = () => !cards.length && !items('terminal').length;
 /** Close a card: stop its process, take its windows and ink with it, and refresh History (a new card if it was the
  *  last). */
 export function closeSession(S: Session) {
+  rememberHandover(S);
   post('close', { cid: S.cid }).catch(() => {});
   moveAllOut(S.card); // the windows inside it stay, on the canvas beside where it was
   S.images = [];
@@ -301,6 +306,8 @@ export function closeSession(S: Session) {
 /** /clear: a fresh conversation in this card. The CLI's own /clear does nothing in the mode the cards run it in,
  *  so the card's process is closed and its next message starts a new one; the old conversation stays in History. */
 export async function clearSession(S: Session) {
+  if (!canSendLocally(S)) return;
+  rememberHandover(S);
   S.stale = S.gen; // lines the old process still sends (a busy turn's tail, its exit) mustn't land in the cleared card
   S.log.replaceChildren(make('p', 'none', 'Clearing…')); // a send that's mid-way sees its bubble gone and stops (live.ts)
   await post('close', { cid: S.cid }).catch(() => {});
@@ -321,6 +328,8 @@ export async function clearSession(S: Session) {
     queued: [],
     picked: false,
     ctx: { used: 0, max: 0 },
+    segments: undefined,
+    switching: undefined,
   });
   S.asks.clear();
   S.sentRefs.clear();
@@ -332,3 +341,10 @@ export async function clearSession(S: Session) {
 }
 
 onSendKey(() => cards.forEach(renderCard)); // the placeholder names the send key
+
+/** The free spot nearest the middle of the view, without moving the view. */
+function spotInView(width: number, height: number) {
+  const center = viewCenter(),
+    fitted = Math.min(width, innerWidth - 32);
+  return spotAt({ x: center.x - fitted / 2, y: center.y - height / 2, w: fitted, h: height });
+}

@@ -34,5 +34,6 @@
   button[aria-busy=true]>svg{opacity:.6} /* a refresh button at work (spinWhile in lib/dom.ts): dimmed, not spun */
   .xsel svg{transition:none}
   .launch-tip{animation:none}
+  .tour{animation:none}.tour-ring{transition:none} /* the ring jumps from part to part */
   .card .win-h .wcount .live,.agent-live{animation:none} /* a steady dot still says an agent runs */
 }
