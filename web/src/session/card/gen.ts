@@ -47,13 +47,12 @@ function fillModel(S: Session, sel: HTMLSelectElement) {
 // The last model (per agent: model names don't carry over) and effort you picked: new cards start with them (this browser)
 export const lastModel = (backend: string) => getPref(`drawa:model:${backend}`);
 /** Where the effort picked for an agent is remembered. */
-// not Auto: it's the /effort command's, not a level Claude can start at (config.Efforts), so a new card couldn't send
 // Claude keeps the old key, so existing users keep their choice
 const effortKey = (backend: string) => (backend === 'claude' ? 'drawa:effort' : `drawa:effort:${backend}`);
 /** The effort last picked for this agent (this browser), when it's one the agent offers. */
 export const lastEffort = (backend: string) => {
   const e = getPref(effortKey(backend));
-  return backend !== 'claude' || (e !== 'auto' && EFFORTS.some(([v]) => v === e)) ? e : '';
+  return backend !== 'claude' || EFFORTS.some(([v]) => v === e) ? e : '';
 };
 
 /** The model picker for a card's message bar: options come from its agent itself (GET /api/meta). A fresh backend
@@ -117,6 +116,7 @@ export function setModel(S: Session, model: string) {
   if (S.modelSel) S.modelSel.value = model;
 }
 
+// No Auto: it's the /effort command's, not a level Claude can start at (config.Efforts), so the server refuses it
 export const EFFORTS: [string, string, string][] = [
   ['', 'Default effort', "Claude's own default effort for the model"],
   ['low', 'Low', 'Fast, lighter-weight answers'],
@@ -124,7 +124,6 @@ export const EFFORTS: [string, string, string][] = [
   ['high', 'High', 'More thorough, slower'],
   ['xhigh', 'Extra high', 'Very thorough, slower still'],
   ['max', 'Max', 'Most thorough; burns through usage fastest'],
-  ['auto', 'Auto', 'Claude adjusts effort per turn'],
 ];
 
 /** The effort picker for a card's message bar. It's sent with every message; the process picks it up at its next

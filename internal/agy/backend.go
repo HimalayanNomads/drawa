@@ -3,7 +3,8 @@
 // wire format; history.go: Drawa's own record of its conversations; meta.go: models and commit messages).
 //
 // Only what agy can do headless is offered (issue #34): it can't ask for approval, so a card runs either in agy's
-// default mode, where tools that need one are turned down and reported like Claude's denials, or with every tool
+// default mode, where tools that need one are turned down and reported like Claude's denials (file edits inside the
+// project don't need one; commands do), or with every tool
 // allowed (Allow everything), picked when its process starts; it can't be stopped or switch models or modes
 // mid-session, and takes text only.
 package agy
@@ -23,12 +24,12 @@ import (
 )
 
 // Version is the agy release this backend was built and tested against.
-const Version = "1.2.16"
+const Version = "1.6.0"
 
 func init() {
 	live.Register("agy", live.Kind{
 		Bin: "agy", Label: "agy (Antigravity CLI)", Install: "install it: https://antigravity.google, then sign in once by running agy",
-		Title: "Antigravity", Blurb: "Your Google sign-in; no approvals: read-only, or Allow everything",
+		Title: "Antigravity", Blurb: "Your Google sign-in; no approvals: edits but no commands, or Allow everything",
 		Resume: "agy --conversation", Modes: map[string]bool{"default": true, "bypassPermissions": true}, Sid: config.UUIDRe,
 		Spawn: spawn, Meta: models, History: history{}, OneShot: oneShot, Warn: versionWarning,
 		// switching effort means restarting agy, and its models name their own level (#34)
@@ -66,6 +67,10 @@ type agent struct {
 // argv: headless stream-json, resuming the card's conversation. ponytail: no flag skips a project's own agy
 // settings, so an untrusted clone gets no agy card (gate this on a flag once agy has one); the canvas MCP server
 // isn't wired in either, since agy takes MCP servers only from its own config folder.
+// defaultSettings pins agy's own default mode for this run. Since 1.5.7 a headless run starts in Auto, which
+// approves commands itself, and a toolPermission of always-proceed in your agy settings does the same.
+const defaultSettings = `{"agentMode":"","toolPermission":"request-review"}`
+
 func argv(s live.Spec) []string {
 	a := []string{"agy", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"}
 	if s.Sid != "" {
@@ -76,6 +81,8 @@ func argv(s live.Spec) []string {
 	}
 	if s.Mode == "bypassPermissions" {
 		a = append(a, "--dangerously-skip-permissions")
+	} else {
+		a = append(a, "--settings", defaultSettings)
 	}
 	return append(a, "-p=") // -p takes the next argument as its prompt; the prompts come on stdin
 }

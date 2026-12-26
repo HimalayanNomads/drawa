@@ -69,3 +69,13 @@ func TestToolOutputClipped(t *testing.T) {
 		t.Errorf("tool output not clipped in the record: %d bytes", len(b))
 	}
 }
+
+// agy 1.5 renamed its file tools and their path parameter; the page still needs Claude's names to draw them.
+func TestNewFileToolNames(t *testing.T) {
+	for agy, want := range map[string]string{"read_file": "Read", "write_file": "Write", "edit_file": "Edit"} {
+		name, in := claudeTool(agy, map[string]any{"Path": "/p/x.txt"})
+		if name != want || in["file_path"] != "/p/x.txt" {
+			t.Errorf("%s: %s %v", agy, name, in)
+		}
+	}
+}
