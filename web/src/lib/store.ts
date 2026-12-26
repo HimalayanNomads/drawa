@@ -30,6 +30,8 @@ export function persist<T>(
 const KEY = () => `drawa:canvas:${project.root}`;
 /** Set while this browser's copy holds a save the disk hasn't confirmed: its value is the disk rev it followed. */
 const UNSYNCED = () => `drawa:canvas-unsynced:${project.root}`;
+/** Set once this browser's copy has matched the disk's: a copy without it is from before disk saving, its own. */
+const SYNCED = () => `drawa:canvas-synced:${project.root}`;
 
 let ready = false,
   restoring = false; // saving before or during restore would drop whatever isn't loaded yet
@@ -63,7 +65,10 @@ function keepHere(json: string, unsynced: boolean) {
   try {
     localStorage.setItem(KEY(), json);
     if (unsynced) localStorage.setItem(UNSYNCED(), rev);
-    else localStorage.removeItem(UNSYNCED());
+    else {
+      localStorage.removeItem(UNSYNCED());
+      localStorage.setItem(SYNCED(), '1');
+    }
   } catch {
     localStorage.removeItem(UNSYNCED()); // a stale copy mustn't claim to be newer than the disk's
   }
@@ -241,8 +246,34 @@ async function saved() {
   written = disk.layout ?? '';
   const newerHere = here !== null && localStorage.getItem(UNSYNCED()) === disk.rev;
   if (disk.layout === null || newerHere) return here ?? '{}';
-  if (disk.layout !== here) keepHere(disk.layout, false);
+  if (disk.layout !== here) {
+    // this browser's own canvas from before disk saving, and another browser or device moved theirs over first:
+    // keep this one, and offer it back, rather than lose it to the disk's
+    if (here !== null && here !== '{}' && localStorage.getItem(SYNCED()) === null) await setAside(here);
+    keepHere(disk.layout, false);
+  }
   return disk.layout;
+}
+
+/** Keep `own` (this browser's canvas, replaced by the disk's) among the backups, and offer to put it back. */
+async function setAside(own: string) {
+  await backUp(own).catch(() => {});
+  const n = notice(
+    'This browser had its own canvas from before canvases were saved with the project. The project’s saved canvas ' +
+      'is showing instead, and this browser’s is kept.',
+    button('Use this browser’s canvas', '', () => {
+      held = true; // the page is going: don't save the disk's over it on the way out
+      try {
+        localStorage.setItem(KEY(), own);
+        localStorage.setItem(UNSYNCED(), rev); // newer than the disk's: the reload loads it and saves it there
+      } catch (e) {
+        held = false;
+        return toast(`Couldn’t put it back: ${(e as Error).name}`);
+      }
+      location.reload();
+    }),
+    iconButton(ICON.x, 'Dismiss', () => n.remove()),
+  );
 }
 
 /** Load every slice that was saved, phase by phase (a slice's loader may be async: the next one waits for it). */
