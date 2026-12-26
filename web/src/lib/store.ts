@@ -5,8 +5,8 @@
 // there was a disk copy is moved over from, and it catches a save the disk didn't get (the page closing mid-request).
 
 import { api, post } from './api';
-import { getBlob, putBlob } from './blobs';
-import { button, ICON, iconButton, notice, project, toast } from './dom';
+import { dropBlob, getBlob, putBlob } from './blobs';
+import { button, confirmBox, ICON, iconButton, notice, project, toast } from './dom';
 import { markStale, onOwner, saving } from './tabs';
 
 interface Part {
@@ -201,17 +201,7 @@ function fail(raw: string, whole = false) {
     .then(f => {
       if (!f) return;
       problem!.insertBefore(
-        button('Restore previous canvas', '', async () => {
-          held = true; // the page is going: don't save this one over it on the way out
-          try {
-            localStorage.setItem(KEY(), await f.text());
-            localStorage.setItem(UNSYNCED(), rev); // newer than the disk's: the reload loads it and saves it there
-          } catch (e) {
-            held = whole;
-            return toast(`Couldn’t restore it: ${(e as Error).name}`);
-          }
-          location.reload();
-        }),
+        button('Restore previous canvas', '', async () => useCanvas(await f.text())),
         problem!.children[1],
       );
       problem!.firstChild!.textContent +=
@@ -237,43 +227,102 @@ export function each<T>(list: T[] | undefined, f: (x: T) => unknown) {
 
 /** The layout to load: the disk's copy, unless this browser has none there yet to move over (a layout from before
  *  disk saving, or the server can't say) or holds a newer save the disk didn't get. Sets `written` to what the
- *  disk holds, so the first save writes whatever differs. */
+ *  disk holds, so the first save writes whatever differs. A copy here the disk never got that can't be loaded is set
+ *  aside (see below), never just dropped. */
 async function saved() {
   const here = localStorage.getItem(KEY());
   const disk = await api<{ layout: string | null; rev: string }>('layout').catch(() => null);
   if (!disk) return here ?? '{}';
   rev = disk.rev;
   written = disk.layout ?? '';
-  const newerHere = here !== null && localStorage.getItem(UNSYNCED()) === disk.rev;
-  if (disk.layout === null || newerHere) return here ?? '{}';
-  if (disk.layout !== here) {
-    // this browser's own canvas from before disk saving, and another browser or device moved theirs over first:
-    // keep this one, and offer it back, rather than lose it to the disk's
-    if (here !== null && here !== '{}' && localStorage.getItem(SYNCED()) === null) await setAside(here);
-    keepHere(disk.layout, false);
+  const unsynced = localStorage.getItem(UNSYNCED());
+  if (disk.layout === null || (here !== null && unsynced === disk.rev)) return here ?? '{}';
+  if (here === null || here === disk.layout) return disk.layout;
+  // this browser's copy is one the disk never got: from before disk saving (never synced), or saves that didn't
+  // land (the tab closed with one still queued, a save failed, another device saved first)
+  if (here !== '{}' && (unsynced !== null || localStorage.getItem(SYNCED()) === null)) {
+    try {
+      await keepAsides([...(await asides()), { at: Date.now(), layout: here }]);
+    } catch {
+      held = true; // it couldn't be kept anywhere else: nothing saves over it here until you choose
+      offer({ at: Date.now(), layout: here }, []);
+      return disk.layout;
+    }
   }
+  keepHere(disk.layout, false);
   return disk.layout;
 }
 
-/** Keep `own` (this browser's canvas, replaced by the disk's) among the backups, and offer to put it back. */
-async function setAside(own: string) {
-  await backUp(own).catch(() => {});
+/* ---------- a canvas set aside ---------- */
+// This browser's canvas, when the disk's was loaded in its place. It's kept under its own key in IndexedDB (not
+// among the few rotating backups, which later loads replace) and offered on every load until you use or discard it.
+const ASIDE = () => `drawa:canvas-aside:${project.root}`;
+interface Aside {
+  at: number;
+  layout: string;
+}
+/** The canvases set aside, oldest first. */
+async function asides(): Promise<Aside[]> {
+  const b = await getBlob(ASIDE());
+  if (!b) return [];
+  try {
+    const list = JSON.parse(await b.text());
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+const keepAsides = (list: Aside[]) =>
+  list.length ? putBlob(ASIDE(), new Blob([JSON.stringify(list)])) : dropBlob(ASIDE());
+
+/** Offer the newest canvas set aside, if there is one. */
+async function offerAsides() {
+  const list = await asides();
+  const last = list.pop();
+  if (last) offer(last, list);
+}
+/** Ask what to do with `aside` (`rest`: the others still set aside). Until you choose it stays, and so does the
+ *  notice on every load. */
+function offer(aside: Aside, rest: Aside[]) {
+  const more = rest.length ? ` ${rest.length} more ${rest.length === 1 ? 'is' : 'are'} kept after it.` : '';
   const n = notice(
-    'This browser had its own canvas from before canvases were saved with the project. The project’s saved canvas ' +
-      'is showing instead, and this browser’s is kept.',
-    button('Use this browser’s canvas', '', () => {
-      held = true; // the page is going: don't save the disk's over it on the way out
+    `This browser has a canvas from ${new Date(aside.at).toLocaleString()} that wasn’t saved with the project, ` +
+      `so the project’s saved canvas is showing. Yours is kept until you choose.${more}`,
+    button('Use this browser’s canvas', '', () => useCanvas(aside.layout, () => keepAsides(rest))),
+    button('Discard it', '', async () => {
+      if (!(await confirmBox('Discard this browser’s canvas?', 'It can’t be brought back.', 'Discard'))) return;
       try {
-        localStorage.setItem(KEY(), own);
-        localStorage.setItem(UNSYNCED(), rev); // newer than the disk's: the reload loads it and saves it there
+        await keepAsides(rest);
       } catch (e) {
-        held = false;
-        return toast(`Couldn’t put it back: ${(e as Error).name}`);
+        return toast(`Couldn’t discard it: ${(e as Error).name}`);
       }
-      location.reload();
+      n.remove();
+      if (held) {
+        held = false; // it was only ever here: the project's canvas may now save over it
+        save();
+      }
+      offerAsides().catch(() => {});
     }),
-    iconButton(ICON.x, 'Dismiss', () => n.remove()),
   );
+}
+
+/** Make `layout` the project's canvas and reload to show it. The disk's copy is kept among the backups first (and
+ *  nothing is written if that fails), then `layout` is written over whatever the disk holds now, so it works even
+ *  when another browser or device saved since this page loaded. `done` runs once it's written. */
+async function useCanvas(layout: string, done?: () => Promise<unknown>) {
+  const was = held;
+  held = true; // the page is going: nothing saves over it on the way out
+  try {
+    const now = await api<{ layout: string | null; rev: string }>('layout');
+    if (now.layout !== null && now.layout !== layout) await backUp(now.layout);
+    rev = (await post('layout', { layout, rev: now.rev })).rev;
+    keepHere(layout, false);
+    await done?.();
+  } catch (e) {
+    held = was;
+    return toast(`Couldn’t use it: ${(e as Error).message}`);
+  }
+  location.reload();
 }
 
 /** Load every slice that was saved, phase by phase (a slice's loader may be async: the next one waits for it). */
@@ -310,5 +359,6 @@ export async function restore() {
   }
   if (!problem) backUp(raw).catch(() => {});
   save();
+  offerAsides().catch(() => {});
   return all;
 }
