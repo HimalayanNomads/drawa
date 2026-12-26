@@ -137,3 +137,25 @@ func TestWithinLink(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReleaseBuildIgnoresCheckoutInCurrentFolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "drawa", "web", "dist"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(old)
+	root := repoRoot("drawa/internal/config/config.go")
+	if _, err := os.Stat(filepath.Join(root, "web", "dist")); err == nil {
+		t.Errorf("release build uses the checkout in the current folder: %s", root)
+	}
+	if source := filepath.Join(dir, "drawa"); repoRoot(filepath.Join(source, "internal", "config", "config.go")) != source {
+		t.Error("source build doesn't find its own checkout")
+	}
+}
