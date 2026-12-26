@@ -196,6 +196,50 @@ func TestCompletionMigration(t *testing.T) {
 	}
 }
 
+func TestAttentionPreference(t *testing.T) {
+	path := home(t)
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	// An older config without attention gains the default "alert" without losing settings or unknown keys.
+	os.WriteFile(path, []byte(`{"theme":"dark","mine":{"keep":true}}`), 0o644)
+	if got, err := Load(); err != nil || got["attention"] != "alert" || got["theme"] != "dark" {
+		t.Fatalf("old config: %v, %v", got, err)
+	}
+	for _, mode := range []string{"alert", "none"} {
+		if got, err := Set(map[string]any{"attention": mode}); err != nil || got["attention"] != mode {
+			t.Fatalf("Set(%s) = %v, %v", mode, got, err)
+		}
+		if got, err := Load(); err != nil || got["attention"] != mode {
+			t.Fatalf("reload %s: %v, %v", mode, got, err)
+		}
+		if saved := onDisk(t, path); saved["attention"] != mode || saved["theme"] != "dark" || saved["mine"] == nil {
+			t.Fatalf("saved %v", saved)
+		}
+	}
+	before, _ := os.ReadFile(path)
+	for _, invalid := range []any{"toast", "Alert", "", true, 3, nil} {
+		if _, err := Set(map[string]any{"attention": invalid, "theme": "light"}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("invalid attention %v: %v", invalid, err)
+		}
+		if after, _ := os.ReadFile(path); string(after) != string(before) {
+			t.Fatal("invalid attention changed the config")
+		}
+	}
+	// Hand edits apply on reload, with invalid values preserved on disk but defaulted for the page.
+	for _, mode := range []string{"alert", "none", "invalid"} {
+		os.WriteFile(path, []byte(`{"attention":"`+mode+`","mine":true}`), 0o644)
+		want := mode
+		if mode == "invalid" {
+			want = "alert"
+		}
+		if got, err := Load(); err != nil || got["attention"] != want {
+			t.Fatalf("hand edit %s: %v, %v", mode, got, err)
+		}
+		if saved := onDisk(t, path); saved["attention"] != mode || saved["mine"] != true {
+			t.Fatalf("hand edit overwritten: %v", saved)
+		}
+	}
+}
+
 // Terminal settings: a shell must be one /etc/shells lists, and a font list can't carry anything that ends the
 // CSS property it lands in.
 func TestTerminalSettings(t *testing.T) {

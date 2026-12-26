@@ -29,7 +29,7 @@ var claudeArgv = []string{
 	"--replay-user-messages",
 	"--append-system-prompt", config.SystemNote,
 	"--permission-prompt-tool", "stdio", // tool approvals (incl. plan approval) come to the page as control_requests
-	"--allowedTools", "mcp__canvas__canvas_list,mcp__canvas__canvas_read", // looking at the canvas never asks
+	"--allowedTools", "mcp__canvas__canvas_list,mcp__canvas__canvas_read,mcp__canvas__canvas_look", // looking at the canvas never asks
 }
 
 func init() {

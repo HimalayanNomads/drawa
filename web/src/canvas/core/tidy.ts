@@ -4,6 +4,7 @@
 import { LUCIDE, toast } from '../../lib/dom';
 import { command } from '../../lib/keys';
 import { lane, ownerOf, redraw } from '../graph/graph';
+import { inkRoom } from '../ink/inksel';
 import { recordItemMoves } from './itemactions';
 import { onCanvas, place, placed, rect } from './items';
 import { laneOrder, tidyLane } from './placegeom';
@@ -45,7 +46,7 @@ export function tidyCard(card: HTMLElement) {
   const to = tidyLane(
     from,
     order.map(index => rects[index]),
-    others,
+    [...others, ...inkRoom(from, undefined, [from, ...rects])], // marks on these windows aren't in the way
     !!card.dataset.locked,
   );
   if (!card.dataset.locked) place(card, to[0].x, to[0].y);

@@ -161,7 +161,7 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 
 - **Sub-agents in the open.** Each sub-agent gets its own window showing its work as it happens, and you can message it directly.
 - **Agents can use the canvas too.** They can read, create, edit and link canvas items through built-in tools, with changes going through the normal approval flow.
-- **A whiteboard around your code.** Sticky notes, a Markdown scratchpad, Mermaid diagrams, pictures, pinned snippets, shapes, arrows and freehand ink. `@`-reference any of them in a message, or drop them on a card.
+- **A whiteboard around your code.** Sticky notes, a Markdown scratchpad, Mermaid diagrams, pictures, pinned snippets, shapes, arrows and freehand ink; Claude can draw on it too, and does so on its own when a picture explains something better than text. `@`-reference any of them in a message, or drop them on a card.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/diagram-dark.png">
@@ -180,7 +180,7 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
   - **Stuck in fullscreen?** Press and hold **Esc** until the browser leaves fullscreen (about two seconds), or click the **×** that appears at the top of the screen. `Ctrl+\`, the shell exiting and the server stopping also leave it.
 - **Talk to it.** The microphone in a message box (`Alt+V`) types what you say. Voice mode (`Alt+Shift+V`) works like a live voice model: it listens, sends when you pause, speaks the reply sentence by sentence as it's written (naming code and tables rather than reading them), then listens again. Talk over a reply, or press `Esc`, to stop it and say something new; say "stop voice mode" to end it. Settings → Voice → Read replies aloud: **Always** reads the focused card's replies after typed messages too. By default it uses the browser's own speech: Chrome and Edge can run it on your computer after a one-time language download, and Drawa asks before a browser would send your voice to its maker. For private, offline voices in any browser, install Piper (spoken replies, Linux) and whisper.cpp (voice typing) from Settings → Voice or with `drawa --voices-install [--typing] [--tiny]`; both are free and live in `~/.drawa/voices` (`drawa --voices-remove` deletes them). The microphone works only on `localhost` or https, so over `--net` serve Drawa with `tailscale serve` to talk from your phone.
 - **Picks up where you left off.** Resume past sessions from history. The whole layout survives a reload, and a reload re-attaches to sessions that are still running.
-- **Find finished work.** Settings → Notifications → **Upon completion** defaults to **Show alerts**: a three-second toast with **Show** to focus and center the session while you're in Drawa, or a system notification while you're away (if allowed). Toasts skip a card already visible and focused. **Do nothing** turns completion alerts off; the unread tab count and question, approval and plan alerts stay on.
+- **Find finished work.** Settings → Notifications has separate choices for **When a turn ends** (defaults to **Show alerts**: a three-second toast with **Show** to focus and center the session while you're in Drawa, or a browser notification while you're away) and **Needs you** (questions, approvals and plans while you're away), plus a per-browser **Browser notifications** switch showing the current browser permission state. Toasts skip a card already visible and focused. **Do nothing** turns those alerts off; the unread tab count and screen-reader announcements stay on.
 - **Works on your phone.** Start with `--net` and open the printed link or QR code: the same canvas, starting in Hand mode so a drag pans.
 
 <picture>
@@ -242,6 +242,7 @@ Settings that follow you to every project and browser live in `~/.drawa/config.j
 
 ```json
 {
+  "attention": "alert",
   "completion": "toast",
   "darkScheme": "claude-dark",
   "lightScheme": "claude-light",
@@ -254,7 +255,8 @@ Settings that follow you to every project and browser live in `~/.drawa/config.j
 
 | Key | Default | Values |
 |---|---|---|
-| `completion` | `toast` | **Show alerts** (`toast`) shows a three-second notice while present and a system notification while away (if allowed); `none` turns completion alerts off. Missing values use `toast`; the old `browser` value migrates to `toast`, while an existing `none` stays off. Invalid values use the default without overwriting the hand edit. Question, approval and plan alerts and the unread tab count are unchanged. Play sound is unavailable pending [#151](https://github.com/HimalayanNomads/drawa/issues/151). |
+| `completion` | `toast` | **Show alerts** (`toast`) shows a three-second notice while present and a system notification while away (if allowed); `none` turns completion alerts off. Missing values use `toast`; the old `browser` value migrates to `toast`, while an existing `none` stays off. Invalid values use the default without overwriting the hand edit. Play sound is unavailable pending [#151](https://github.com/HimalayanNomads/drawa/issues/151). |
+| `attention` | `alert` | **Show alerts** (`alert`) sends a browser notification while away for questions, approvals and plans (if allowed); `none` skips those browser notifications. Screen-reader announcements and the unread tab count stay on. |
 | `ui` | `full` | `full` shows every window's title tab; `minimal` shows a window's tab only when you hover or focus it. A session card waiting for your approval keeps its tab either way. |
 | `theme` | `system` | `system` follows your computer's light or dark mode; `light` or `dark` fixes it. |
 | `lightScheme`, `darkScheme` | `claude-light`, `claude-dark` | The color scheme for each mode: the ids in `web/src/lib/theme.ts`, such as `rose-pine-dawn`, `catppuccin-mocha` or `nord`. |

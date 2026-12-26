@@ -286,7 +286,7 @@ func (s *server) threadConfig() map[string]any {
 	cfg := map[string]any{}
 	if s.mcp != "" {
 		cfg["mcp_servers"] = map[string]any{"canvas": map[string]any{"url": s.mcp, "default_tools_approval_mode": "prompt",
-			"tools": map[string]any{"canvas_list": map[string]any{"approval_mode": "approve"}, "canvas_read": map[string]any{"approval_mode": "approve"}}}}
+			"tools": map[string]any{"canvas_list": map[string]any{"approval_mode": "approve"}, "canvas_read": map[string]any{"approval_mode": "approve"}, "canvas_look": map[string]any{"approval_mode": "approve"}}}}
 	}
 	return cfg
 }
