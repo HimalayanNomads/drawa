@@ -9,8 +9,9 @@ const changers = new Map<string, Set<Session>>();
 /** File and pair already warned about: "path\ncid\ncid", the two card ids sorted. */
 const warned = new Set<string>();
 
-/** Session `S` edited or wrote `path`: returns the other open sessions that changed it too (none: no clash).
- *  `live`: it happened just now, not in a backlog read on (re)attach, so a toast is worth showing.
+/** Session `S` edited or wrote `path` (the tool call succeeded): returns the other open sessions that changed it too
+ *  (none: no clash). `live`: it happened just now, not in a transcript replayed on restore or reload or a backlog read
+ *  on (re)attach, so a toast is worth showing; those are noted silently, so the tags come back after a reload.
  *  ponytail: any earlier change by a card that's still open counts, however long ago; a time window (or the file's
  *  git status) could tell a real overlap from two edits an hour apart */
 export function noteChange(S: Session, path: string, live: boolean): Session[] {
