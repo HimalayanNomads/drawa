@@ -125,11 +125,13 @@ func (l *Live) Ended() {
 	l.mu.Lock()
 	l.busy, l.unread, l.picked = false, nil, false
 	l.mu.Unlock()
-	l.endTurn()
 	<-l.done
 	l.mu.Lock()
 	code, replaced := l.code, l.replaced
 	l.mu.Unlock()
+	if !replaced {
+		l.endTurn() // a replaced process's turn isn't over: the new one carries on (and may have started it already)
+	}
 	if replaced { // a page still reading it would take the exit for the new process's, and fail its message
 		return
 	}

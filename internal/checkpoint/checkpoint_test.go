@@ -58,6 +58,24 @@ func turn(t *testing.T, uuid string, edits func()) {
 	Start("card", uuid)
 	edits()
 	End("card")
+	settle()
+}
+
+// settle waits for every after-snapshot End started (they're taken in the background), so a test's next edit can't
+// land in the turn before it.
+func settle() {
+	mu.Lock()
+	c := cards["card"]
+	mu.Unlock()
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	spans := append([]*span(nil), c.spans...)
+	c.mu.Unlock()
+	for _, s := range spans {
+		<-s.ended
+	}
 }
 
 func TestUndoTurn(t *testing.T) {
@@ -191,7 +209,8 @@ func TestIgnoreRulesChanged(t *testing.T) {
 	for _, f := range files {
 		got[f.Path] = f
 	}
-	if !got[".env"].Ignored || !got["untracked.txt"].Ignored || got[".gitignore"].Ignored {
+	// .env reads as added (newly shown); untracked.txt as deleted (newly hidden), and it's still on disk
+	if !got[".env"].Ignored || !got["untracked.txt"].Stale || got[".gitignore"].Ignored || got[".gitignore"].Stale {
 		t.Fatalf("plan = %+v", files)
 	}
 	restored, left, err := Undo("card", "m1")
@@ -219,5 +238,50 @@ func TestCancel(t *testing.T) {
 	}
 	if read("edited.txt") != "made by you, not a turn\n" {
 		t.Fatalf("edited.txt = %q", read("edited.txt"))
+	}
+}
+
+// Something now sits where a deleted file would go back, or under it: undo leaves the path alone, never removing the
+// folder or file that's there now.
+func TestUndoLeavesWhatNowSitsThere(t *testing.T) {
+	root, write, read := project(t, "")
+	write("d/a.txt", "a\n")
+	turn(t, "m1", func() {
+		os.Remove(filepath.Join(root, "gone.txt"))
+		os.RemoveAll(filepath.Join(root, "d"))
+	})
+	write("gone.txt/inside.txt", "your folder\n") // a folder where the turn deleted a file
+	write("d", "your file\n")                     // a file where the turn deleted a folder's file
+	files, err := Plan("card", "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if !f.Stale {
+			t.Fatalf("plan = %+v", files)
+		}
+	}
+	if _, _, err := Undo("card", "m1"); err != nil {
+		t.Fatal(err)
+	}
+	if read("gone.txt/inside.txt") != "your folder\n" || read("d") != "your file\n" {
+		t.Fatalf("files: %q %q", read("gone.txt/inside.txt"), read("d"))
+	}
+}
+
+// A deleted file comes back even when the folder it was in now holds only ignored files (git then lists the whole
+// folder as ignored).
+func TestUndoRestoresBesideIgnored(t *testing.T) {
+	root, write, read := project(t, "")
+	write(".gitignore", "__pycache__/\n")
+	write("pkg/mod.py", "code\n")
+	write("pkg/__pycache__/mod.pyc", "bytes\n")
+	turn(t, "m1", func() { os.Remove(filepath.Join(root, "pkg/mod.py")) })
+	restored, left, err := Undo("card", "m1")
+	if err != nil || !slices.Equal(restored, []string{"pkg/mod.py"}) || len(left) != 0 {
+		t.Fatalf("undo: %v %v %v", restored, left, err)
+	}
+	if read("pkg/mod.py") != "code\n" {
+		t.Fatalf("pkg/mod.py = %q", read("pkg/mod.py"))
 	}
 }

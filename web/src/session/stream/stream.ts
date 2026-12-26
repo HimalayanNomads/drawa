@@ -483,7 +483,7 @@ export function handleMessage(S: Session, m: Msg) {
         S.log.querySelector('.empty')?.remove();
         const mine = appendToLog(S, promptBubble(relayed(text) ?? text));
         mine.dataset.uuid = m.uuid ?? '';
-        rewindButton(S, mine);
+        rewindButton(S, mine, true);
       }
       S.picked = true;
     }
@@ -589,7 +589,7 @@ export function replay(
         if (rest) sent = appendToLog(S, promptBubble(rest));
       } else if (b.type === 'text' && !b.text!.startsWith('<')) {
         sent = appendToLog(S, sentBubble(relayed(b.text!) ?? b.text!, m.uuid));
-        rewindButton(S, sent);
+        rewindButton(S, sent, true);
       } else if (b.type === 'image' && ((b as any).source?.data || (b as any).source?.url)) {
         // images you sent: thumbnails
         sent ??= appendToLog(S, promptBubble(''));

@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -52,10 +53,10 @@ type shot struct {
 	ignored []string // relative to Root; a folder ends in / and covers everything in it
 }
 
-// hides says whether p is, or is inside, one of the ignored paths.
+// hides says whether p is, is inside, or (as a folder) is one of the ignored paths.
 func (s shot) hides(p string) bool {
 	for _, i := range s.ignored {
-		if p == i || (strings.HasSuffix(i, "/") && strings.HasPrefix(p, i)) {
+		if p == i || i == p+"/" || (strings.HasSuffix(i, "/") && strings.HasPrefix(p, i)) {
 			return true
 		}
 	}
@@ -143,7 +144,7 @@ func Cancel(cid, uuid string) {
 }
 
 // End is called when card cid's turn ends (live.OnTurnEnd): the after-snapshot is taken in the background, so the
-// card's output isn't held up.
+// card's output isn't held up. ponytail: an edit made in the moment before it's taken counts as the turn's.
 func End(cid string) {
 	mu.Lock()
 	c := cards[cid]
@@ -241,16 +242,44 @@ func plan(s *span) ([]File, error) {
 	if err != nil {
 		return nil, err
 	}
-	stale := map[string]bool{}
+	// a path counts as changed since when it, a folder above it or anything inside it (it's a folder now) changed
+	moved, under := map[string]bool{}, map[string]bool{}
 	for _, f := range since {
-		stale[f.Path] = true
+		moved[f.Path] = true
+		for d := path.Dir(f.Path); d != "."; d = path.Dir(d) {
+			under[d] = true
+		}
 	}
 	for i := range changed {
 		p := changed[i].Path
-		changed[i].Stale = stale[p]
-		changed[i].Ignored = s.before.hides(p) || s.after.hides(p) || now.hides(p)
+		stale := moved[p] || under[p]
+		for d := path.Dir(p); d != "." && !stale; d = path.Dir(d) {
+			stale = moved[d]
+		}
+		if changed[i].Change == "deleted" {
+			// putting it back can only harm something now on disk there: what git can't see (ignored, or a file where
+			// a folder of its was) counts as changed since. Nothing there: it goes back, whatever the ignore rules say
+			// (a folder git lists as ignored may hold only ignored files once the turn deleted the rest)
+			changed[i].Stale = stale || occupied(p)
+		} else {
+			changed[i].Stale = stale
+			changed[i].Ignored = s.before.hides(p) || s.after.hides(p) || now.hides(p)
+		}
 	}
 	return changed, nil
+}
+
+// occupied says whether anything is on disk at p (relative to Root), or a non-folder where one of its folders goes.
+func occupied(p string) bool {
+	if _, err := os.Lstat(filepath.Join(config.Root, filepath.FromSlash(p))); err == nil {
+		return true
+	}
+	for d := path.Dir(p); d != "."; d = path.Dir(d) {
+		if st, err := os.Lstat(filepath.Join(config.Root, filepath.FromSlash(d))); err == nil {
+			return !st.IsDir()
+		}
+	}
+	return false
 }
 
 // Undo puts back the files the turn message uuid belongs to changed, except those changed again since. Returns the

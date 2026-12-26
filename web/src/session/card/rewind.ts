@@ -15,8 +15,11 @@ interface RewindFile {
   ignored: boolean;
 }
 
-/** Give a sent message's bubble its undo button (once; needs the uuid the message was sent with). */
-export function rewindButton(S: Session, bubble: HTMLElement) {
+/** Give a sent message's bubble its undo button (once; needs the uuid the message was sent with). `read`: the bubble
+ *  comes from the transcript (a reload, another tab), where only Claude keeps the id the page sent; other agents' ids
+ *  there are their own, which no checkpoint is kept under. */
+export function rewindButton(S: Session, bubble: HTMLElement, read = false) {
+  if (read && S.backend && S.backend !== 'claude') return;
   if (!bubble.dataset.uuid || bubble.querySelector(':scope > .rewind')) return;
   bubble.append(iconButton(ICON.undo, 'Undo the file changes from this message', () => rewind(S, bubble), 'rewind'));
 }
