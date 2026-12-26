@@ -1,6 +1,10 @@
-// The canvas survives a reload (per project folder, this browser only). Each feature registers the slice it owns;
-// save() gathers them all into one localStorage entry, restore() hands each slice back to its owner.
+// The canvas survives a reload, per project folder. Each feature registers the slice it owns; save() gathers them all
+// into one JSON document, restore() hands each slice back to its owner. The document is kept on disk by the server
+// (~/.drawa/canvas, internal/layout), so every browser and device that opens the project gets the same canvas and it
+// isn't capped by localStorage's room. This browser's localStorage keeps a copy too: it's what a layout saved before
+// there was a disk copy is moved over from, and it catches a save the disk didn't get (the page closing mid-request).
 
+import { api, post } from './api';
 import { getBlob, putBlob } from './blobs';
 import { button, ICON, iconButton, notice, project, toast } from './dom';
 import { markStale, onOwner, saving } from './tabs';
@@ -24,6 +28,8 @@ export function persist<T>(
 
 /** The localStorage key of this project's layout. */
 const KEY = () => `drawa:canvas:${project.root}`;
+/** Set while this browser's copy holds a save the disk hasn't confirmed: its value is the disk rev it followed. */
+const UNSYNCED = () => `drawa:canvas-unsynced:${project.root}`;
 
 let ready = false,
   restoring = false; // saving before or during restore would drop whatever isn't loaded yet
@@ -33,7 +39,8 @@ let held = false; // the saved layout couldn't be read: saving would replace it 
 const cache = new Map<string, string | undefined>(); // each slice's JSON as last saved (and slices nobody here owns)
 // slices whose loader failed: their saved JSON is written back as it was until the owner's state changes
 const broken = new Map<string, { raw: string; base?: string }>();
-let written = '';
+let written = '',
+  rev = ''; // the disk copy this page last read or wrote ('' none yet): a save over any other is refused
 /** Save the layout. `only`: just these slices changed (e.g. a pan: the view); the rest are reused from last time. */
 export function save(slices?: string[] | Event) {
   if (!ready || restoring || held || !saving()) return;
@@ -44,18 +51,54 @@ export function save(slices?: string[] | Event) {
     .map(([k, j]) => `${JSON.stringify(k)}:${j}`)
     .join(',')}}`;
   if (json === written) return; // nothing changed (a pan that came back, a click)
+  written = json;
+  keepHere(json, true);
+  // a pan or zoom alone stays in this browser until something else changes: two devices looking around the same
+  // canvas would otherwise keep refusing each other's saves (each one's next save is over a copy it didn't read)
+  if (!(only?.length === 1 && only[0] === 'view')) toDisk(json);
+}
+/** This browser's copy (`unsynced`: the disk hasn't confirmed it yet). It's only a fallback now: when it's full,
+ *  the disk copy still saves. */
+function keepHere(json: string, unsynced: boolean) {
   try {
     localStorage.setItem(KEY(), json);
-    written = json;
+    if (unsynced) localStorage.setItem(UNSYNCED(), rev);
+    else localStorage.removeItem(UNSYNCED());
+  } catch {
+    localStorage.removeItem(UNSYNCED()); // a stale copy mustn't claim to be newer than the disk's
+  }
+}
+
+/* ---------- the copy on disk ---------- */
+let writing = false,
+  next: string | undefined; // what to write once the save under way answers (only the newest is worth writing)
+/** Write the layout to disk, one request at a time. A refusal because another browser or device saved since makes
+ *  this page stale (it reloads to pick that up, as for another tab). */
+async function toDisk(json: string) {
+  if (writing) {
+    next = json;
+    return;
+  }
+  writing = true;
+  try {
+    rev = (await post('layout', { layout: json, rev })).rev;
+    if (localStorage.getItem(KEY()) === json) keepHere(json, false);
+    else if (localStorage.getItem(UNSYNCED()) !== null) localStorage.setItem(UNSYNCED(), rev); // a newer save waits
     full.hidden = true;
   } catch (e) {
-    // full (or storage blocked): every later save fails too, so this stays up until one works
-    full.firstChild!.textContent =
-      (e as Error).name === 'QuotaExceededError'
-        ? 'The canvas isn’t being saved: this browser’s storage for Drawa is full (every project shares about 5 MB). Remove big snippets, scratchpads or notes to make room.'
-        : `The canvas isn’t being saved: this browser won’t let Drawa store it (${(e as Error).name}).`;
-    full.hidden = false;
+    if ((e as { status?: number }).status === 409) markStale();
+    else {
+      full.firstChild!.textContent = `The canvas isn’t being saved: ${(e as Error).message}`;
+      full.hidden = false;
+    }
+    next = undefined;
+  } finally {
+    writing = false;
   }
+  if (next === undefined) return;
+  const later = next;
+  next = undefined;
+  toDisk(later);
 }
 const full = notice('');
 full.hidden = true;
@@ -157,6 +200,7 @@ function fail(raw: string, whole = false) {
           held = true; // the page is going: don't save this one over it on the way out
           try {
             localStorage.setItem(KEY(), await f.text());
+            localStorage.setItem(UNSYNCED(), rev); // newer than the disk's: the reload loads it and saves it there
           } catch (e) {
             held = whole;
             return toast(`Couldn’t restore it: ${(e as Error).name}`);
@@ -186,17 +230,31 @@ export function each<T>(list: T[] | undefined, f: (x: T) => unknown) {
   }
 }
 
+/** The layout to load: the disk's copy, unless this browser has none there yet to move over (a layout from before
+ *  disk saving, or the server can't say) or holds a newer save the disk didn't get. Sets `written` to what the
+ *  disk holds, so the first save writes whatever differs. */
+async function saved() {
+  const here = localStorage.getItem(KEY());
+  const disk = await api<{ layout: string | null; rev: string }>('layout').catch(() => null);
+  if (!disk) return here ?? '{}';
+  rev = disk.rev;
+  written = disk.layout ?? '';
+  const newerHere = here !== null && localStorage.getItem(UNSYNCED()) === disk.rev;
+  if (disk.layout === null || newerHere) return here ?? '{}';
+  if (disk.layout !== here) keepHere(disk.layout, false);
+  return disk.layout;
+}
+
 /** Load every slice that was saved, phase by phase (a slice's loader may be async: the next one waits for it). */
 export async function restore() {
   let all: Record<string, any> = {};
-  const raw = localStorage.getItem(KEY()) ?? '{}';
+  const raw = await saved();
   try {
     all = JSON.parse(raw) ?? {};
   } catch (e) {
     console.error('restoring the canvas:', e);
     fail(raw, true);
   }
-  written = raw;
   restoring = true;
   try {
     for (const [k, v] of Object.entries(all)) if (!parts.has(k)) cache.set(k, JSON.stringify(v)); // no owner here (another version's): keep it
