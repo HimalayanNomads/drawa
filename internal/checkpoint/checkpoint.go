@@ -3,7 +3,10 @@
 // are untouched); when the turn ends, again. Undoing the turn puts every file that changed between the two back as it
 // was before, unless it has changed again since (a later turn, another session, you): those are left as they are and
 // reported. It works the same for every agent, and for files an agent rewrote whole or changed from a shell command,
-// which the diffs on the page can't rebuild.
+// which the diffs on the page can't rebuild. What changed is told apart only by time, not by who changed it: an edit
+// another session or you made to the same files while the turn ran is undone with it (the page's confirm says so).
+// A file ignored before, after or now (a turn may edit .gitignore) is never touched: one side of the diff can't see it,
+// so it would read as added or deleted.
 //
 // ponytail: snapshots live in memory (a server restart forgets them) and as loose git objects nothing refers to (git
 // gc prunes them after gc.pruneExpire, two weeks by default); ignored files aren't snapshotted, and repos in
@@ -37,10 +40,26 @@ var (
 // span is one turn's checkpoint: the messages that started it, and the project's files before and after it.
 type span struct {
 	uuids  []string
-	before string        // tree before the first message went to the agent
-	after  string        // tree when the turn ended ("" until then, or when the snapshot failed)
+	before shot          // before the first message went to the agent
+	after  shot          // when the turn ended (no tree until then, or when the snapshot failed)
 	ended  chan struct{} // closed once after is taken
 	undone bool
+}
+
+// shot is one snapshot: the tree of the files git sees, and what the ignore rules hid from it then.
+type shot struct {
+	tree    string
+	ignored []string // relative to Root; a folder ends in / and covers everything in it
+}
+
+// hides says whether p is, or is inside, one of the ignored paths.
+func (s shot) hides(p string) bool {
+	for _, i := range s.ignored {
+		if p == i || (strings.HasSuffix(i, "/") && strings.HasPrefix(p, i)) {
+			return true
+		}
+	}
+	return false
 }
 
 type card struct {
@@ -89,6 +108,40 @@ func Start(cid, uuid string) {
 	}
 }
 
+// Cancel takes back a Start whose message never reached the agent (the send failed): the message leaves the
+// checkpoint, and a checkpoint it alone opened goes, so the next message's undo doesn't reach back past it.
+func Cancel(cid, uuid string) {
+	mu.Lock()
+	c := cards[cid]
+	mu.Unlock()
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.open
+	if s == nil {
+		return
+	}
+	for i, id := range s.uuids {
+		if id == uuid {
+			s.uuids = append(s.uuids[:i], s.uuids[i+1:]...)
+			break
+		}
+	}
+	if len(s.uuids) > 0 {
+		return
+	}
+	c.open = nil
+	for i, o := range c.spans {
+		if o == s {
+			c.spans = append(c.spans[:i], c.spans[i+1:]...)
+			break
+		}
+	}
+	close(s.ended)
+}
+
 // End is called when card cid's turn ends (live.OnTurnEnd): the after-snapshot is taken in the background, so the
 // card's output isn't held up.
 func End(cid string) {
@@ -106,7 +159,7 @@ func End(cid string) {
 		return
 	}
 	go func() {
-		s.after, _ = snapshot() // a failed one leaves "": nothing to undo, which Plan reports
+		s.after, _ = snapshot() // a failed one leaves no tree: nothing to undo, which Plan reports
 		close(s.ended)
 	}()
 }
@@ -123,6 +176,8 @@ type File struct {
 	Path   string `json:"path"`   // relative to Root
 	Change string `json:"change"` // what the turn did: added, modified or deleted
 	Stale  bool   `json:"stale"`  // changed again since the turn: undo leaves it as it is
+	// ignored before, after or now: one snapshot couldn't see it, so the change may be only the ignore rules'. Left.
+	Ignored bool `json:"ignored"`
 }
 
 // find is the closed checkpoint of the turn message uuid started or joined.
@@ -151,7 +206,7 @@ func find(cid, uuid string) (*span, error) {
 		return nil, ErrBusy
 	}
 	<-found.ended // closed by End, which is running already once the span isn't open
-	if found.after == "" {
+	if found.after.tree == "" {
 		return nil, ErrNone
 	}
 	mu.Lock()
@@ -174,7 +229,7 @@ func Plan(cid, uuid string) ([]File, error) {
 }
 
 func plan(s *span) ([]File, error) {
-	changed, err := diff(s.before, s.after)
+	changed, err := diff(s.before.tree, s.after.tree)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +237,7 @@ func plan(s *span) ([]File, error) {
 	if err != nil {
 		return nil, err
 	}
-	since, err := diff(s.after, now)
+	since, err := diff(s.after.tree, now.tree)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +246,9 @@ func plan(s *span) ([]File, error) {
 		stale[f.Path] = true
 	}
 	for i := range changed {
-		changed[i].Stale = stale[changed[i].Path]
+		p := changed[i].Path
+		changed[i].Stale = stale[p]
+		changed[i].Ignored = s.before.hides(p) || s.after.hides(p) || now.hides(p)
 	}
 	return changed, nil
 }
@@ -212,7 +269,7 @@ func Undo(cid, uuid string) (restored, left []string, err error) {
 	var checkout []string
 	for _, f := range files {
 		switch {
-		case f.Stale:
+		case f.Stale, f.Ignored:
 			left = append(left, f.Path)
 		case f.Change == "added": // the turn made it: undoing takes it away
 			if err := remove(f.Path); err != nil {
@@ -225,7 +282,7 @@ func Undo(cid, uuid string) (restored, left []string, err error) {
 		}
 	}
 	if len(checkout) > 0 {
-		if err := checkoutFrom(s.before, checkout); err != nil {
+		if err := checkoutFrom(s.before.tree, checkout); err != nil {
 			return restored, append(left, checkout...), err
 		}
 		restored = append(restored, checkout...)
@@ -239,38 +296,56 @@ func Undo(cid, uuid string) (restored, left []string, err error) {
 
 /* ---------- git ---------- */
 
-// snapshot writes the project's files (tracked and untracked, not ignored) to a git tree and returns its hash. It
-// starts from a copy of the repo's own index, so only files changed since it was written are hashed again.
-func snapshot() (string, error) {
+// snapshot writes the project's files (tracked and untracked, not ignored) to a git tree, and lists what the ignore
+// rules hide (folders whole). It starts from a copy of the repo's own index, so only files changed since it was
+// written are hashed again.
+func snapshot() (shot, error) {
+	tree, ignored, err := writeTree()
+	return shot{tree, ignored}, err
+}
+
+func writeTree() (string, []string, error) {
 	dir, err := os.MkdirTemp("", "drawa-checkpoint-")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer os.RemoveAll(dir)
 	index := filepath.Join(dir, "index")
 	if ok, out := gitx.Git("rev-parse", "--git-path", "index"); !ok {
-		return "", errors.New(out)
+		return "", nil, errors.New(out)
 	} else if own, err := os.ReadFile(gitPath(out)); err == nil {
 		if err := os.WriteFile(index, own, 0o600); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		// keep the index's own time: git rehashes a file changed in the same tick as the index was written ("racily
 		// clean") only by comparing with it, and a copy dated now would hide such an edit behind its unchanged stat
 		if st, err := os.Stat(gitPath(out)); err == nil {
 			if err := os.Chtimes(index, st.ModTime(), st.ModTime()); err != nil {
-				return "", err
+				return "", nil, err
 			}
 		}
 	}
 	o := gitx.Opts{Env: []string{"GIT_INDEX_FILE=" + index}}
 	if ok, out := gitx.GitOpts(o, "-c", "advice.addEmbeddedRepo=false", "add", "-A", "--", "."); !ok {
-		return "", errors.New(out)
+		return "", nil, errors.New(out)
 	}
 	ok, out := gitx.GitOpts(o, "write-tree")
 	if !ok {
-		return "", errors.New(out)
+		return "", nil, errors.New(out)
 	}
-	return strings.TrimSpace(out), nil
+	tree := strings.TrimSpace(out)
+	// against the index just written: tracked files never count as ignored, whatever the rules say
+	ok, out = gitx.GitOpts(o, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", ".")
+	if !ok {
+		return "", nil, errors.New(out)
+	}
+	var ignored []string
+	for _, p := range strings.Split(out, "\x00") {
+		if p != "" {
+			ignored = append(ignored, p)
+		}
+	}
+	return tree, ignored, nil
 }
 
 // gitPath is a path git printed (relative to Root unless absolute).

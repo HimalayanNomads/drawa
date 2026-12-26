@@ -126,7 +126,9 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 		if id != "" {
 			checkpoint.Start(cid, id) // what the files were before this message: Rewind takes them back to it
 		}
-		err = lv.Send(content, id)
+		if err = lv.Send(content, id); err != nil && id != "" {
+			checkpoint.Cancel(cid, id) // it never reached the agent: the next message's undo mustn't start here
+		}
 
 	case "/api/unsend":
 		// take back a queued message: {cancelled: false} when the agent has read it already

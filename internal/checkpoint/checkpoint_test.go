@@ -172,3 +172,52 @@ func TestParseRaw(t *testing.T) {
 		t.Fatalf("parseRaw = %+v", got)
 	}
 }
+
+// A turn that changes the ignore rules: the files they newly hide or show are left alone, never deleted or
+// overwritten (one snapshot couldn't see them).
+func TestIgnoreRulesChanged(t *testing.T) {
+	_, write, read := project(t, "")
+	write(".gitignore", ".env\n")
+	write(".env", "SECRET=1\n")
+	turn(t, "m1", func() {
+		write(".gitignore", "untracked.txt\n") // shows .env, hides untracked.txt
+	})
+	write("untracked.txt", "edited after the turn\n")
+	files, err := Plan("card", "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]File{}
+	for _, f := range files {
+		got[f.Path] = f
+	}
+	if !got[".env"].Ignored || !got["untracked.txt"].Ignored || got[".gitignore"].Ignored {
+		t.Fatalf("plan = %+v", files)
+	}
+	restored, left, err := Undo("card", "m1")
+	if err != nil || !slices.Equal(restored, []string{".gitignore"}) || len(left) != 2 {
+		t.Fatalf("undo: %v %v %v", restored, left, err)
+	}
+	if read(".env") != "SECRET=1\n" || read("untracked.txt") != "edited after the turn\n" || read(".gitignore") != ".env\n" {
+		t.Fatalf("files: %q %q %q", read(".env"), read("untracked.txt"), read(".gitignore"))
+	}
+}
+
+// A message whose send failed takes its checkpoint back: the next message's turn starts its own.
+func TestCancel(t *testing.T) {
+	_, write, read := project(t, "")
+	Start("card", "m1")
+	Cancel("card", "m1")
+	write("edited.txt", "made by you, not a turn\n")
+	turn(t, "m2", func() { write("kept.txt", "turn\n") })
+	if _, err := Plan("card", "m1"); !errors.Is(err, ErrNone) {
+		t.Fatalf("cancelled message: %v", err)
+	}
+	restored, _, err := Undo("card", "m2")
+	if err != nil || !slices.Equal(restored, []string{"kept.txt"}) {
+		t.Fatalf("undo: %v %v", restored, err)
+	}
+	if read("edited.txt") != "made by you, not a turn\n" {
+		t.Fatalf("edited.txt = %q", read("edited.txt"))
+	}
+}

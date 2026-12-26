@@ -1,6 +1,10 @@
 // Undo a turn: the button on a message you sent puts back the project files its turn changed, from the snapshot the
 // server took before the message went to the agent (POST /api/rewind, internal/checkpoint). Files changed again since
-// (by a later turn, another session or you) are left as they are. The conversation itself stays as it was.
+// (by a later turn, another session or you) are left as they are, and so are files a change to the ignore rules hid
+// or showed. Edits made to the same files by anyone else while the turn ran can't be told apart from the turn's, so
+// they go too: the confirm says so, naming the files another open session also changed. The conversation itself
+// stays as it was.
+import { changersOf } from '../../canvas/graph/clash';
 import { who } from '../../lib/agents';
 import { post } from '../../lib/api';
 import { confirmBox, ICON, iconButton, toast } from '../../lib/dom';
@@ -10,6 +14,7 @@ interface RewindFile {
   path: string;
   change: 'added' | 'modified' | 'deleted';
   stale: boolean;
+  ignored: boolean;
 }
 
 /** Give a sent message's bubble its undo button (once; needs the uuid the message was sent with). */
@@ -37,22 +42,29 @@ async function rewind(S: Session, bubble: HTMLElement) {
   try {
     const ids = { cid: S.cid, uuid: bubble.dataset.uuid };
     const { files } = (await post('rewind', ids)) as { files: RewindFile[] };
-    const back = files.filter(f => !f.stale),
-      left = files.filter(f => f.stale);
+    const back = files.filter(f => !f.stale && !f.ignored),
+      left = files.filter(f => f.stale && !f.ignored),
+      hidden = files.filter(f => f.ignored),
+      shared = back.filter(f => changersOf(f.path).some(other => other !== S));
     if (!files.length) return toast('That message’s turn changed no files.');
-    if (!back.length) return toast('Every file that turn changed was changed again since, so it’s left as it is.');
+    if (!back.length)
+      return toast('Nothing to put back: each file that turn changed was changed again since, or is ignored by git.');
     const made = back.filter(f => f.change === 'added').length;
     const was = back.length === 1 ? 'it was' : 'they were',
       list = names(back.map(f => f.path));
     let body = `Puts back ${plural(back.length, 'file')} as ${was} before this message: ${list}.`;
     if (made) body += ` ${made === 1 ? 'One was' : `${made} were`} made in that turn and will be deleted.`;
     if (left.length) body += ` Left as they are, since they changed again after: ${names(left.map(f => f.path))}.`;
+    if (hidden.length) body += ` Left too, since the turn changed what git ignores: ${names(hidden.map(f => f.path))}.`;
+    body += ' Any edits someone else made to these files while the turn ran go too';
+    body += shared.length ? `, and another session also changed ${names(shared.map(f => f.path))}.` : '.';
     body += ` The conversation stays as it is, so tell ${who(S.backend)} if it should know.`;
     if (!(await confirmBox('Undo this turn’s file changes?', body, 'Undo changes'))) return;
     const r = (await post('rewind', { ...ids, apply: true })) as { restored: string[] | null; left: string[] | null };
     bubble.querySelector(':scope > .rewind')?.remove();
-    const kept = r.left?.length ?? 0;
-    toast(`Put back ${plural(r.restored?.length ?? 0, 'file')}.${kept ? ` Left ${kept} that changed again.` : ''}`);
+    const kept = r.left?.length ?? 0,
+      rest = kept ? ` Left ${kept} as ${kept === 1 ? 'it is' : 'they are'}.` : '';
+    toast(`Put back ${plural(r.restored?.length ?? 0, 'file')}.${rest}`);
   } catch (e) {
     toast(why(e));
   } finally {

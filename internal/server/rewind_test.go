@@ -42,7 +42,7 @@ func TestRewindRoute(t *testing.T) {
 		}
 	}
 	ids := `"cid":"` + cid + `","uuid":"` + msg + `"`
-	if code, body := call(t, srv, "POST", "/api/rewind", `{`+ids+`}`); code != 200 || !strings.Contains(body, `{"path":"a.txt","change":"modified","stale":false}`) {
+	if code, body := call(t, srv, "POST", "/api/rewind", `{`+ids+`}`); code != 200 || !strings.Contains(body, `{"path":"a.txt","change":"modified","stale":false,"ignored":false}`) {
 		t.Fatalf("plan: %d %s", code, body)
 	}
 	if b, _ := os.ReadFile(file); string(b) != "after\n" {
