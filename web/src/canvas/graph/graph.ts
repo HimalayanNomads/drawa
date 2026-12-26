@@ -10,14 +10,12 @@ import type { Session } from '../../types/session';
 import { byIds, hidden, items, liveRect, nested, onCanvas, place, rect } from '../core/items';
 import { anchor, anchored } from '../core/placement';
 import { changed, onChange, view, world } from '../core/view';
-import { forgetChanges, noteChange } from './clash';
 import {
   addRow,
   dropWindows,
   type FileInfo,
   fileInfo,
   fileList,
-  paintClash,
   paintFile,
   refreshInspector,
   sortFileRow,
@@ -192,8 +190,6 @@ export function touchedFile(S: Session, toolId: string, act: Act, path: string, 
   sortFileRow(l, row);
   paintEdge(e);
   pending.set(toolId, { edge: e, file: f, row, act });
-  // a transcript replayed on restore is history, not two agents at work right now
-  if (act !== 'read' && !S.replaying && noteChange(S, path, S.n > (S.backlog ?? -1)).length) paintClash(path);
   redraw();
   refreshInspector(path);
 }
@@ -318,9 +314,7 @@ export function dropSession(S: Session) {
     e.label.remove();
   }
   edges.delete(S);
-  const shared = forgetChanges(S);
   dropWindows(S);
-  shared.forEach(paintClash); // the files it shared with others: the ones left may no longer clash
   // (plan nodes are removed by plan.ts)
   redraw();
 }

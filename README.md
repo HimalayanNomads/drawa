@@ -159,7 +159,7 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 
 <img src="docs/readme/review-dark.png" alt="An edit to dom.ts waiting for approval, its diff shown inside the card above Deny, Always allow and Allow">
 
-- **Undo an agent's turn.** Hover a message you sent and press its undo button to put the project's files back as they were before it, even ones the agent rewrote whole or deleted. Files changed again since (by a later turn, another session or you) are left alone, and Drawa lists them first. Edits someone else made to the same files while the turn was running are undone with it, and the confirm names files another open session also changed. It works in a git repository, for messages sent since Drawa started.
+- **Undo an agent's turn.** Hover a message you sent and press its undo button to put the project's files back as they were before it, even ones the agent rewrote whole or deleted. Files changed again since (by a later turn, another session or you) are left alone, and Drawa lists them first. Edits someone else made to the same files while the turn was running are undone with it, and the confirm says so. It works in a git repository, for messages sent since Drawa started.
 - **Sub-agents in the open.** Each sub-agent gets its own window showing its work as it happens, and you can message it directly.
 - **Agents can use the canvas too.** They can read, create, edit and link canvas items through built-in tools, with changes going through the normal approval flow.
 - **A whiteboard around your code.** Sticky notes, a Markdown scratchpad, Mermaid diagrams, pictures, pinned snippets, shapes, arrows and freehand ink; Claude can draw on it too, and does so on its own when a picture explains something better than text. `@`-reference any of them in a message, or drop them on a card.
@@ -271,8 +271,6 @@ Settings that follow you to every project and browser live in `~/.drawa/config.j
 | `canvasTint` | `default` | The canvas's color: `default` (your color scheme's own), `paper` (warm), `cool` (blue-grey), `sage` (soft green) or `slate` (a step darker, so windows stand out more). Each follows light and dark mode. Also in Settings → Appearance and Ctrl+K. |
 
 Fonts and which key sends a message are kept per browser.
-
-The canvas itself is saved on disk, in `~/.drawa/canvas/` (one file per project folder), so every browser and device that opens the project gets the same canvas, and clearing a browser's data doesn't lose it. A canvas saved by an older Drawa in the browser is moved there the first time you open the project.
 
 ## Keyboard shortcuts
 
