@@ -38,10 +38,14 @@ import (
 // replies aloud the same way, with Piper as the local one. "voiceBargeIn": "on" stops a reply being read the moment
 // you start talking (best with headphones); "off" leaves that to Esc or the voice button. "readAloud": "voice" reads
 // replies in voice mode only; "always" also reads the focused card's replies after a typed message.
+// "cardContent" is where the windows and agents a session card makes open: "external"
+// onto the canvas beside the card, "inline" as tabs inside it (a card's own choice, saved with the layout, wins:
+// web/src/canvas/core/cardcontent.ts).
 var Defaults = map[string]any{"ui": "full", "theme": "system", "lightScheme": "claude-light", "darkScheme": "claude-dark", "symbols": "auto", "vim": "off", "completion": "toast", "attention": "alert",
 	"terminalFont": "", "terminalFontSize": "13", "terminalCursor": "block", "terminalShell": "", "terminalClipboard": "off",
 	"scratchpadDblclick": "edit", "sessionActivity": "show", "canvasBg": "dots", "canvasTint": "default",
-	"voiceInput": "auto", "voiceOutput": "auto", "voiceBargeIn": "on", "readAloud": "voice"}
+	"voiceInput": "auto", "voiceOutput": "auto", "voiceBargeIn": "on", "readAloud": "voice",
+	"cardContent": "external"}
 
 // checks say which values each setting may take. A scheme is only checked for shape: the page falls back to the
 // first scheme when the file names one it doesn't have, so the list of schemes lives in one place.
@@ -70,6 +74,7 @@ var checks = map[string]func(string) bool{
 	"voiceOutput":        oneOf("auto", "browser", "local"),
 	"voiceBargeIn":       oneOf("on", "off"),
 	"readAloud":          oneOf("voice", "always"),
+	"cardContent":        oneOf("external", "inline"),
 }
 
 // fontRe is a CSS font list as people write one: names, quotes and commas (nothing that could end the property).

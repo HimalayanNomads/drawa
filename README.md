@@ -273,6 +273,7 @@ Settings that follow you to every project and browser live in `~/.drawa/config.j
 | `voiceOutput` | `auto` | What reads replies aloud in voice mode: `auto` uses local Piper once it's installed, else the browser's voices; `local` or `browser` picks one. |
 | `readAloud` | `voice` | `voice` reads replies aloud in voice mode only; `always` also reads the focused card's replies after a typed message. |
 | `voiceBargeIn` | `on` | `on` stops a reply being read the moment you start talking over it (best with headphones); `off` leaves that to `Esc`. |
+| `cardContent` | `external` | Where the windows and agents a session makes open: `external` onto the canvas beside its card, `inline` as tabs inside the card (listed in its count menu, behind the chat; a plan to review shows in front). A card's right-click menu can pick its own, which wins and is saved with the layout. It only decides where new ones start: you can still pull windows in or pop them out. Also in Settings → Sessions. |
 
 Fonts, which key sends a message and the browser voice are kept per browser.
 

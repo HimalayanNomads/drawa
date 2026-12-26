@@ -6,6 +6,7 @@
 import { AttentionMode, CompletionMode } from '../types/prefs';
 import { TerminalCursor } from '../types/terminal';
 import { VoiceEngine } from '../types/voice';
+import { CardContent } from '../types/windows';
 import { api, post } from './api';
 import { toast } from './dom';
 
@@ -31,6 +32,7 @@ export interface Prefs {
   voiceOutput: VoiceEngine; // lib/speech.ts: what reads replies aloud (local Piper or the browser's)
   voiceBargeIn: 'on' | 'off'; // session/composer/voicemode.ts: talking over a reply stops it and listens
   readAloud: 'voice' | 'always'; // session/composer/readaloud.ts: replies read in voice mode, or after typed messages too
+  cardContent: CardContent; // canvas/core/cardcontent.ts: what a session card makes opens inside it or on the canvas
 }
 const DEFAULTS: Prefs = {
   ui: 'full',
@@ -54,6 +56,7 @@ const DEFAULTS: Prefs = {
   voiceOutput: VoiceEngine.Auto,
   voiceBargeIn: 'on',
   readAloud: 'voice',
+  cardContent: CardContent.External,
 };
 const KEY = 'drawa:prefs';
 /** A JSON value from localStorage, or null when it's missing or doesn't parse. */
