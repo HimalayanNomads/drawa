@@ -14,12 +14,14 @@ fi
 cd "$root/web"
 fix=""
 check=""
+# git runs from the top: in a linked worktree (and during a cherry-pick) hooks get GIT_DIR, which makes git read
+# paths from the current folder as if it were the top, so `git add src/x` from web/ used to stage a root src/x.
 for f in $files; do
-  if git diff --quiet -- "$f"; then fix="$fix $f"; else check="$check $f"; fi
+  if git -C "$root" diff --quiet -- "web/$f"; then fix="$fix $f"; else check="$check $f"; fi
 done
 if [ -n "$fix" ]; then
   "$biome" check --write --no-errors-on-unmatched $fix || { echo "pre-commit: fix the issues above, or run pnpm run fix in web/" >&2; exit 1; }
-  git add $fix
+  git -C "$root" add $(printf 'web/%s ' $fix)
 fi
 if [ -n "$check" ]; then
   "$biome" check --no-errors-on-unmatched $check || { echo "pre-commit: these files have unstaged changes, so they were checked, not fixed; run pnpm run fix in web/" >&2; exit 1; }

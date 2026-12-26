@@ -14,6 +14,7 @@ interface Run {
   box: HTMLElement;
 }
 const unsent = new WeakMap<Session, Run[]>(); // finished runs waiting to go with the next message
+const restored = new WeakMap<Session, string>();
 const SHOW = 200_000,
   SHARE = 30_000; // characters kept on screen / sent to Claude per run
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching ESC and BEL is the point (ANSI escapes)
@@ -96,17 +97,26 @@ export async function runShell(S: Session, cmd: string) {
 export function takeShell(S: Session): string {
   const runs = unsent.get(S) ?? [];
   unsent.delete(S);
+  const prior = restored.get(S) ?? '';
+  restored.delete(S);
   for (const r of runs) {
     r.box.querySelector('.sh-drop')?.remove();
     r.box.querySelector('.sh-note')!.textContent =
       `${r.code == null ? 'stopped' : `exit ${r.code}`} · sent to ${who(S.backend)}`;
   }
-  return runs
-    .map(r => {
-      const o = truncate(r.out, SHARE);
-      return `<bash-input>${r.cmd}</bash-input>\n<bash-stdout>${o}</bash-stdout><bash-stderr></bash-stderr>\n\n`;
-    })
-    .join('');
+  return (
+    prior +
+    runs
+      .map(r => {
+        const o = truncate(r.out, SHARE);
+        return `<bash-input>${r.cmd}</bash-input>\n<bash-stdout>${o}</bash-stdout><bash-stderr></bash-stderr>\n\n`;
+      })
+      .join('')
+  );
+}
+
+export function restoreShell(S: Session, output: string) {
+  if (output) restored.set(S, (restored.get(S) ?? '') + output);
 }
 
 /** A reopened session: user text that starts with shell runs shows them as blocks; returns the rest of the text. */

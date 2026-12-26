@@ -1,6 +1,7 @@
 // Claude asking you: tool permission prompts and AskUserQuestion forms, answered right in the card.
 // (Plan approval goes through the same request, but plan.ts shows it as a document on the canvas.)
 
+import { erasePreview } from '../../canvas/core/drawtools';
 import { allowed } from '../../canvas/graph/graph';
 import { plansExpired, planWithdrawn, reviewPlan } from '../../items/plan/plan';
 import { who } from '../../lib/agents';
@@ -36,12 +37,15 @@ export function approval(S: Session, m: Msg) {
   box.dataset.rid = id;
   top.append(make('span', 'need', 'Approval needed'), make('b', '', tool));
   box.append(top, make('code', '', what || tool));
+  // erasing what others drew: what would really go, not what the agent says
+  const erasing = r.tool_name === 'mcp__canvas__canvas_erase_others' ? erasePreview(input) : null;
   const caption =
-    r.description && r.description !== what
+    erasing?.text ??
+    (r.description && r.description !== what
       ? r.description
       : r.decision_reason !== 'This command requires approval'
         ? r.decision_reason
-        : '';
+        : '');
   if (caption) box.append(make('p', '', caption));
   // file changes: show exactly what would change before you allow it
   const diff =
@@ -82,7 +86,9 @@ export function approval(S: Session, m: Msg) {
   /** Add a button to the prompt's row. */
   const btn = (label: string, cls: string, fn: () => void) => row.appendChild(button(label, cls, fn));
   btn('Deny', '', () => answer(false)).title = 'Deny (Esc)';
-  if (r.permission_suggestions?.length)
+  if (erasing?.show) btn('Show', '', erasing.show).title = 'Show them on the canvas';
+  if (r.permission_suggestions?.length && !erasing)
+    // each such erase is asked about
     btn('Always allow', '', () => answer(true, true)).title = 'Allow, and don\u2019t ask again for this';
   const allow = btn('Allow', 'primary', () => answer(true));
   allow.title = 'Allow (Enter)';

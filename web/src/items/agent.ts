@@ -27,6 +27,7 @@ import { isSend } from '../lib/sendkey';
 interface Agent {
   call: string;
   S: Session;
+  sid: string | null;
   el: HTMLElement;
   log: HTMLElement;
   state: HTMLElement;
@@ -134,6 +135,7 @@ export function agentWindow(S: Session, call: string, inp: Record<string, any>, 
   const a: Agent = {
     call,
     S,
+    sid: S.sid,
     el,
     log,
     state,
@@ -152,7 +154,7 @@ export function agentWindow(S: Session, call: string, inp: Record<string, any>, 
     e.preventDefault();
     const text = ta.value.trim(),
       id = ids.get(call);
-    if (!text || !id) return;
+    if (!text || !id || (a.sid && a.sid !== S.sid)) return;
     ta.value = '';
     // the card shows a short line (relayed() reads it back from the transcript too); Claude gets the instruction
     const ok = await send(S, relayLabel(winTitle(el), text), [
@@ -293,8 +295,9 @@ export function relayed(text: string) {
 export function showAgent(call: string, show = true) {
   const a = agents.get(call);
   if (!a) return;
-  if (lazy.delete(call) && a.S.sid) {
-    api<SavedMessage[]>(`session?id=${a.S.sid}&agent=${encodeURIComponent(call)}`)
+  const sid = a.sid ?? a.S.sid;
+  if (lazy.delete(call) && sid) {
+    api<SavedMessage[]>(`session?id=${sid}&agent=${encodeURIComponent(call)}`)
       .then(msgs => {
         filling = true;
         try {

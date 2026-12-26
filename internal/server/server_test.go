@@ -85,14 +85,14 @@ func TestMcpRoundTrip(t *testing.T) {
 	var listResp map[string]any
 	json.Unmarshal(body, &listResp)
 	tools := listResp["result"].(map[string]any)["tools"].([]any)
-	found := false
+	names := map[any]bool{}
 	for _, tl := range tools {
-		if tl.(map[string]any)["name"] == "canvas_create" {
-			found = true
-		}
+		names[tl.(map[string]any)["name"]] = true
 	}
-	if !found {
-		t.Fatalf("canvas_create missing from tools/list: %s", body)
+	for _, want := range []string{"canvas_create", "canvas_draw", "canvas_redraw", "canvas_erase", "canvas_erase_others", "canvas_look"} {
+		if !names[want] {
+			t.Fatalf("%s missing from tools/list: %s", want, body)
+		}
 	}
 
 	// tools/call for canvas_list should push a canvas_call line and block until the page answers it.
@@ -177,6 +177,7 @@ func TestMcpBadRequests(t *testing.T) {
 func TestTwoCardsOneStream(t *testing.T) {
 	a := live.NewForTest("", "g1")
 	b := live.NewForTest("", "g1")
+	a.Kind, b.Kind = "claude", "codex"
 	a.Push(`{"type": "x", "i": 0}` + "\n")
 	a.Push(`{"type": "x", "i": 1}` + "\n")
 	b.Push(`{"type": "y", "i": 0}` + "\n")
@@ -248,6 +249,9 @@ func TestTwoCardsOneStream(t *testing.T) {
 	check(2, "aaaaaaaa-0000-0000-0000-000000000000", "x", 1)
 	check(3, "bbbbbbbb-0000-0000-0000-000000000000", "attach", 1)
 	check(4, "bbbbbbbb-0000-0000-0000-000000000000", "y", 1)
+	if got[0]["backend"] != "claude" || got[3]["backend"] != "codex" {
+		t.Fatalf("attach did not name its provider: %v, %v", got[0], got[3])
+	}
 	if r := a.Readers(); len(r) != 1 || r[0] != "abcd1234" {
 		t.Fatalf("readers %v, want [abcd1234]", r)
 	}

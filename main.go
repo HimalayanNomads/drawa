@@ -237,6 +237,7 @@ func restartOnChange() {
 			continue
 		}
 		fmt.Println("server changed, restarting")
+		server.StopRemoteHost()
 		live.KillAll() // exec would orphan them; the page resumes each session on its next message
 		term.CloseAll()
 		exe, err := filepath.Abs(binPath)
@@ -293,6 +294,7 @@ func portTaken(err error, url, root string) (msg string, same bool) {
 }
 
 func main() {
+	headless := slices.Contains(os.Args[1:], "--headless")
 	if slices.Contains(os.Args[1:], "--version") {
 		fmt.Println("drawa", config.Version)
 		return
@@ -352,6 +354,7 @@ func main() {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		<-sig
+		server.StopRemoteHost()
 		live.KillAll()
 		term.CloseAll()
 		os.Exit(130)
@@ -373,7 +376,7 @@ func main() {
 	if err != nil {
 		msg, same := portTaken(err, url, config.Root)
 		fmt.Println(msg)
-		if same && os.Getenv("DRAWA_OPENED") == "" {
+		if same && !headless && os.Getenv("DRAWA_OPENED") == "" {
 			openBrowser(url)
 			return
 		}
@@ -390,7 +393,12 @@ func main() {
 	} else {
 		fmt.Println()
 	}
-	if os.Getenv("DRAWA_OPENED") == "" { // set before exec, so self-restarts don't open another tab
+	if err := server.StartRemote(); err != nil {
+		fmt.Println("Remote host:", err)
+		ln.Close()
+		os.Exit(1)
+	}
+	if !headless && os.Getenv("DRAWA_OPENED") == "" { // set before exec, so self-restarts don't open another tab
 		os.Setenv("DRAWA_OPENED", "1")
 		openBrowser(url)
 	}

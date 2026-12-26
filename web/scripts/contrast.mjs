@@ -172,6 +172,8 @@ const CANVAS_PAIRS = [
   ['bg/canvas', '--bg', '--canvas', 1.04],
   ['ink/canvas', '--ink', '--canvas', 3],
   ...['edit', 'write', 'run', 'del'].map(k => [`${k}-hue/canvas`, `--${k}-hue`, '--canvas', 2]),
+  ...['blue', 'green', 'pink'].map(k => [`pen-${k}/canvas`, `--pen-${k}`, '--canvas', 2]),
+  ['pen-gray/canvas', '--pen-gray', '--canvas', 3],
 ];
 
 let fails = 0;

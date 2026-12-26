@@ -1,5 +1,5 @@
 // The canvas's viewport: pan and zoom. Items are absolutely positioned in #world, in world coordinates; #world
-// carries the view transform. Every item carries class "item" and data-kind (session, file, run, diagram, sketch,
+// carries the view transform. Every item carries class "item" and data-kind (session, file, run, diagram,
 // plan, note, ...): that's all the canvas, the minimap and the saved layout need to know about it.
 // The items themselves are canvas/core/items.ts, dragging canvas/core/drag.ts, where new ones go canvas/core/placement.ts.
 import { $, LUCIDE, make, perFrame } from '../../lib/dom';
