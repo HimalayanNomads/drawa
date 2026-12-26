@@ -14,16 +14,23 @@ import (
 // or a tool call in the turn's message.
 type translator struct {
 	live.Turn
-	turn     string          // the turn being streamed ("" between turns)
-	thinking map[string]bool // reasoning items whose summary has a part already (a new part starts a paragraph)
-	asks     map[string]ask  // request_id -> the server request the page is asked about
-	mcp      []string        // MCP tool calls, in order: an elicitation is about the newest unfinished one
+	turn         string // the turn being streamed ("" between turns)
+	errorInfo    json.RawMessage
+	limitResetAt int64
+	thinking     map[string]bool // reasoning items whose summary has a part already (a new part starts a paragraph)
+	asks         map[string]ask  // request_id -> the server request the page is asked about
+	mcp          []string        // MCP tool calls, in order: an elicitation is about the newest unfinished one
 }
 
 type msg struct {
 	ID     json.RawMessage `json:"id"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
+}
+
+type turnError struct {
+	Message string          `json:"message"`
+	Info    json.RawMessage `json:"codexErrorInfo"`
 }
 
 func newTranslator(sid, model string) *translator {
@@ -71,6 +78,7 @@ func (t *translator) frame(raw []byte) []string {
 		// only the current turn's items are asked about or finished, so the maps don't grow with the thread
 		t.Blocks, t.Calls, t.Results, t.thinking, t.mcp = map[string]*live.Block{}, map[string]live.ToolCall{}, map[string]bool{}, map[string]bool{}, nil
 		t.turn, t.Started = p.Turn.ID, p.Turn.StartedAt*1000
+		t.errorInfo, t.limitResetAt = nil, 0
 		return []string{live.Line(live.Obj{"type", "system", "subtype", "init", "session_id", t.Sid, "model", t.Model})}
 	case "item/started", "item/completed":
 		var p struct {
@@ -118,6 +126,9 @@ func (t *translator) frame(raw []byte) []string {
 	case "account/rateLimits/updated":
 		var p limits
 		json.Unmarshal(m.Params, &p)
+		if t.Busy && p.RateLimits.RateLimitReachedType != "" {
+			t.limitResetAt = p.blockedUntil()
+		}
 		if f, w := p.windows(); f != nil || w != nil { // a credits-only update has neither: keep the rings as they are
 			return []string{live.Line(live.Obj{"type", "rate_limit_event", "rate_limit_info", map[string]any{"unifiedWindows": map[string]any{"five_hour": f, "seven_day": w}}})}
 		}
@@ -132,14 +143,14 @@ func (t *translator) frame(raw []byte) []string {
 		}
 	case "error":
 		var p struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-			WillRetry bool `json:"willRetry"`
+			Error     turnError `json:"error"`
+			TurnID    string    `json:"turnId"`
+			WillRetry bool      `json:"willRetry"`
 		}
 		json.Unmarshal(m.Params, &p)
-		if !p.WillRetry && t.Busy {
+		if !p.WillRetry && t.Busy && (p.TurnID == "" || p.TurnID == t.turn) {
 			t.ErrName, t.ErrMessage = "error", p.Error.Message
+			t.errorInfo = p.Error.Info
 		}
 	case "turn/completed":
 		return t.completed(m.Params)
@@ -153,11 +164,9 @@ func rid(id json.RawMessage) string { return "cx-" + strings.Trim(string(id), `"
 func (t *translator) completed(raw json.RawMessage) []string {
 	var p struct {
 		Turn struct {
-			Status      string  `json:"status"`
-			CompletedAt float64 `json:"completedAt"`
-			Error       *struct {
-				Message string `json:"message"`
-			} `json:"error"`
+			Status      string     `json:"status"`
+			CompletedAt float64    `json:"completedAt"`
+			Error       *turnError `json:"error"`
 		} `json:"turn"`
 	}
 	json.Unmarshal(raw, &p)
@@ -171,11 +180,23 @@ func (t *translator) completed(raw json.RawMessage) []string {
 		t.ErrName = "failed"
 		if p.Turn.Error != nil {
 			t.ErrMessage = p.Turn.Error.Message
+			if len(p.Turn.Error.Info) > 0 && string(p.Turn.Error.Info) != "null" {
+				t.errorInfo = p.Turn.Error.Info
+			}
 		}
 	}
 	t.Ended = p.Turn.CompletedAt * 1000
 	t.turn = ""
-	return t.End(func(name string) bool { return name == "interrupted" })
+	lines := t.End(func(name string) bool { return name == "interrupted" })
+	if p.Turn.Status == "failed" {
+		switch string(t.errorInfo) {
+		case `"usageLimitExceeded"`:
+			lines[len(lines)-1] = live.MarkUsageLimit(lines[len(lines)-1], t.limitResetAt)
+		case `"apiKeySpendLimitExceeded"`, `"projectSpendLimitExceeded"`, `"organizationSpendLimitExceeded"`:
+			lines[len(lines)-1] = live.MarkUsageLimit(lines[len(lines)-1], 0)
+		}
+	}
+	return lines
 }
 
 // open makes sure the turn's assistant message is streaming (Codex's turn is the page's message).

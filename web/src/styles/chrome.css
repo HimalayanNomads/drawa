@@ -16,6 +16,8 @@
 .island .btn:active{transform:none}
 /* the tool in use (Select, Hand, Draw) and an open menu or pane: an accent tint and an accent icon */
 .island .btn:is(.on,[aria-expanded=true]){background:var(--sel);color:var(--accent-text)}
+/* a picked tool also gets a thin accent ring: --sel alone barely shows on dark schemes */
+:is(.island .btn.on,#inkbar .icon.on){box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--accent) 45%,transparent)}
 /* the button's key, tucked into its bottom-right corner (Excalidraw's way): quiet until you reach for the button, and
    in the selected one's accent; only where there's a keyboard (touch screens without one skip it) */
 :is(.island .btn,#inkbar .icon)[data-key]{position:relative}
@@ -77,6 +79,12 @@
 #settings input{width:100%;height:30px;padding:0 9px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink);font:13px var(--sans);outline:none}
 #settings div>input{margin-top:6px} /* a custom font's name, under its select */
 #settings input:focus{border-color:var(--focus)}
+#settings input[role=switch]{appearance:none;justify-self:end;position:relative;width:36px;height:20px;min-height:0;padding:0;border:1px solid var(--field-edge);border-radius:999px;background:var(--bg);cursor:pointer;transition:background .15s var(--ease),border-color .15s var(--ease)}
+#settings input[role=switch]::before{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--muted);transition:transform .15s var(--ease),background .15s var(--ease)}
+#settings input[role=switch]:checked{background:var(--accent);border-color:var(--accent)}
+#settings input[role=switch]:checked::before{transform:translateX(16px);background:var(--on-accent)}
+#settings input[role=switch]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#settings input[role=switch]:disabled{opacity:.45;cursor:not-allowed}
 /* segmented choices: one hairline frame, the picked one filled */
 #settings .seg{height:30px;padding:2px;gap:2px;border:1px solid var(--field-edge);background:var(--bg)}
 #settings .seg button{min-width:0;height:100%;padding:0 6px;border:0;background:none;box-shadow:none;font-size:13px;font-weight:400;color:var(--ink-2)}
@@ -88,9 +96,11 @@
 #settings #canvas-tint+.seg button{flex:none;width:26px;height:26px;padding:3px;border-radius:var(--r-ctl);background:none}
 #settings #canvas-tint+.seg button.on{background:none;box-shadow:inset 0 0 0 2px var(--focus)}
 #settings #canvas-tint+.seg .tint-swatch{width:100%;height:100%}
+#settings section>.btn{justify-content:center;height:30px} /* Help's actions, as wide as the selects */
 #settings .preview{grid-column:1/-1;margin:0;font-size:12px;line-height:1.5;color:var(--muted)}
 #settings .preview{margin-top:-2px} /* the fonts as they look, under the Code select */
 #settings .preview code{font:11.5px var(--mono);color:var(--muted)}
+#settings:has(#set-help:not([hidden])) .saved{display:none} /* Help saves nothing */
 #settings .saved{display:flex;align-items:center;gap:6px;margin:0;padding-top:10px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted)}
 #settings .saved svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #settings :is(.saved,label small) code{font:11px var(--mono);padding:1px 4px;border-radius:var(--r-tag);background:var(--hover);color:var(--ink-2);white-space:nowrap}

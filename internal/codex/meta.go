@@ -74,9 +74,32 @@ func defaultModel() string {
 
 // limits is Codex's usage snapshot, from account/rateLimits/read and the account/rateLimits/updated it sends.
 type limits struct {
-	RateLimits struct{ Primary, Secondary *window }
+	RateLimits struct {
+		Primary, Secondary   *window
+		RateLimitReachedType string
+	}
 }
-type window struct{ UsedPercent, WindowDurationMins, ResetsAt float64 }
+type window struct {
+	UsedPercent, WindowDurationMins float64
+	ResetsAt                        int64
+}
+
+// blockedUntil uses the reported resets of exhausted windows on the rejected bucket.
+func (l limits) blockedUntil() int64 {
+	if l.RateLimits.RateLimitReachedType != "rate_limit_reached" {
+		return 0
+	}
+	var reset int64
+	for _, w := range []*window{l.RateLimits.Primary, l.RateLimits.Secondary} {
+		if w != nil && w.UsedPercent >= 100 {
+			if w.ResetsAt <= 0 {
+				return 0
+			}
+			reset = max(reset, w.ResetsAt)
+		}
+	}
+	return reset
+}
 
 // windows sorts the two into the status line's rings, in rate_limit_event's shape: a day or longer is the weekly one.
 func (l limits) windows() (five, week map[string]any) {

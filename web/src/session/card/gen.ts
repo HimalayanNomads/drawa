@@ -7,6 +7,7 @@ import { agentMeta, getPref, metaNow, noEffort, setPref, title } from '../../lib
 import { make } from '../../lib/dom';
 import { saveSoon } from '../../lib/store';
 import type { Session } from '../../types/session';
+import { refreshFallbackPicker } from './backendpicker';
 import { claudeName } from './modelname';
 import { renderCard } from './render';
 import { cards, meta } from './session';
@@ -36,7 +37,8 @@ function fillModel(S: Session, sel: HTMLSelectElement) {
       return opt;
     }),
   );
-  if (!models.some(o => o.value === S.model)) S.model = ''; // e.g. a remembered model the agent no longer offers
+  // refreshGeneration's placeholder keeps the fallback's model while its catalog loads; a loaded list without it retired it
+  if (!models.some(o => o.value === S.model)) S.model = '';
   sel.value = S.model; // the card's choice, restored or picked before the list arrived
   if (S.effortSel) fillEffort(S, S.effortSel);
 }
@@ -62,12 +64,35 @@ export function modelPicker(S: Session) {
   const sel = make('select', 'modelsel');
   sel.setAttribute('aria-label', 'Model for this session');
   sel.append(Object.assign(make('option', '', 'Default model'), { value: '' }));
+  S.modelSel = sel;
+  refreshGeneration(S);
+  sel.onchange = () => {
+    S.model = sel.value;
+    setPref(`drawa:model:${S.backend}`, S.model);
+    if (S.effortSel) fillEffort(S, S.effortSel);
+    saveSoon();
+  };
+  return sel;
+}
+
+/** Refill the existing controls after the card moves to another CLI. */
+export function refreshGeneration(S: Session) {
+  const sel = S.modelSel;
+  if (!sel) return;
+  const backend = S.backend;
+  sel.disabled = false;
+  delete sel.dataset.loading;
+  sel.removeAttribute('title');
+  sel.replaceChildren(Object.assign(make('option', '', S.model || 'Default model'), { value: S.model }));
+  sel.value = S.model;
   fillModel(S, sel);
-  if (S.backend !== 'claude' && !modelsOf(S).length) {
+  if (S.effortSel) fillEffort(S, S.effortSel);
+  if (backend !== 'claude' && !modelsOf(S).length) {
     sel.disabled = true;
     sel.dataset.loading = '';
-    sel.title = `Fetching ${title(S.backend)}'s models — this can take a few seconds the first time…`;
-    agentMeta(S.backend).then(() => {
+    sel.title = `Fetching ${title(backend)}'s models — this can take a few seconds the first time…`;
+    agentMeta(backend).then(() => {
+      if (S.backend !== backend) return;
       fillModel(S, sel);
       sel.disabled = false;
       delete sel.dataset.loading;
@@ -75,15 +100,6 @@ export function modelPicker(S: Session) {
       renderCard(S); // the picker's Default names the reported model by the list's name for it
     });
   }
-  sel.value = S.model;
-  sel.onchange = () => {
-    S.model = sel.value;
-    setPref(`drawa:model:${S.backend}`, S.model);
-    if (S.effortSel) fillEffort(S, S.effortSel);
-    saveSoon();
-  };
-  S.modelSel = sel;
-  return sel;
 }
 
 /** Claude's own model list just arrived (or changed): refill every open card's picker without losing its choice. */
@@ -91,6 +107,7 @@ export function refreshModels() {
   for (const S of cards) {
     if (S.modelSel) fillModel(S, S.modelSel);
     renderCard(S); // the picker's Default names the reported model by the list's name for it
+    refreshFallbackPicker(S);
   }
 }
 
@@ -266,10 +283,11 @@ function drawRing(
  *  already reported fresher ones. Called for a brand-new card, and again for every open card once /api/meta
  *  answers (it can take a while the first time: it spins up its own throwaway `claude` process). */
 export function seedInfo(S: Session) {
-  if (S.backend !== 'claude')
-    return void agentMeta(S.backend).then(m => {
+  const backend = S.backend;
+  if (backend !== 'claude')
+    return void agentMeta(backend).then(m => {
       // Codex's usage windows come with its model list
-      if (S.usageResetAt == null && S.weeklyResetAt == null)
+      if (S.backend === backend && S.usageResetAt == null && S.weeklyResetAt == null)
         renderInfo(
           Object.assign(S, {
             usageUtil: m.usageUtil,
@@ -314,5 +332,8 @@ export function renderInfo(S: Session) {
 
 // the countdowns go stale between turns: nudge them back into shape once a minute, for any card showing one
 setInterval(() => {
-  for (const S of cards) if (S.usageResetAt || S.weeklyResetAt) renderInfo(S);
+  for (const S of cards) {
+    if (S.usageResetAt || S.weeklyResetAt) renderInfo(S);
+    if (S.standbyUntil || S.limitedUntil) refreshFallbackPicker(S);
+  }
 }, 60_000);

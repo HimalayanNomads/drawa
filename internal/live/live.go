@@ -49,6 +49,7 @@ type Live struct {
 	effort   string          // the --effort it was started with (the CLI can't change it on a running process)
 	unread   []string        // uuids of sent messages the agent hasn't echoed back yet (queued), oldest first
 	picked   bool            // the agent echoed a message back during the current turn
+	closing  bool            // a close or handover reserved the process before another send could start
 	replaced bool            // closed to start another in its place: its exit isn't the card's (see Start)
 }
 
@@ -56,10 +57,10 @@ type ask struct{ rid, line string }
 
 var (
 	Mu       sync.Mutex
-	Registry = map[string]*Live{}         // card id (from the page) -> Live
-	starting = map[string]chan struct{}{} // cards whose process is being spawned (closed when done); under Mu
-	metaLive *Live                        // Meta()'s one-off process while it runs, so KillAll gets it too; under Mu
-	Changed  = NewBroadcaster()           // bumped whenever any card pushes a line: wakes /api/events and meta()
+	Registry = map[string]*Live{}    // card id (from the page) -> Live
+	starting = map[string]*startup{} // cards whose process is being spawned; under Mu
+	metaLive *Live                   // Meta()'s one-off process while it runs, so KillAll gets it too; under Mu
+	Changed  = NewBroadcaster()      // bumped whenever any card pushes a line: wakes /api/events and meta()
 )
 
 func randHex(n int) string {
@@ -240,6 +241,10 @@ func (l *Live) wrote(err error) error {
 // Send is a user message: a string or Claude content blocks; id is its uuid (or "").
 func (l *Live) Send(content any, id string) error {
 	l.mu.Lock()
+	if l.closing || l.replaced {
+		l.mu.Unlock()
+		return ErrBackendConflict
+	}
 	l.inflight++
 	l.busy = true
 	if len(l.asks) == 0 {
@@ -351,6 +356,23 @@ func (l *Live) otherEffort(effort string) bool {
 		return false
 	}
 	return !l.working()
+}
+
+// Reserve the old backend before dropping the registry lock, so a Send holding that pointer cannot start work.
+func (l *Live) reserveHandover() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closing || !l.exited && (l.working() || l.inflight > 0 || len(l.unread) > 0 || len(l.calls) > 0) {
+		return false
+	}
+	l.closing = true
+	return true
+}
+
+func (l *Live) cancelHandover() {
+	l.mu.Lock()
+	l.closing = false
+	l.mu.Unlock()
 }
 
 // replace closes it quietly, to start another in its place.

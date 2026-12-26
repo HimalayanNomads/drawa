@@ -32,7 +32,15 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 		return
 	}
 	var lv *live.Live
+	var content any
+	var id string
 	if r.URL.Path == "/api/send" {
+		release := beginLocalSend(cid)
+		if release == nil {
+			sendJSON(w, map[string]any{"error": "This card has a run on the host"}, http.StatusConflict)
+			return
+		}
+		defer release()
 		sid, model, effort := str(body["sid"]), str(body["model"]), str(body["effort"])
 		if (sid != "" && !kind.SidOK(sid)) || (model != "" && !modelRe.MatchString(model)) || !effortOK(kindName, effort) {
 			http.Error(w, "", 400)
@@ -41,16 +49,60 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 		if effort != "" && kindName != "" && kindName != live.Default && !live.Accepts(kindName, model, effort) {
 			effort = "" // a level the picked model doesn't take: its own default rather than an error
 		}
+		switch p := body["p"].(type) {
+		case string:
+			content = p
+		case []any:
+			content = p
+		default:
+			http.Error(w, "", 400)
+			return
+		}
+		id = str(body["uuid"])
+		if id != "" && !config.UUIDRe.MatchString(id) {
+			http.Error(w, "", 400)
+			return
+		}
+		if kind.TextOnly && uploads.HasDocument(content) {
+			name := kind.Title
+			if name == "" {
+				name = kindName
+			}
+			sendJSON(w, map[string]any{"error": fmt.Sprintf("%s takes text only; PDFs can't be attached", name)}, 400)
+			return
+		}
+		if err := uploads.ValidateContent(content); err != nil {
+			sendJSON(w, map[string]any{"error": err.Error()}, 400)
+			return
+		}
 		var err error
-		if lv, err = live.Start(cid, kindName, sid, str(body["mode"]), model, effort); err != nil {
+		if lv, err = live.Start(cid, kindName, sid, str(body["mode"]), model, effort, truthy(body["handover"])); err != nil {
+			if errors.Is(err, live.ErrBackendConflict) {
+				sendJSON(w, map[string]any{"error": err.Error()}, http.StatusConflict)
+				return
+			}
 			sendJSON(w, map[string]any{"error": startError(kind, err)}, 500)
 			return
 		}
+	} else if r.URL.Path == "/api/close" {
+		var err error
+		if lv, err = live.TakeForClose(cid, kindName); err != nil {
+			sendJSON(w, map[string]any{"error": err.Error()}, http.StatusConflict)
+			return
+		}
 	} else {
+		if r.URL.Path == "/api/interrupt" {
+			if cancelled, alive := live.CancelStart(cid, kindName); cancelled {
+				sendJSON(w, map[string]any{"ok": true, "live": alive}, http.StatusOK)
+				return
+			}
+		}
 		live.Mu.Lock()
 		lv = live.Registry[cid]
-		if r.URL.Path == "/api/close" && lv != nil {
-			delete(live.Registry, cid)
+		if lv != nil && kindName != "" && lv.Kind != kindName {
+			live.Mu.Unlock()
+			sendJSON(w, map[string]any{"error": live.ErrBackendConflict.Error()}, http.StatusConflict)
+			return
 		}
 		live.Mu.Unlock()
 	}
@@ -69,33 +121,6 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 		if model != "" && model != lv.GetModel() {
 			lv.ChangeModel(model)
 			lv.SetModel(model)
-		}
-		var content any
-		switch p := body["p"].(type) {
-		case string:
-			content = p
-		case []any:
-			content = p
-		default:
-			http.Error(w, "", 400)
-			return
-		}
-		id := str(body["uuid"])
-		if id != "" && !config.UUIDRe.MatchString(id) {
-			http.Error(w, "", 400)
-			return
-		}
-		if kind.TextOnly && uploads.HasDocument(content) {
-			name := kind.Title
-			if name == "" {
-				name = kindName
-			}
-			sendJSON(w, map[string]any{"error": fmt.Sprintf("%s takes text only; PDFs can't be attached", name)}, 400)
-			return
-		}
-		if err = uploads.ValidateContent(content); err != nil {
-			sendJSON(w, map[string]any{"error": err.Error()}, 400)
-			return
 		}
 		err = lv.Send(content, id)
 
@@ -183,6 +208,10 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 		}
 	}
 	if err != nil {
+		if errors.Is(err, live.ErrBackendConflict) {
+			sendJSON(w, map[string]any{"error": err.Error()}, http.StatusConflict)
+			return
+		}
 		var refused *live.Refused
 		if errors.As(err, &refused) {
 			sendJSON(w, map[string]any{"error": refused.Error()}, 500)

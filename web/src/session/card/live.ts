@@ -1,25 +1,44 @@
 // biome-ignore-all assist/source/organizeImports: import order here is evaluation order, which sets registration order (see CLAUDE.md)
 // The live connection to a card's Claude process: send messages, and read its output stream (re-attaching
 // after network drops or a reload) until the process exits.
-import { make, uuid, iconButton, ICON, toast } from '../../lib/dom';
+import { make, uuid, iconButton, ICON, toast, button } from '../../lib/dom';
 import { post } from '../../lib/api';
 import { requestEnded } from '../../canvas/graph/graph';
 import { toContent, type Ref } from '../../canvas/core/refs';
 import { cards } from './session';
 import { appendToLog, renderCard } from './render';
 import { promptBubble, bubbleText } from './turns';
-import type { Session } from '../../types/session';
+import { type Session, SessionStopReason } from '../../types/session';
 import { refChip, putBack } from '../composer/composer';
 import { handleMessage, type Msg } from '../stream/stream';
 import { thumbnail, imageBlock, type Pasted } from '../composer/images';
-import { askPermission } from './notify';
+import { askPermission, notify } from './notify';
 import { canvasCall } from '../../canvas/core/tools';
-import { takeShell } from '../composer/shell';
+import { restoreShell, takeShell } from '../composer/shell';
 import { agentsStopped } from '../../items/agent';
 import { expireAsks } from '../stream/asks';
 import { reload } from './history';
 import { canUnsend, who } from '../../lib/agents';
 import { onOwner, ownsServer } from '../../lib/tabs';
+import { addHandoverContext, canSendWithFallback, handoverAfterLimit } from './handover';
+import { save } from '../../lib/store';
+import { canSendLocally } from './remote';
+
+interface RoutedPrompt {
+  id: string;
+  prompt: string;
+  content: string | object[];
+  shell: string;
+  refs: Ref[];
+  images: Pasted[];
+  bubble: HTMLElement;
+  ranTools: boolean;
+  acknowledged: Promise<unknown>;
+  retried: boolean;
+}
+
+const routedPrompts = new WeakMap<Session, RoutedPrompt>();
+const rebuilding = new WeakMap<Session, Promise<void>>();
 
 /** Send a message (text, or content blocks like images with a short label for the bubble). Resolves to whether
  *  the server took it. */
@@ -29,7 +48,9 @@ export async function send(
   content?: object[],
   refs: Ref[] = [],
   images: Pasted[] = [],
+  prepared?: Pick<RoutedPrompt, 'content' | 'shell'>,
 ): Promise<boolean> {
+  if (!canSendLocally(S) || !canSendWithFallback(S)) return false;
   askPermission(); // first message: a good moment to ask (it's a user action) whether you want notifications
   S.log.querySelector('.empty')?.remove();
   const bubble = appendToLog(S, promptBubble(prompt, 'queued')),
@@ -50,34 +71,54 @@ export async function send(
   const waits = S.pending > 0; // behind a running turn; otherwise Claude starts on it at once, with nothing to take back
   S.pending++;
   renderCard(S);
+  let shell = prepared?.shell ?? '';
   try {
-    let p: string | object[] = content ?? (await toContent(prompt, refs));
-    const shell = takeShell(S); // shell runs since the last message go first, like the terminal's bash mode
-    if (shell) p = typeof p === 'string' ? shell + p : [{ type: 'text', text: shell }, ...p];
-    if (images.length) p = [...(typeof p === 'string' ? [{ type: 'text', text: p }] : p), ...images.map(imageBlock)];
+    let p: string | object[] = prepared?.content ?? content ?? (await toContent(prompt, refs));
     if (!bubble.isConnected) return false; // the card was cleared (/clear) while this was being prepared
+    if (prepared === undefined) {
+      shell = takeShell(S); // shell runs since the last message go first, like the terminal's bash mode
+      if (shell) p = typeof p === 'string' ? shell + p : [{ type: 'text', text: shell }, ...p];
+      if (images.length) p = [...(typeof p === 'string' ? [{ type: 'text', text: p }] : p), ...images.map(imageBlock)];
+    }
     bubble.dataset.state = 'sending';
-    await post('send', {
+    const acknowledged = post('send', {
       cid: S.cid,
       sid: S.sid,
-      p,
+      p: addHandoverContext(S, p, id),
       mode: S.mode,
       model: S.model,
       effort: S.effort,
       backend: S.backend,
+      handover: S.switching,
       uuid: id,
     });
+    if (S.fallback)
+      routedPrompts.set(S, {
+        id,
+        prompt,
+        content: p,
+        shell,
+        refs,
+        images,
+        bubble,
+        ranTools: false,
+        acknowledged,
+        retried: prepared !== undefined,
+      });
+    await acknowledged;
     delete bubble.dataset.state;
     attach(S);
     if (waits && canUnsend(S.backend)) takeBackButtons(S, bubble);
     return true;
   } catch (e) {
+    if (!prepared && bubble.isConnected) restoreShell(S, shell);
     delete bubble.dataset.state;
     const i = S.queued.indexOf(bubble);
     if (i >= 0) S.queued.splice(i, 1);
     bubble.classList.replace('queued', 'failed');
-    appendToLog(S, make('div', 'err', `Could not send: ${(e as Error).message}`));
     S.pending = Math.max(0, S.pending - 1);
+    if (routedPrompts.get(S)?.id === id) routedPrompts.delete(S);
+    appendToLog(S, make('div', 'err', `Could not send: ${(e as Error).message}`));
     renderCard(S);
     return false;
   }
@@ -281,6 +322,7 @@ async function readStream(ctrl: AbortController) {
 /** One line of a card's output. `m` is undefined for a line that isn't valid JSON: it still counts. */
 function line(S: Session, m: Msg | undefined, raw: string) {
   if (m?.type === 'absent') {
+    if (S.switching) return;
     // no process: a restored agent can't be running, and a turn this page saw start never ends
     if (S.gen && !S.gone) ended(S, 'the server restarted');
     S.gone = true;
@@ -290,15 +332,31 @@ function line(S: Session, m: Msg | undefined, raw: string) {
   if (m?.type === '_gap') {
     // lines were dropped before this page read them: the next is `to`; rebuild from the transcript
     if (typeof m.to === 'number') S.n = m.to;
-    if (!S.stale) reload(S);
+    const attempt = routedPrompts.get(S);
+    if (attempt) attempt.ranTools = true; // the missing lines may include tool calls
+    if (!S.stale) {
+      const loading = reload(S);
+      rebuilding.set(S, loading);
+      void loading.finally(() => {
+        if (rebuilding.get(S) === loading) rebuilding.delete(S);
+      });
+    }
     return;
   }
   if (m?.type === 'attach') {
+    if (S.switching && m.backend !== S.backend) {
+      S.stale = m.gen;
+      return;
+    }
     S.gone = false;
     S.n = m.from;
     S.backlog = m.end;
     S.gen = m.gen; // the process these line numbers belong to
     if (S.stale && m.gen !== S.stale) S.stale = undefined;
+    if (S.switching) {
+      S.switching = false;
+      save();
+    }
     S.reader = m.reader;
     // mid-turn when this page (re)attached, e.g. after a reload: show it working (and stoppable) until the result,
     // with the messages it hasn't read yet queued behind it
@@ -314,18 +372,85 @@ function line(S: Session, m: Msg | undefined, raw: string) {
     // process ended (closed as idle, crashed, or server restarted): the next message starts a new one resuming this
     // session, and the same stream picks that one up from its first line
     ended(S, m.code ? `exit code ${m.code}` : '');
+    routedPrompts.delete(S);
     return;
   }
   // a canvas tool call for this page (older ones replayed after a reconnect name an old reader: skip them)
   if (m.type === 'canvas_call') {
+    const attempt = routedPrompts.get(S);
+    if (attempt) attempt.ranTools = true;
     if (m.to === S.reader) canvasCall(S, m as any);
     return;
   }
   try {
+    const attempt = routedPrompts.get(S);
+    if (attempt && usedTool(m)) attempt.ranTools = true;
     handleMessage(S, m);
+    if (m.type === 'result' && !m.parent_tool_use_id) {
+      if (attempt) routedPrompts.delete(S);
+      if (m.usage_limit === true && S.fallback) void quotaReached(S, m.resets_at, attempt);
+    }
   } catch (x) {
     console.error(x, raw);
   }
+}
+
+function usedTool(message: Msg) {
+  return (
+    message.type === 'control_request' ||
+    (message.type === 'stream_event' && message.event?.content_block?.type === 'tool_use') ||
+    (message.type === 'assistant' &&
+      Array.isArray(message.message?.content) &&
+      message.message.content.some((block: Msg) => block.type === 'tool_use'))
+  );
+}
+
+async function quotaReached(S: Session, resetsAt: unknown, attempt?: RoutedPrompt) {
+  const interruptedGeneration = S.gen;
+  S.transferring = true;
+  renderCard(S);
+  try {
+    await attempt?.acknowledged;
+    await rebuilding.get(S)?.catch(() => {});
+  } catch {
+    return;
+  } finally {
+    S.transferring = false;
+    renderCard(S);
+  }
+  if (!S.card.isConnected || S.stale || S.gen !== interruptedGeneration) return;
+  const switched = handoverAfterLimit(S, resetsAt, !attempt?.retried, !!attempt);
+  const done = () => S.pending || notify(S, SessionStopReason.Done);
+  if (!attempt) return done();
+  if (switched && !attempt.ranTools && attempt.bubble.isConnected) {
+    const source = S.segments?.at(-1);
+    attempt.bubble.remove();
+    void send(S, attempt.prompt, undefined, attempt.refs, attempt.images, attempt).then(ok => {
+      if (!ok) {
+        restoreShell(S, attempt.shell);
+        putBack(S, attempt.prompt, attempt.refs, attempt.images, false);
+        done();
+      } else if (source) {
+        source.retriedPromptId = attempt.id;
+        save();
+      }
+    });
+    return;
+  }
+  const note = make('p', 'note');
+  const continuation = attempt.ranTools
+    ? `Inspect the current work before continuing. Some tools may already have run. Continue this task:\n\n${attempt.prompt}`
+    : attempt.prompt;
+  note.append(
+    attempt.ranTools ? 'The previous turn may have changed the project. ' : 'Your prompt is available to retry. ',
+    button('Restore prompt to draft', '', () => {
+      restoreShell(S, attempt.shell);
+      putBack(S, continuation, attempt.refs, attempt.images);
+      note.remove();
+    }),
+  );
+  appendToLog(S, note);
+  done();
 }
 
 /** The card's process is gone: nothing it was doing will finish, and nothing it asked can be answered. Messages it

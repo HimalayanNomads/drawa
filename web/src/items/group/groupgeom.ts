@@ -88,19 +88,22 @@ export interface Frame {
 }
 /** Push groups apart. Locked groups never move; the groups in `first` (just moved, grown or made) move only off a
  *  locked one; any other group they overlap slides the shortest way out (right, left, down or up), then pushes
- *  whatever it overlaps in turn. Returns each pushed group's total offset. ponytail: greedy and capped at 200
+ *  whatever it overlaps in turn; it goes another way when the shortest would put it on a drawing (`ink`: the room
+ *  those take, asked for only if something is pushed) and that other way wouldn't. Returns each pushed group's total offset. ponytail: greedy and capped at 200
  *  pushes, so a very crowded canvas can keep one overlap until the next move settles it; a real packing pass would
  *  fix that if it shows up. */
 export function settle(
   frames: Frame[],
   first: string[],
   locked: string[] = [],
+  ink: () => Rect[] = () => [],
   gap = GAP,
 ): Map<string, { dx: number; dy: number }> {
   const at = new Map(frames.map(f => [f.id, { ...f.r }]));
   /** How readily a group moves aside: locked never, just moved before the rest. */
   // who yields to whom: 0 locked, 1 just moved, 2 the rest (a pushed group pushes the rest too)
   const rank = (id: string) => (locked.includes(id) ? 0 : first.includes(id) ? 1 : 2);
+  let drawn: Rect[] | undefined;
   const queue = [...locked, ...first].filter(id => at.has(id));
   const out = new Map<string, { dx: number; dy: number }>();
   for (let n = 0; queue.length && n < 200; n++) {
@@ -113,15 +116,16 @@ export function settle(
         left = b.x + b.w + gap - a.x,
         down = a.y + a.h + gap - b.y,
         up = b.y + b.h + gap - a.y;
-      const m = Math.min(right, left, down, up);
-      const d =
-        m === right
-          ? { dx: right, dy: 0 }
-          : m === left
-            ? { dx: -left, dy: 0 }
-            : m === down
-              ? { dx: 0, dy: down }
-              : { dx: 0, dy: -up };
+      const ways = [
+        { dx: right, dy: 0 },
+        { dx: -left, dy: 0 },
+        { dx: 0, dy: down },
+        { dx: 0, dy: -up },
+      ].sort((one, other) => Math.abs(one.dx + one.dy) - Math.abs(other.dx + other.dy));
+      drawn ??= ink();
+      const clear = (way: { dx: number; dy: number }) =>
+        !drawn!.some(r => overlap({ ...b, x: b.x + way.dx, y: b.y + way.dy }, r, 0));
+      const d = ways.find(clear) ?? ways[0];
       b.x += d.dx;
       b.y += d.dy;
       const o = out.get(id) ?? { dx: 0, dy: 0 };
