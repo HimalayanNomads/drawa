@@ -30,7 +30,7 @@ import { clearSession } from '../card/session';
 import { SessionStopReason, type Session, type ToolRow, type Block } from '../../types/session';
 import { approval, withdrawAsk } from './asks';
 import { thumbnail } from '../composer/images';
-import { notify } from '../card/notify';
+import { notify, watching } from '../card/notify';
 import { replayShell } from '../composer/shell';
 import { setMode, modeRefused } from '../card/mode';
 import { TASK_TOOLS, taskCall, taskResult } from './tasks';
@@ -534,7 +534,7 @@ export function handleMessage(S: Session, m: Msg) {
     }
     const turns = m.num_turns ?? 0;
     S.cost += m.total_cost_usd ?? 0;
-    S.done = !m.is_error;
+    S.done = !m.is_error && !watching(S);
     const foot = appendToLog(
       S,
       make('p', 'foot', `${((m.duration_ms ?? 0) / 1000).toFixed(1)}s · ${turns} turn${turns === 1 ? '' : 's'}`),

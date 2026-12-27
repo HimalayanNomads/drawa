@@ -34,6 +34,8 @@ type SavedCard = Rect &
     model?: string;
     effort?: string;
     backend?: string;
+    state?: string;
+    at?: number; // when it got into that state
   }; // no backend: claude
 persist(
   'cards',
@@ -54,6 +56,8 @@ persist(
           standbyUntil: S.standbyUntil,
           limitedUntil: S.limitedUntil,
           switching: S.switching,
+          state: S.card.dataset.state,
+          at: Number(S.card.dataset.at) || undefined,
           ...savedRect(S.card),
         }),
       ),
@@ -82,6 +86,7 @@ persist(
           setModel(S, c.model ?? all.model ?? '');
           setEffort(S, c.effort ?? '');
           setRouting(S, c);
+          setState(S, c);
           if (S.segments?.length) await restoreSegments(S);
           renderCard(S);
           continue;
@@ -96,6 +101,8 @@ persist(
           setModel(S, c.model ?? all.model ?? '');
           setEffort(S, c.effort ?? '');
           setRouting(S, c);
+          setState(S, c);
+          renderCard(S);
         }
       } catch (e) {
         bad ??= e;
@@ -110,6 +117,12 @@ persist(
 );
 persist('focus', () => cur?.cid ?? undefined);
 
+/** Finished and not looked at yet, and since when: a reload keeps both. */
+function setState(S: Session, saved: SavedCard) {
+  S.done = saved.state === 'done';
+  S.savedState = saved.state;
+  if (saved.at) S.card.dataset.at = String(saved.at);
+}
 function setRouting(S: Session, routing: Routing) {
   Object.assign(S, {
     fallback: routing.fallback,

@@ -2,19 +2,32 @@
 // or its agents work, like the terminal); output streams in continuously (stream.ts). Every tool call also lands on
 // the graph. This module owns the card itself: creating, focusing, closing, and its header / status.
 // Its types are types.ts, drawing it render.ts, how the canvas saves and references it saved.ts.
+import { swallowNext } from '../../canvas/core/drag';
 import { bringToFront, items, onCanvas, type Rect } from '../../canvas/core/items';
 import { W } from '../../canvas/core/placegeom';
 import { centerOn, spotAt, spotBeside } from '../../canvas/core/placement';
 import { viewCenter } from '../../canvas/core/view';
-import { expand, makeWindow } from '../../canvas/core/window';
-import { moveAllOut } from '../../canvas/core/windows';
-import { dropSession, redraw } from '../../canvas/graph/graph';
+import { expand, makeWindow, toggleCollapse } from '../../canvas/core/window';
+import { moveAllOut, reveal } from '../../canvas/core/windows';
+import { bringBack, dropSession, redraw } from '../../canvas/graph/graph';
 import { clearInk } from '../../canvas/ink/stroke';
 import { dropAgents } from '../../items/agent';
 import { dropPlans } from '../../items/plan/plan';
 import { lastAgent, type Model, modesOf, who } from '../../lib/agents';
 import { post } from '../../lib/api';
-import { confirmBox, copyButton, EDITABLE, ICON, iconButton, make, perFrame, ping, project, uuid } from '../../lib/dom';
+import {
+  confirmBox,
+  copyButton,
+  EDITABLE,
+  ICON,
+  iconButton,
+  make,
+  perFrame,
+  ping,
+  project,
+  toast,
+  uuid,
+} from '../../lib/dom';
 import { onSendKey } from '../../lib/sendkey';
 import { save, saveSoon } from '../../lib/store';
 import { composer } from '../composer/composer';
@@ -29,6 +42,7 @@ import { unwatchTurns, watchTurns } from './turns';
 import { windowCount } from './wincount';
 import './saved'; // the cards' saved-layout slices, and what makes them removable and referable
 import type { Session } from '../../types/session';
+import { lookedAt } from './notify';
 
 export const cards: Session[] = [];
 export let cur: Session | undefined; // the focused card
@@ -112,7 +126,7 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
     actions: [sidBtn, close],
   });
   head.prepend(make('span', 'dot'));
-  title.after(windowCount(card), make('span', 'm')); // its windows and agents, opening Windows & Agents
+  title.after(make('span', 'held'), windowCount(card), make('span', 'm')); // its windows and agents, opening the Sessions list
   const log = make('div', 'log');
   log.setAttribute('role', 'log'); // a screen reader reads out what's added; aria-busy (renderCard) holds a streaming reply until it's whole
   log.setAttribute('aria-label', 'Conversation');
@@ -202,8 +216,32 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
     renderCard(S);
     saveSoon();
   });
-  card.addEventListener('pointerdown', () => focus(S), true);
-  card.addEventListener('focusin', () => focus(S));
+  const looked = () => {
+    focus(S);
+    look(S);
+  };
+  card.addEventListener('pointerdown', looked, true);
+  card.addEventListener('focusin', looked);
+  card.addEventListener('reveal', looked);
+  // put away, the whole chip brings it back (a drag's closing click is swallowed in canvas/core/drag.ts)
+  head.addEventListener('click', e => {
+    if (!card.classList.contains('min') || e.shiftKey || e.ctrlKey || e.metaKey || title.isContentEditable) return;
+    if ((e.target as Element).closest('button')) return;
+    swallowNext('dblclick', 400); // a double-click's second half would fold or rename it
+    toggleCollapse(card);
+  });
+  head.addEventListener('pointerenter', () => {
+    if (card.classList.contains('min')) title.title = 'Click to bring it back, with its windows';
+  });
+  card.addEventListener('collapse', e => {
+    if (e.target !== card) return; // a window inside it
+    // put away is dealt with, but undoing that hasn't looked at it
+    const min = (e as CustomEvent<boolean>).detail,
+      done = !min && !!S.foldedDone;
+    S.foldedDone = min && S.done;
+    if (min || done) S.done = done;
+    renderCard(S);
+  });
   // a waiting permission prompt answers to Enter / Esc from the card, but never from a control of the card's own:
   // Enter on Stop or a dropdown must not allow a command, Esc in the message box only leaves it
   card.addEventListener(
@@ -245,9 +283,28 @@ export function cycleCards(step: 1 | -1) {
   const S = cards[(cards.indexOf(cur!) + step + cards.length) % cards.length] ?? cards[0];
   expand(S.card);
   focus(S);
+  look(S);
   if (onCanvas(S.card)) centerOn(S.card);
   else S.card.scrollIntoView({ block: 'nearest' }); // pinned to the sidebar
   ping(S.card);
+}
+
+/** Alt+J: the next session waiting on you, wherever it is (put away, in a collapsed group). */
+export function nextWaiting() {
+  const from = cards.indexOf(cur!) + 1,
+    S = [...cards.slice(from), ...cards.slice(0, from)].find(s => s.asks.size);
+  if (!S) return toast('No session needs you.');
+  (document.activeElement as HTMLElement | null)?.blur(); // else you'd still be typing in the one you left
+  reveal(S.card);
+}
+
+/** You've looked at this card: a finished one isn't news any more. */
+function look(S: Session) {
+  lookedAt(S);
+  S.foldedDone = false;
+  if (!S.done) return;
+  S.done = false;
+  renderCard(S);
 }
 
 /** Make a card the focused one (raised, marked, saved as the focus). */
@@ -289,6 +346,7 @@ export function closeSession(S: Session) {
   moveAllOut(S.card); // the windows inside it stay, on the canvas beside where it was
   S.images = [];
   keepImages(S); // its draft's pictures
+  bringBack(S.card); // what it made stays on the canvas
   dropSession(S);
   dropPlans(S);
   dropAgents(S);
@@ -312,6 +370,7 @@ export async function clearSession(S: Session) {
   S.log.replaceChildren(make('p', 'none', 'Clearing…')); // a send that's mid-way sees its bubble gone and stops (live.ts)
   await post('close', { cid: S.cid }).catch(() => {});
   moveAllOut(S.card); // that conversation's windows stay, on the canvas
+  bringBack(S.card);
   dropSession(S); // its Files and commands windows belonged to that conversation
   dropPlans(S);
   dropAgents(S);

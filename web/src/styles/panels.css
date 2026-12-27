@@ -24,7 +24,7 @@
 .bar.tabs>.seg+*{margin-left:auto} /* buttons sit at the strip's right end */
 
 /* history */
-#history,#files,#windows{padding:6px}
+#history,#files{padding:6px}
 .dbar{padding:4px 8px 4px 14px}
 #dtitle{flex:1;margin:0;font:600 13px var(--sans);color:var(--ink)} /* the open pane's name, plain: no tab around it */
 .drawerfind{position:sticky;top:0;z-index:var(--z-sticky);box-shadow:0 -6px 0 var(--bg),0 4px 0 var(--bg);width:100%;height:30px;margin-bottom:4px;padding:0 9px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink);font:12.5px var(--sans);outline:none;cursor:text}
@@ -175,16 +175,42 @@ body.has-full :is(#nav,#hint){display:none} /* a window in full view fills the s
 .diff .hunk .xp .icon:hover{color:var(--accent-text)}
 .diff .hunk.tail{margin-top:0;border-bottom:0;min-height:22px}
 
-/* Windows & Agents (panels/windowspane.ts): a section per card, its windows and agents as rows. The card's header
-   sticks under the filter box (30px tall plus its 4px margin) while that card's rows scroll, so you know whose they are */
-.wcard{margin-bottom:8px}
-.whead{position:sticky;top:34px;z-index:var(--z-sticky);display:flex;align-items:center;gap:2px;height:32px;padding-right:2px;border-bottom:1px solid var(--line);background:var(--bg)}
-.whead .icon{width:24px;height:24px;flex:none}
+/* Sessions (panels/windowspane.ts): under its button, a line per session with its windows and agents under it */
+#windows{z-index:var(--z-panel);top:var(--below-bar);right:12px;width:480px;max-width:calc(100vw - 24px);max-height:calc(100dvh - var(--below-bar) - 12px);overflow:auto;overscroll-behavior:contain;padding:6px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-box);outline:0}
+.whead{position:relative;display:flex;align-items:center;height:36px;padding-right:4px;border-radius:var(--r-ctl);background:var(--bg)}
+.whead:is(:hover,:focus-within){background:var(--hover)}
+.whead .icon{flex:none;width:26px;height:26px;color:var(--muted)}
+.whead .icon:is(:hover,:focus-visible){color:var(--ink)}
 #winlist svg[viewBox="0 0 24 24"]{width:15px;height:15px} /* the toolbar's 24px family, at the menus' size */
 .wfold[aria-expanded=false] svg{transform:rotate(-90deg)}
-.wname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font:600 12.5px var(--sans);color:var(--ink)}
-.wname:hover{color:var(--accent-text)}
-.wtotal{flex:none;margin:0 6px 0 4px;font:11px var(--sans);font-variant-numeric:tabular-nums;color:var(--muted)}
+.wname{display:flex;flex:1;align-items:center;gap:10px;min-width:0;height:100%;padding:0 8px 0 10px;border-radius:var(--r-ctl);text-align:left}
+.wtitle,.wleft{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wtitle{flex:0 1 auto;min-width:35%;max-width:60%;font:500 13px var(--sans);color:var(--ink)}
+.wleft{flex:1 1 0;min-width:0;font:12px var(--sans);color:var(--muted)}
+.wcard[data-group="Needs you"] .wleft{font:11.5px var(--mono)}
+.wcard[data-group="Put away"] .wtitle{color:var(--ink-2)}
+.wmark{flex:none;display:flex}
+.wmark svg{width:12px;height:12px;fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.wcard[data-group="Needs you"] .wmark svg{fill:var(--run-hue);stroke:none}
+.wcard[data-group=Working] .wmark svg{animation:spin 1.2s linear infinite}
+.wcard[data-group=Working] .wmark circle{opacity:.35}
+.wcard[data-group=Working] .wmark path{stroke:var(--accent)}
+.wcard[data-group=Done] .wmark svg{stroke:var(--add-hue)}
+.wage{flex:none;min-width:28px;margin-right:8px;text-align:right;font:11px var(--sans);font-variant-numeric:tabular-nums;color:var(--muted)}
+.wacts{display:flex}
+.waway{display:flex;align-items:center;justify-content:space-between;min-height:28px;margin-top:6px;padding:4px 8px 0 10px;border-top:1px solid var(--line);font:11.5px var(--sans);color:var(--muted)}
+.waway h3{font:inherit}
+.waway .wputall{height:24px;margin-left:auto;padding:0;border:0;background:none;font:inherit;color:var(--ink-2)}
+.waway .wputall:hover{color:var(--ink);text-decoration:underline}
+/* faded, not removed: Tab still reaches them, and a redraw can hand the focus back */
+@media (hover:hover){
+  .wacts{position:absolute;right:34px}
+  .whead:not(:hover,:focus-within) .wacts:not(:has(.wmore[aria-expanded=true])){opacity:0}
+  .whead:is(:hover,:focus-within) .wage{opacity:0}
+  .wcard:is([data-group="Needs you"],[data-group=Working]) .whead:not(:hover,:focus-within) .wput{opacity:0} /* rarely put away */
+}
+.wall{display:flex;justify-content:flex-end}
+.wbody{margin:0 4px 6px 24px}
 .wact{color:var(--muted)}
 .wact:hover{color:var(--ink)}
 .wcard h4{margin:8px 0 2px 8px;font:500 11px var(--sans);color:var(--muted)}

@@ -46,6 +46,7 @@ export const ICON = {
   collapse: icon('<path d="M6 12h12"/>'),
   reload: icon('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M18.25 3.5v4h-4"/>'),
   open: icon('<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>'),
+  more: icon('<path d="M6 12h.01M12 12h.01M18 12h.01"/>'),
   file: icon(
     '<path d="M13.5 3.5H8a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V9Z"/><path d="M13.5 3.5V7.5A1.5 1.5 0 0 0 15 9h4"/><path d="M8.5 13h7M8.5 16.5h4"/>',
   ), // open a file in its window
@@ -64,9 +65,13 @@ export const LUCIDE = {
     '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 9.25h17M3.5 14.75h17M9.25 3.5v17M14.75 3.5v17"/>',
   ),
   canvasPlain: icon('<rect x="3.5" y="3.5" width="17" height="17" rx="3"/>'),
+  archive: icon(
+    '<rect x="3.5" y="4.5" width="17" height="5" rx="1.75"/><path d="M5 9.5V17a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V9.5"/><path d="M10 13.5h4"/>',
+  ), // a box with a lid: put a session away
+  back: icon('<path d="M8.5 5L4 9.5 8.5 14"/><path d="M4 9.5h10a5.5 5.5 0 0 1 0 11h-3"/>'),
   windows: icon(
     '<path d="M8.5 6.5a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3"/><rect x="3.5" y="10" width="10.5" height="10.5" rx="3"/>',
-  ), // two windows; the toolbar's Windows & Agents adds the agent's eyes
+  ), // two windows; the toolbar's Sessions button adds the agent's eyes
   bot: icon('<rect x="4" y="8" width="16" height="12" rx="3.5"/><path d="M12 8V4.5M9 13.25v1.5M15 13.25v1.5"/>'),
   tip: icon(
     '<path d="M9.25 17v-1.4c0-1.1-.6-2-1.4-2.8a6.25 6.25 0 1 1 8.3 0c-.8.8-1.4 1.7-1.4 2.8V17Z"/><path d="M10.25 20.5h3.5"/>',

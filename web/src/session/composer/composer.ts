@@ -3,9 +3,8 @@
 // and the chips for canvas items attached to the next message (typed with @ or dropped on the box).
 import { make, ICON, ping, project, toast } from '../../lib/dom';
 import { api, post, q as enc } from '../../lib/api';
-import { centerOn } from '../../canvas/core/placement';
 import { onDrop } from '../../canvas/core/drag';
-import { onCanvas } from '../../canvas/core/items';
+import { reveal } from '../../canvas/core/windows';
 import { link, unlink, onForget } from '../../canvas/graph/graph';
 import { canvasRefs, refOf, refIcon, isPicture, type Ref } from '../../canvas/core/refs';
 import { cards, focus, meta, clearSession } from '../card/session';
@@ -426,8 +425,7 @@ export function refChip(r: Ref, remove?: () => void) {
   c.dataset.kind = r.kind;
   label.type = 'button';
   label.title = `Show on canvas: ${r.label}`;
-  label.onclick = () =>
-    !r.el.isConnected ? r.el.click() : onCanvas(r.el) ? centerOn(r.el) : r.el.scrollIntoView({ block: 'nearest' });
+  label.onclick = () => (r.el.isConnected ? reveal(r.el) : r.el.click());
   c.append(label);
   if (remove) {
     const x = make('button', 'x', '×');

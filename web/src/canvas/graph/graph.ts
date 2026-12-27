@@ -4,11 +4,24 @@
 // you open it from the file tree. The windows themselves are canvas/graph/sessionwins.ts's; this module draws the arrows.
 import { make, perFrame, ping, truncate } from '../../lib/dom';
 import { onPrefs, prefs } from '../../lib/prefs';
-import { each, persist } from '../../lib/store';
+import { each, loading, persist } from '../../lib/store';
 import type { Change } from '../../panels/diff';
 import type { Session } from '../../types/session';
-import { byIds, hidden, items, liveRect, nested, onCanvas, place, rect } from '../core/items';
-import { anchor, anchored } from '../core/placement';
+import {
+  byIds,
+  hidden,
+  items,
+  liveRect,
+  nested,
+  onCanvas,
+  overlaps,
+  place,
+  placed,
+  rect,
+  savedRect,
+  unhide,
+} from '../core/items';
+import { anchor, anchored, nearestFree } from '../core/placement';
 import { changed, onChange, view, world } from '../core/view';
 import {
   addRow,
@@ -64,8 +77,16 @@ function edge(S: Session, target: HTMLElement): Edge {
   return e;
 }
 
+const settled = new WeakSet<Edge>(); // edges that have owned their window
 /** Color an edge by the strongest thing done along it (write over edit over read) and label it with the counts. */
 function paintEdge(e: Edge) {
+  // made while its card is folded: put away with the rest. Once: one you take out after that stays out
+  if (!settled.has(e) && owned(e)) {
+    settled.add(e);
+    const { target } = e;
+    if (e.S.card.classList.contains('min') && !loading() && onCanvas(target) && !hidden(target) && !target.dataset.home)
+      putAway(e.S.card, [target]);
+  }
   const act = RANK.find(a => e.counts[a]) ?? 'read';
   e.path.setAttribute('class', `edge ${act}${e.live ? ' live' : ''}`);
   e.label.className = `elabel ${act}${e.live ? ' live' : ''}`;
@@ -352,33 +373,79 @@ export const ownerOf = (el: HTMLElement) =>
     const e = m.get(el);
     return !!e && owned(e);
   })?.[0].card;
+/** Which of a folded card's `windows` lie on something else among `on` (a group's frame is no obstacle), or on the open card. */
+function covering(card: HTMLElement, windows: HTMLElement[], on: HTMLElement[]) {
+  const others = on.filter(el => el !== card && !windows.includes(el) && !el.classList.contains('frame')).map(rect);
+  if (onCanvas(card)) others.push(savedRect(card));
+  return windows.filter(el => onCanvas(el) && others.some(other => overlaps(rect(el), other, 0)));
+}
+/** A folded card's windows: out of sight, as a collapsed group's are, and counted on its tab. */
+function putAway(card: HTMLElement, windows: HTMLElement[]) {
+  // you had these overlapping already, maybe with one put away before them: they come back exactly so (a reload has it saved)
+  if (!loading()) for (const el of covering(card, windows, items().filter(onCanvas))) el.dataset.over = '1';
+  for (const el of windows) {
+    el.dataset.hiddenIn = card.dataset.id!;
+    el.inert = true;
+  }
+  countHeld();
+}
+/** How many windows each folded card holds, on its tab. */
+function countHeld() {
+  const counts = new Map<string, number>();
+  for (const el of items())
+    if (el.dataset.hiddenIn) counts.set(el.dataset.hiddenIn, (counts.get(el.dataset.hiddenIn) ?? 0) + 1);
+  for (const card of items('session')) {
+    if (!card.classList.contains('min')) continue;
+    const held = card.querySelector<HTMLElement>(':scope > .win-h .held'),
+      count = counts.get(card.dataset.id!) ?? 0,
+      text = count ? `${count} item${count === 1 ? '' : 's'}` : '';
+    if (held && held.textContent !== text) held.textContent = text;
+  }
+}
+// a window can come back to the page (Undo, an agent's row) after what hid it opened or left: nothing else would show it
+onChange(viewOnly => {
+  if (viewOnly || loading()) return;
+  const found = byIds();
+  for (const el of found.values())
+    if (el.dataset.hiddenIn && !found.get(el.dataset.hiddenIn)?.classList.contains('min')) unhide(el);
+  countHeld();
+});
+/** They come back where they were; one whose place was taken meanwhile goes to the nearest free spot. */
+export function bringBack(card: HTMLElement) {
+  const windows = items().filter(el => el.dataset.hiddenIn === card.dataset.id),
+    taken = covering(card, windows, placed()).filter(el => !el.dataset.over);
+  // the others first, so the moved ones keep clear of them too
+  for (const el of [...windows.filter(el => !taken.includes(el)), ...taken]) {
+    if (taken.includes(el)) {
+      const free = nearestFree(rect(el));
+      place(el, free.x, free.y);
+    }
+    unhide(el);
+  }
+}
 /** A window's collapse button. */
 const minBtn = (el: HTMLElement) => el.querySelector<HTMLElement>(':scope > .win-h .minbtn');
 document.addEventListener('collapse', ev => {
   const S = [...edges.keys()].find(s => s.card === ev.target),
     min = (ev as CustomEvent<boolean>).detail;
+  const target = ev.target as HTMLElement;
+  if (!min && target.dataset.kind === 'session') bringBack(target); // (a group opens its own)
   if (!S) return;
-  // collapse what's open, and on expand reopen only those: windows you collapsed yourself stay collapsed. On the
-  // canvas they also gather as a stack of tabs under the session's tab, and go back to their places on expand
-  // (saved: see 'gathered' below). Stacked by the tab's height: no layout reads in the loop.
-  const a = rect(S.card),
-    step = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tab-h')) || 34) + 6;
-  let y = a.y + a.h + 10;
+  // its windows are put away with it, still where they were, and come back on expand (saved: see 'gathered' below)
+  if (min)
+    putAway(
+      S.card,
+      [...edges.get(S)!.values()]
+        .filter(e => owned(e) && onCanvas(e.target) && !e.target.classList.contains('full'))
+        .map(e => e.target)
+        // (in a collapsed group with its card: held by the card from now on)
+        .filter(el => !hidden(el) || (!el.hidden && el.dataset.hiddenIn === S.card.dataset.hiddenIn)),
+    );
+  // a layout saved when they gathered as a stack of tabs under the card instead: back to their places
   for (const e of edges.get(S)!.values()) {
     const t = e.target;
     if (!owned(e) || t.classList.contains('full') || hidden(t) || nested(t)) continue; // (a collapsed group's, or a tab in the card)
-    if (min) {
-      if (!t.classList.contains('min')) {
-        t.dataset.folded = '1';
-        minBtn(t)?.click();
-      }
-      if (onCanvas(t) && t.classList.contains('win') && !t.dataset.home) {
-        // already collapsed ones come along too
-        t.dataset.home = `${parseFloat(t.style.left) || 0},${parseFloat(t.style.top) || 0}`;
-        place(t, a.x + 24, y);
-        y += step;
-      }
-    } else {
+    if (!min) {
       if (t.dataset.home && onCanvas(t)) {
         const [x, hy] = t.dataset.home.split(',').map(Number);
         place(t, x, hy);
@@ -406,20 +473,31 @@ document.addEventListener('moved', ev => {
 // where gathered windows came from, and which ones the session folded, so expanding after a reload still undoes it
 persist(
   'gathered',
-  () =>
-    Object.fromEntries(
+  () => {
+    const cards = new Set(items('session').map(el => el.dataset.id));
+    return Object.fromEntries(
       items()
-        .filter(el => el.dataset.id && (el.dataset.home || el.dataset.folded))
-        .map(el => [el.dataset.id!, { home: el.dataset.home, folded: !!el.dataset.folded }]),
-    ),
-  (v: Record<string, { home?: string; folded?: boolean }>) => {
-    const found = byIds();
+        .map(el => ({ el, card: cards.has(el.dataset.hiddenIn) ? el.dataset.hiddenIn : undefined }))
+        .filter(({ el, card }) => el.dataset.id && (el.dataset.home || el.dataset.folded || card))
+        .map(({ el, card }) => [
+          el.dataset.id!,
+          { home: el.dataset.home, folded: !!el.dataset.folded, card, over: !!el.dataset.over },
+        ]),
+    );
+  },
+  (v: Record<string, { home?: string; folded?: boolean; card?: string; over?: boolean }>) => {
+    const found = byIds(),
+      away = new Map<HTMLElement, HTMLElement[]>();
     each(Object.entries(v ?? {}), ([id, g]) => {
       const el = found.get(id);
       if (!el) return;
       if (g.home) el.dataset.home = g.home;
       if (g.folded) el.dataset.folded = '1';
+      if (g.over) el.dataset.over = '1';
+      const card = g.card ? found.get(g.card) : undefined; // a card that didn't come back holds nothing
+      if (card?.classList.contains('min')) away.set(card, [...(away.get(card) ?? []), el]);
     });
+    for (const [card, windows] of away) putAway(card, windows);
     redraw();
   },
   2,

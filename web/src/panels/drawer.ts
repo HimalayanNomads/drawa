@@ -1,9 +1,8 @@
-// The drawer: one side panel showing one pane at a time (History, Files, Windows & Agents), each toggled by its keys,
-// its toolbar button or its row in the ☰ menu.
+// The drawer: one side panel showing one pane at a time (History, Files), each toggled by its keys or its
+// row in the ☰ menu.
 // Panes register with drawerPane(), so the drawer knows nothing about what they hold.
 
 import { $, spinWhile } from '../lib/dom';
-import { keysOf } from '../lib/keys';
 import type { DrawerPane, DrawerPaneSpec } from '../types/drawer';
 
 const drawer = $('#drawer'),
@@ -11,19 +10,13 @@ const drawer = $('#drawer'),
 let shownPane: DrawerPane | undefined;
 let returnFocus: HTMLElement | null = null; // what had focus before the drawer opened, given back when it closes
 
-/** Add a pane to the drawer, and put its keys in its toolbar button's tooltip as the ? sheet shows them (⌘ on a Mac, Ctrl
- *  elsewhere). */
+/** Add a pane to the drawer. */
 export function drawerPane(pane: DrawerPane, spec: DrawerPaneSpec) {
   panes.set(pane, spec);
   shownPane ??= pane;
-  if (!spec.button) return;
-  const button = $(spec.button),
-    caps = keysOf(spec.keys);
-  button.title = `${button.title} (${caps.join('+')})`;
-  button.onclick = () => toggleDrawer(pane);
 }
 
-/** Show a pane in the drawer, or close the drawer when that pane is already showing (its button toggles it).
+/** Show a pane in the drawer, or close the drawer when that pane is already showing (its keys toggle it).
  *  Opening a pane reloads it and puts you in its search box. */
 export function toggleDrawer(pane: DrawerPane) {
   const open = drawer.hidden || shownPane !== pane;
@@ -33,10 +26,7 @@ export function toggleDrawer(pane: DrawerPane) {
   drawer.hidden = !open;
   const spec = panes.get(pane)!;
   $('#dtitle').textContent = spec.title;
-  for (const [each, other] of panes) {
-    $(`#${each}`).hidden = each !== pane;
-    if (other.button) $(other.button).setAttribute('aria-expanded', String(open && each === pane));
-  }
+  for (const each of panes.keys()) $(`#${each}`).hidden = each !== pane;
   if (!open) return giveFocusBack(hadFocus);
   spec.opening?.();
   reloadPane();

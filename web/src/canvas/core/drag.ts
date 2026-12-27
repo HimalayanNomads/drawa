@@ -141,6 +141,7 @@ export function draggable(
       if (moved) {
         changed();
         el.dispatchEvent(new CustomEvent('moved', { bubbles: true }));
+        swallowNext('click', 0); // its closing click isn't one on the tab (a put-away session's opens it)
       } // e.g. taken out of a gathered pile
       else if (ev.type === 'pointerup') onClick?.(); // a cancelled touch isn't a click
     };
