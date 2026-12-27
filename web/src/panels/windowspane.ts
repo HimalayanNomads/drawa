@@ -22,6 +22,7 @@ import {
   running,
   windowsOf,
 } from '../canvas/core/windows';
+import { lane } from '../canvas/graph/graph';
 import { asOneUndoStep } from '../lib/actions';
 import { $, button, ICON, iconButton, LUCIDE, make, notice, ping } from '../lib/dom';
 import { keysOf } from '../lib/keys';
@@ -175,6 +176,8 @@ function section(card: HTMLElement, query: string) {
   const id = card.dataset.id ?? '',
     open = !!query || unfolded.has(id), // a search shows every match, folded or not
     all = windowsOf(card),
+    // what goes with it: the files and commands windows too, which the controller doesn't list
+    goes = new Set([...all, ...(folded(card) ? items().filter(el => el.dataset.hiddenIn === id) : lane(card))]).size,
     sectionEl = make('section', 'wcard'),
     head = sectionEl.appendChild(make('div', 'whead')),
     body = make('div', 'wbody'),
@@ -209,8 +212,8 @@ function section(card: HTMLElement, query: string) {
   const put = iconButton(
       folded(card) ? LUCIDE.back : LUCIDE.archive,
       folded(card)
-        ? `Bring back${all.length ? `, with its ${windowsWord(all.length)}` : ''}`
-        : `Put away: hides it${all.length ? ` and its ${windowsWord(all.length)}` : ''}, leaving a chip on the canvas`,
+        ? `Bring back${goes ? `, with its ${windowsWord(goes)}` : ''}`
+        : `Put away: hides it${goes ? ` and its ${windowsWord(goes)}` : ''}, leaving a chip on the canvas`,
       () => putAway([card]),
       'wput',
     ),

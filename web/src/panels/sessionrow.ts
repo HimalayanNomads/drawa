@@ -29,7 +29,11 @@ export function leftOff(card: HTMLElement) {
     .reverse()
     .find(row => row.matches('.md, .err, details.tool') && row.textContent?.trim());
   const said = last?.matches('.md') ? last.firstElementChild : last?.querySelector('summary');
-  return ((said ?? last)?.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  // a tool's summary is its name, argument and state side by side, with no space of their own
+  const text = said?.matches('summary')
+    ? [...said.children].map(c => c.textContent).join(' ')
+    : (said ?? last)?.textContent;
+  return (text ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
 }
 /** How long it has been so (its group says what); empty when that isn't known. */
 export const age = (card: HTMLElement) => (card.dataset.at ? span(Date.now() - Number(card.dataset.at)) : '');
