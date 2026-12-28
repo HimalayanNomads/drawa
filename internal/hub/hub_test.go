@@ -219,6 +219,24 @@ func TestOnlyNamedEnvIsSaved(t *testing.T) {
 	}
 }
 
+func TestStoppingIsQuiet(t *testing.T) {
+	c := &child{}
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := os.Stderr
+	os.Stderr = write
+	defer func() { os.Stderr = was }()
+	proxyLog{c}.Write([]byte("crash"))
+	c.ending.Store(true)
+	proxyLog{c}.Write([]byte("stopped"))
+	write.Close()
+	if got, _ := io.ReadAll(read); string(got) != "crash" {
+		t.Errorf("logged %q", got)
+	}
+}
+
 // Only the hub says a request came from another device: what a client claims is dropped.
 func TestDeviceHeader(t *testing.T) {
 	got := make(chan string, 1)

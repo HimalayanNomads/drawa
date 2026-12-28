@@ -221,6 +221,7 @@ func reply(w http.ResponseWriter, status int, body any) {
 func forward(c *child, fromDevice bool) http.Handler {
 	to := &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(c.port)}
 	return &httputil.ReverseProxy{
+		ErrorLog:      log.New(proxyLog{c}, "", log.LstdFlags),
 		FlushInterval: -1, // /api/events is a stream
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.Out.URL.Scheme, p.Out.URL.Host, p.Out.Host = to.Scheme, to.Host, to.Host
@@ -243,6 +244,17 @@ func forward(c *child, fromDevice bool) http.Handler {
 			unavailable(w, "This workspace's server isn't answering.")
 		},
 	}
+}
+
+// proxyLog drops the proxy's complaint about a stream cut off because we stopped its child (closing a workspace,
+// sleeping, shutting down). Anything else still reaches the terminal.
+type proxyLog struct{ c *child }
+
+func (l proxyLog) Write(p []byte) (int, error) {
+	if l.c.ending.Load() {
+		return len(p), nil
+	}
+	return os.Stderr.Write(p)
 }
 
 // shared serves what every workspace shares. The two update calls that touch running agents are the hub's to do.

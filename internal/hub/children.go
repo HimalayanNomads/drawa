@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -27,7 +28,8 @@ type child struct {
 	ready   chan struct{} // closed once it answers, or failed (err says which)
 	done    chan struct{} // closed when the process is gone
 	err     error
-	closing bool // we asked it to stop: its exit isn't a crash
+	closing bool        // we asked it to stop: its exit isn't a crash
+	ending  atomic.Bool // being stopped: its cut-off streams are expected
 
 	inflight int       // requests being forwarded, an open tab's event stream included
 	used     time.Time // when the last one ended
@@ -180,6 +182,7 @@ func (h *Hub) wait(id string, c *child) {
 
 // stop ends a child, letting it close its agents and terminals first.
 func (c *child) stop() {
+	c.ending.Store(true)
 	c.cmd.Process.Signal(syscall.SIGTERM)
 	c.stdin.Close()
 	select {
