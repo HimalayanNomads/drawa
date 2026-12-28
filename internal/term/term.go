@@ -247,6 +247,13 @@ func Close(id string) error {
 	return t.master.Close()
 }
 
+// Count is how many terminals are open.
+func Count() int {
+	mu.Lock()
+	defer mu.Unlock()
+	return len(terms)
+}
+
 // CloseAll hangs up every shell and waits (up to a few seconds) for them to end, before the server exits or execs
 // itself: after an exec nothing would reap them.
 func CloseAll() {

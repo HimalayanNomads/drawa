@@ -43,6 +43,9 @@
 .brand{display:flex;align-items:center;gap:8px;flex:0 1 auto;min-width:0;overflow:hidden;padding:0 8px 0 4px}
 .logo{align-self:center;width:18px;height:18px;flex:none;background:conic-gradient(from 200deg,var(--edit-hue),var(--write-hue),var(--run-hue),var(--read-hue),var(--edit-hue));
   clip-path:polygon(0 30%,30% 30%,40% 0,100% 0,100% 100%,0 100%)} /* a tiny folder */
+/* a dot when another workspace waits on you */
+#btn-spaces{position:relative}
+#btn-spaces[data-state=asking]::before{content:'';position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--warn)}
 .brand b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:650;font-size:14px;white-space:nowrap}
 
 /* the drawing tools: an island like the toolbar's, borderless 36px buttons on one surface */

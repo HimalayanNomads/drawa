@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,7 @@ import (
 	"drawa/internal/prefs"
 	"drawa/internal/sessions"
 	"drawa/internal/symbols"
+	"drawa/internal/term"
 	"drawa/internal/update"
 	"drawa/internal/uploads"
 	"drawa/internal/webassets"
@@ -95,6 +97,10 @@ var getRoutes = map[string]routeFunc{
 	"/api/remote": remoteRoute,
 	"/api/info": func(q url.Values) (any, int, error) {
 		return map[string]any{"root": config.Root, "version": config.Version}, 200, nil
+	},
+	"/api/working": func(q url.Values) (any, int, error) {
+		processes, asks := live.Load()
+		return map[string]int{"working": live.Working(), "processes": processes, "asks": asks, "terminals": term.Count()}, 200, nil
 	},
 	"/api/version": func(q url.Values) (any, int, error) {
 		info, _ := update.Check() // offline: no newer release to offer, which is the right answer
@@ -317,20 +323,63 @@ func mapErr(err error) (int, map[string]any) {
 	return 404, map[string]any{"error": err.Error()}
 }
 
-func doGET(w http.ResponseWriter, r *http.Request) {
+// The headers between the hub (internal/hub) and its children.
+const (
+	KeyHeader    = "X-Drawa-Key"
+	RemoteHeader = "X-Drawa-Remote" // the hub saw this request come from another device
+)
+
+// Guard is every check a GET or POST passes before it is served; when it returns false it has already answered.
+// The workspace hub runs it too, before it forwards a request to a child.
+func Guard(w http.ResponseWriter, r *http.Request) bool {
 	if !config.Hosts[r.Host] { // DNS rebinding would otherwise expose your files
 		http.Error(w, "", 403)
-		return
+		return false
 	}
-	if !netAuthorized(w, r) {
+	isAPI := strings.HasPrefix(r.URL.Path, "/api/")
+	if config.Child && isAPI && subtle.ConstantTimeCompare([]byte(r.Header.Get(KeyHeader)), []byte(config.ChildKey)) != 1 {
+		http.Error(w, "", 403)
+		return false
+	}
+	switch r.Method {
+	case http.MethodGet:
+		if !netAuthorized(w, r) {
+			return false
+		}
+		// another site's <img>/<link> can still send a GET here, and some of these start git or gh
+		if isAPI && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			http.Error(w, "", 403)
+			return false
+		}
+	case http.MethodPost: // any website you visit can POST to localhost; only accept our own page (Origin)
+		origin := r.Header.Get("Origin")
+		if i := strings.Index(origin, "://"); i >= 0 {
+			origin = origin[i+3:]
+		}
+		if !config.Origins[origin] {
+			http.Error(w, "", 403)
+			return false
+		}
+		if !netAuthorized(w, r) {
+			return false
+		}
+		// a <form> that got through rendered markdown posts from our own Origin, but can only send form or text bodies
+		if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+			http.Error(w, "", http.StatusUnsupportedMediaType)
+			return false
+		}
+	default:
+		http.Error(w, "", http.StatusMethodNotAllowed)
+		return false
+	}
+	return true
+}
+
+func doGET(w http.ResponseWriter, r *http.Request) {
+	if !Guard(w, r) {
 		return
 	}
 	path := r.URL.Path
-	// another site's <img>/<link> can still send a GET here, and some of these start git or gh
-	if strings.HasPrefix(path, "/api/") && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		http.Error(w, "", 403)
-		return
-	}
 	q := r.URL.Query()
 	if path == "/api/events" {
 		streamEvents(w, r)
@@ -484,27 +533,13 @@ const uploadBody = 70 << 20
 // uploading lets one upload run at a time: each briefly holds a few times its size in memory
 var uploading = make(chan struct{}, 1)
 
-// Any website you visit can POST to localhost; only accept our own page (Origin) on our own host (DNS rebinding).
 func doPOST(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(r.URL.Path, "/")
 	if len(parts) == 4 && parts[1] == "mcp" && config.Hosts[r.Host] { // /mcp/<card>/<token>
 		handleMCP(w, r, parts[2], parts[3])
 		return
 	}
-	origin := r.Header.Get("Origin")
-	if i := strings.Index(origin, "://"); i >= 0 {
-		origin = origin[i+3:]
-	}
-	if !config.Hosts[r.Host] || !config.Origins[origin] {
-		http.Error(w, "", 403)
-		return
-	}
-	if !netAuthorized(w, r) {
-		return
-	}
-	// a <form> that got through rendered markdown posts from our own Origin, but can only send form or text bodies
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
-		http.Error(w, "", http.StatusUnsupportedMediaType)
+	if !Guard(w, r) {
 		return
 	}
 	limit := int64(maxBody)

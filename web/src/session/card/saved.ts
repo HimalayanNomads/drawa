@@ -8,7 +8,7 @@ import { removable } from '../../canvas/core/select';
 import { itemLinks, link } from '../../canvas/graph/graph';
 import { who } from '../../lib/agents';
 import { api } from '../../lib/api';
-import { each, persist } from '../../lib/store';
+import { each, persist, save } from '../../lib/store';
 import type { Session } from '../../types/session';
 import { hasDraft } from '../composer/drafts';
 import { reportOf } from '../stream/notices';
@@ -18,6 +18,7 @@ import { loadSessions, restoreSegments, resume, sessionPath } from './history';
 import { attach } from './live';
 import { setMode } from './mode';
 import { renderCard } from './render';
+import { goToSpot, type ScrollSpot, spotOf } from './scrollspot';
 import { cards, closeSession, cur, focus, newSession } from './session';
 
 /* ---------- saved with the canvas: open cards (by transcript id) and which one had focus ---------- */
@@ -34,6 +35,7 @@ type SavedCard = Rect &
     model?: string;
     effort?: string;
     backend?: string;
+    spot?: ScrollSpot; // what you were reading, when scrolled up
   }; // no backend: claude
 persist(
   'cards',
@@ -54,6 +56,7 @@ persist(
           standbyUntil: S.standbyUntil,
           limitedUntil: S.limitedUntil,
           switching: S.switching,
+          spot: S.atEnd ? undefined : S.spot,
           ...savedRect(S.card),
         }),
       ),
@@ -105,10 +108,22 @@ persist(
     const f = cards.find(S => S.cid === all.focus || S.sid === all.focus);
     if (f) focus(f);
     if (!all.view) fit(false);
+    for (const c of list) {
+      const S = c.spot && cards.find(s => (c.id ? s.sid === c.id : s.cid === c.cid));
+      if (!S) continue;
+      S.atEnd = false; // saved again even if you leave before the frame
+      S.spot = c.spot;
+      requestAnimationFrame(() => goToSpot(S, c.spot!)); // once the replay is laid out
+    }
     if (bad) throw bad;
   },
 );
 persist('focus', () => cur?.cid ?? undefined);
+// scrolling doesn't save by itself (it would re-serialize the layout on every stop): leaving the page does
+addEventListener('pagehide', () => {
+  for (const S of cards) S.spot = spotOf(S);
+  save(['cards']);
+});
 
 function setRouting(S: Session, routing: Routing) {
   Object.assign(S, {

@@ -12,6 +12,8 @@ import './lib/tooltip'; // the app's own tooltips for every title="…"
 import './lib/update'; // checks GitHub for a newer release and offers to install it
 import { api } from './lib/api';
 import { $, LUCIDE, project, typing, pressed } from './lib/dom';
+import { base } from './lib/base';
+import { openFolderDialog, startWorkspaces } from './panels/workspaces';
 import { command } from './lib/keys';
 import { showHelp, showTip } from './lib/help';
 import { persist, restore, saveSoon } from './lib/store';
@@ -111,6 +113,10 @@ menuSection(
   ],
   true,
 );
+if (base) {
+  command({ label: 'Workspaces: open, switch, close…', group: 'Workspaces', run: () => void openFolderDialog() });
+  startWorkspaces();
+}
 menuButton.onclick = () => {
   const box = menuButton.getBoundingClientRect();
   openMenu([], box.left, box.bottom + 6, [''], menuButton);

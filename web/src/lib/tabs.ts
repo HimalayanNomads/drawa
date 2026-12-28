@@ -4,6 +4,7 @@
 // switch to, or the one you send from: it holds the `drawa:events` Web Lock, and taking the lock is taking over.
 // A tab whose canvas another tab has saved over since (stale) can't take over as it is: it would save its outdated
 // copy over those changes. It reloads instead.
+import { base } from './base';
 import { button, notice } from './dom';
 
 let owner = !navigator.locks,
@@ -40,7 +41,8 @@ function claim(steal = false) {
   if (owner || (waiting && !steal)) return;
   if (!steal) waiting = true;
   navigator.locks
-    .request('drawa:events', { steal }, () => {
+    .request(`drawa:events${base}`, { steal }, () => {
+      // one owner per workspace: they share an origin
       if (!steal) waiting = false;
       if (stale)
         location.reload(); // (see the top) the reloaded page takes over again, with the saved canvas

@@ -1,5 +1,6 @@
 // Is the Go server reachable? A light ping every few seconds; when it stops answering, a notice says so and pings
 // faster until it's back, then whatever registered with onReconnect runs (re-attach streams, refresh lists).
+import { base } from './base';
 import { $, button, notice } from './dom';
 
 const box = $('#conn'),
@@ -36,7 +37,7 @@ async function ping() {
   clearTimeout(timer);
   let r: Response | undefined;
   try {
-    r = await fetch('/api/info', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
+    r = await fetch(`${base}/api/info`, { cache: 'no-store', signal: AbortSignal.timeout(3000) });
   } catch {}
   const j = await r?.json().catch(() => null);
   if (r?.status === 403 && j?.signedOut) {

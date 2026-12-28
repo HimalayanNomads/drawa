@@ -139,6 +139,14 @@ By default Drawa only answers on localhost. Pass `--net` (in any position) and, 
 
 It also prints a QR code of the Network link, so a phone can open it with its camera. The Network link lets another device on the same network — a laptop, a phone — open the same workspace. It only works with its `?token=` (a fresh one each run, checked once, then kept in a cookie and dropped from the address), and an address that guesses wrong 5 times locks out for a few minutes. See [Security](#security).
 
+## Workspaces
+
+One drawa serves many folders on one port. The first `drawa` you start stays in its terminal; a later `drawa ~/other` adds that folder to it, opens its tab and exits. Each folder has its own canvas, agents and terminals, at `/w/<id>/`, and the Workspaces button beside the project's name lists them with their state (working, needs you, asleep). Ctrl+K finds one by name or path. Picking one switches this tab to it; the others keep running. **Open or manage…** closes workspaces, reopens recent ones, and browses this machine's folders to open another, here or in a new tab (browsing and opening not from another device under `--net`). Ctrl+C in the first terminal stops them all. The open folders are remembered in `~/.drawa/workspaces.json`.
+
+To keep it running without a terminal, use `drawa start [folder]`: it returns once drawa serves and logs to `~/.drawa/hub.log`. `drawa status` lists what is open and `drawa stop` stops it, however it was started. `drawa <folder>` adds to a background drawa the same way. A folder named `start`, `stop` or `status` is opened as `./start`.
+
+`drawa --single` serves one folder on its own, as before. A workspace with no agent process, no terminal and no visit for 30 minutes stops its server until you return. A hidden tab stops reading live output until you return to it, so it shows no notifications meanwhile. Continue on a host (`DRAWA_REMOTE_*`) always runs on its own.
+
 ## Features
 
 - **Parallel sessions.** Each card is a live agent process: Claude Code, OpenCode, Codex or Antigravity, picked per session. Type any time; messages queue while the agent or its sub-agents work.
@@ -225,14 +233,14 @@ Run history and queued handoffs live under `~/.drawa/remote`. Set `DRAWA_REMOTE_
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DRAWA_PORT` | `8765` | Port to serve on. Set it to run two projects at once. |
+| `DRAWA_PORT` | `8765` | Port to serve on. Every folder you open shares it (see [Workspaces](#workspaces)). |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config directory, if you keep a separate login or set of skills for Drawa. |
 | `DRAWA_NET_TOKEN` | a fresh one per run | The `--net` token. Drawa sets it itself so the token survives its self-restarts; set it only to pick your own. |
 | `DRAWA_MAX_LIVE` | unset (no cap) | Most agent processes kept running at once, of any agent (each takes a few hundred MB). Past it, the least recently used idle session is closed; its next message resumes it. Idle sessions close after 30 minutes either way. |
 | `DRAWA_DEV` | unset | `1` trusts the Vite dev server's origin (port 5173). `pnpm run dev` sets it; see `CONTRIBUTING.md`. |
 
 ```sh
-DRAWA_PORT=8766 CLAUDE_CONFIG_DIR=$HOME/.claude-work drawa ~/other/project
+DRAWA_PORT=8766 CLAUDE_CONFIG_DIR=$HOME/.claude-work drawa --single ~/other/project
 ```
 
 ### Settings file

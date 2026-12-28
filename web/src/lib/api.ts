@@ -1,4 +1,5 @@
 // JSON endpoints served by the Go server.
+import { base } from './base';
 import { takeOver } from './tabs';
 
 export interface TreeItem {
@@ -48,13 +49,13 @@ function unreachable(e: unknown): never {
   throw e;
 }
 
-export const api = <T>(path: string): Promise<T> => fetch(`/api/${path}`).catch(unreachable).then(answer);
+export const api = <T>(path: string): Promise<T> => fetch(`${base}/api/${path}`).catch(unreachable).then(answer);
 
 /** POST JSON to the Go server; rejects with the server's error message. Sending a message takes over streaming for
  *  this tab. */
 export async function post(path: string, body: object) {
   if (path === 'send') takeOver(); // replies stream to the tab that owns this server: sending from here takes over
-  return fetch(`/api/${path}`, {
+  return fetch(`${base}/api/${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

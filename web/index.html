@@ -31,6 +31,7 @@
     <span class="logo" aria-hidden="true"></span>
     <b id="pname">Drawa</b>
   </div>
+  <button id="btn-spaces" class="btn" type="button" title="Workspaces" aria-label="Workspaces" aria-haspopup="menu" aria-expanded="false" hidden><svg viewBox="0 0 24 24"><rect x="3.5" y="8.5" width="13" height="11" rx="2.5"/><path d="M7.5 8.5V7a2.5 2.5 0 0 1 2.5-2.5h8A2.5 2.5 0 0 1 20.500 7v6a2.500 2.500 0 0 1-2.500 2.500h-1.500"/></svg></button>
 </header>
 <div id="tools" class="float island" role="toolbar" aria-label="Tools">
   <div id="modes" role="group" aria-label="Canvas mode">
@@ -199,6 +200,21 @@
     <button class="icon" data-z="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>
   </div>
   <div class="stage"><div class="content"></div></div>
+</dialog>
+<dialog id="open-folder" class="prompt" aria-labelledby="of-title">
+  <h2 id="of-title">Workspaces</h2>
+  <div class="of-recent"></div>
+  <form class="of-path">
+    <input name="path" type="text" spellcheck="false" autocomplete="off" aria-label="Folder path">
+    <button class="btn" type="submit">Go</button>
+  </form>
+  <p class="of-error" role="alert"></p>
+  <div class="of-list"></div>
+  <div class="row">
+    <button class="btn of-cancel" type="button">Cancel</button>
+    <button class="btn of-newtab" type="button">Open in new tab</button>
+    <button class="btn primary of-open" type="button">Open</button>
+  </div>
 </dialog>
 <dialog id="confirm" class="prompt" aria-labelledby="confirm-t">
   <form method="dialog">
