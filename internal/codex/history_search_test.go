@@ -3,12 +3,16 @@ package codex
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"drawa/internal/sessions"
 )
 
 func TestSearchPagesThroughThreads(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in codex is a shell script")
+	}
 	dir := t.TempDir()
 	// app-server answers thread/list a page at a time: the second page only for the first page's cursor
 	script := `#!/bin/sh

@@ -14,6 +14,7 @@ func home(t *testing.T) string {
 	t.Helper()
 	h := t.TempDir()
 	t.Setenv("HOME", h)
+	t.Setenv("USERPROFILE", h) // Windows
 	return filepath.Join(h, ".drawa", "config.json")
 }
 

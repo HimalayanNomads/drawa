@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"syscall"
 	"time"
 
 	"drawa/internal/config"
+	"drawa/internal/sysx"
 )
 
 // oneOff makes one call on a private, short-lived app-server (no thread, so it costs no tokens): the model list,
@@ -30,16 +30,16 @@ func oneOffWithin(timeout time.Duration, method string, params, out any) error {
 	cmd := exec.Command("codex", append([]string{"app-server"}, args...)...)
 	cmd.Dir = config.Root
 	// its own group, killed whole (what it started too), and no waiting on a pipe a leftover child still holds
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	group := sysx.NewGroup(cmd)
+	defer group.Release()
 	cmd.WaitDelay = 2 * time.Second
 	stdin, _ := cmd.StdinPipe()
 	stdout, _ := cmd.StdoutPipe()
-	if err := cmd.Start(); err != nil {
+	if err := group.Start(); err != nil {
 		return err
 	}
-	kill := func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	defer func() { kill(); cmd.Wait() }()
-	timer := time.AfterFunc(timeout, kill)
+	defer func() { group.Kill(); cmd.Wait() }()
+	timer := time.AfterFunc(timeout, func() { group.Kill() })
 	defer timer.Stop()
 	hello, _ := json.Marshal(map[string]any{"id": 1, "method": "initialize", "params": map[string]any{"clientInfo": map[string]any{"name": "drawa", "version": config.Version}}})
 	req, _ := json.Marshal(map[string]any{"id": 2, "method": method, "params": params})

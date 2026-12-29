@@ -12,7 +12,7 @@
     "lint": "biome check",
     "fix": "biome check --write",
     "format": "biome format --write",
-    "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true"
+    "prepare": "git config core.hooksPath .githooks || exit 0"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",

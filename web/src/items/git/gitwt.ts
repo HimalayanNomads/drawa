@@ -2,6 +2,7 @@
 
 import { changed } from '../../canvas/core/view';
 import { confirmBox, ICON, make, project, toast } from '../../lib/dom';
+import { isAbs } from '../../lib/paths';
 import { enhance } from '../../lib/select';
 import { type GitState, gitPost, type Host, picks, type RepoView, wtFolder } from './gitrepo';
 
@@ -24,7 +25,7 @@ export function picker(v: RepoView, host: Host) {
   const find = (o: HTMLOptionElement) => v.checkouts.find(c => id(c) === o.value);
   /** A checkout's absolute path. */
   // paths read from the folder holding the repo, so rows differ where they matter: drawa, drawa-wt-1, drawa/.worktrees/x
-  const abs = (d: string) => (!d ? project.root : d.startsWith('/') ? d : `${project.root}/${d}`);
+  const abs = (d: string) => (!d ? project.root : isAbs(d) ? d : `${project.root}/${d}`);
   /** A worktree's path as the dropdown shows it: relative to the folder its repo is in. */
   const shown = (p: string) => {
     const up = abs(v.repo).replace(/\/[^/]+$/, '');

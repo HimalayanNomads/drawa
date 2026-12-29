@@ -60,3 +60,33 @@ jobs:
       - run: go vet ./...
       - run: go build ./...
       - run: go test ./...
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - run: go vet ./...
+      - run: go build ./...
+      - run: go test ./...
+
+  # The real program on Windows, installed and run. No agent is signed in here, so a card talking to a real one
+  # isn't covered.
+  windows-run:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install and run it (Windows PowerShell 5.1)
+        shell: powershell
+        run: .github/scripts/windows-smoke.ps1

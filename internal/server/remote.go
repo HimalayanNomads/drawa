@@ -98,6 +98,7 @@ func StartRemote() error {
 		}
 		attachedHost.Store(worker)
 		server := &http.Server{Handler: worker, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second}
+		hostServer.Store(server)
 		go func() {
 			if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 				log.Printf("Drawa host: %v", err)
@@ -107,12 +108,23 @@ func StartRemote() error {
 	}
 	remoteClient, nativeRemoteAlerts = client, alert != nil
 	if client != nil {
-		go client.Poll(context.Background())
+		go client.Poll(remoteCtx)
 	}
 	return nil
 }
 
+// Where a restart can't replace the process (Windows), the old one stays until the new one ends: it must not hold the
+// host's port or poll for the same runs.
+var (
+	remoteCtx, stopRemote = context.WithCancel(context.Background())
+	hostServer            atomic.Pointer[http.Server]
+)
+
 func StopRemoteHost() {
+	stopRemote()
+	if server := hostServer.Load(); server != nil {
+		server.Close()
+	}
 	if worker := attachedHost.Load(); worker != nil {
 		worker.Stop()
 	}

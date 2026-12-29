@@ -3,7 +3,6 @@ package codex
 import (
 	"cmp"
 	"encoding/json"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -141,7 +140,7 @@ func (history) Load(sid, agent string) ([]map[string]any, bool) {
 	}
 	// another project's thread (the page can name any id): shown empty. Not false, which the page takes for "not
 	// written yet" and would wait on.
-	if filepath.Clean(r.Thread.Cwd) != filepath.Clean(config.Root) {
+	if !config.SamePath(r.Thread.Cwd, config.Root) {
 		return []map[string]any{}, true
 	}
 	var msgs []map[string]any

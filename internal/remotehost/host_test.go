@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -177,6 +178,9 @@ func TestHostBlocksExternalPreviewsBeforeSubmitting(t *testing.T) {
 }
 
 func TestHostUsesStructuredAgentResultAndStopsAtApproval(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in claude is a shell script")
+	}
 	root, commit := checkout(t)
 	oldRoot := config.Root
 	config.Root = root

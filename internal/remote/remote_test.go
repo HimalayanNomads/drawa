@@ -60,7 +60,9 @@ func TestBaseMissingCache(t *testing.T) {
 	}
 	// a cache folder that doesn't exist yet, behind the symlink: Linux reads XDG_CACHE_HOME, macOS $HOME/Library/Caches
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(link, "missing"))
-	t.Setenv("HOME", filepath.Join(link, "home"))
+	home := filepath.Join(link, "home")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // Windows
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		t.Fatal(err)

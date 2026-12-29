@@ -48,7 +48,7 @@ func projectSessions(count int) (out []session, ok bool) {
 		return out, false
 	}
 	for _, s := range all {
-		if s.Directory == config.Root && s.ParentID == "" && sidRe.MatchString(s.ID) {
+		if config.SamePath(s.Directory, config.Root) && s.ParentID == "" && sidRe.MatchString(s.ID) {
 			out = append(out, s)
 		}
 	}

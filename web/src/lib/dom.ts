@@ -1,5 +1,7 @@
 // Small DOM helpers and the page's fixed elements.
 
+import { relTo } from './paths';
+
 export const $ = <T extends Element = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
 /** A new element with an optional class and text. Buttons are type=button, so none submits a form by accident. */
@@ -237,7 +239,7 @@ export function button(label: string, cls: string, onClick: () => void) {
 /** The folder Claude works in, set once at boot from the server. */
 export const project = { root: '', name: '' };
 /** A path relative to the project folder (unchanged when it's outside it). */
-export const relPath = (p: string) => (p?.startsWith(`${project.root}/`) ? p.slice(project.root.length + 1) : p);
+export const relPath = (p: string) => relTo(project.root, p);
 
 /** "5m ago", "3d ago", or the date once it's two months old. `t`: unix seconds, or an ISO date ('' gives ''). */
 export const ago = (t: number | string) => {

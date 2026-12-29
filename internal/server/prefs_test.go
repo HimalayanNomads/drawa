@@ -13,6 +13,7 @@ import (
 func TestCompletionPrefsRoutes(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // Windows
 	path := filepath.Join(home, ".drawa", "config.json")
 	os.MkdirAll(filepath.Dir(path), 0o755)
 	os.WriteFile(path, []byte(`{"ui":"minimal","mine":true}`), 0o644)
@@ -63,7 +64,9 @@ func TestCompletionPrefsRoutes(t *testing.T) {
 
 // The page reads and changes ~/.drawa/config.json through /api/prefs; a change outside a setting's choices is refused.
 func TestPrefsRoutes(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // Windows
 	srv := httptest.NewServer(Handler())
 	defer srv.Close()
 	for _, c := range []struct {
@@ -85,7 +88,9 @@ func TestPrefsRoutes(t *testing.T) {
 
 // /api/symbols says whether ctags is there; with symbols turned off in your settings, lookups answer an empty list.
 func TestSymbolsRoute(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // Windows
 	srv := httptest.NewServer(Handler())
 	defer srv.Close()
 	if code, body := call(t, srv, "GET", "/api/symbols", ""); code != 200 || !strings.Contains(body, `"installed":`) {

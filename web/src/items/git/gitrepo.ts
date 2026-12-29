@@ -6,6 +6,7 @@ import { changed } from '../../canvas/core/view';
 import { blurb, chooser, installed, setWriter, who, writer } from '../../lib/agents';
 import { api, post, q } from '../../lib/api';
 import { button, confirmBox, ICON, iconButton, make, project } from '../../lib/dom';
+import { isAbs } from '../../lib/paths';
 import { diffPath, openable, openFileButton, unified } from '../../panels/diff';
 import { expandable, textOf } from '../../panels/expand';
 import { ghStrip, type Strip } from './gitgh';
@@ -284,7 +285,7 @@ function fileRow(v: RepoView, f: GitFile, isStaged: boolean, host: Host) {
   // a deleted file has nothing on disk to open; an untracked folder isn't a file. Paths are the project's: a nested
   // repo's open as they are
   // a worktree's paths are its own folder's: opened through the project's path, none when it lies outside the project
-  const proj = !v.wt ? f.path : v.dir.startsWith('/') ? '' : `${v.dir}/${f.path}`;
+  const proj = !v.wt ? f.path : isAbs(v.dir) ? '' : `${v.dir}/${f.path}`;
   const opens = !folder && word !== 'deleted' && !!proj;
   // back to HEAD (or, for a Changes row, to what's staged): only a file HEAD has, so nothing new is deleted
   const discard = 'MD'.includes(code)
@@ -525,4 +526,4 @@ async function writeMessage(v: RepoView, b: HTMLButtonElement, agent: string) {
 }
 
 /** A worktree's folder for messages: its path in the project, or the last two parts of one outside it. */
-export const wtFolder = (dir: string) => (dir.startsWith('/') ? `…/${dir.split('/').slice(-2).join('/')}` : dir);
+export const wtFolder = (dir: string) => (isAbs(dir) ? `…/${dir.split('/').slice(-2).join('/')}` : dir);

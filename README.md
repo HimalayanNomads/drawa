@@ -12,7 +12,7 @@ Run Claude Code, OpenCode, Codex and Antigravity side by side, watch every file 
 
 [![Latest release](https://img.shields.io/github/v/release/HimalayanNomads/drawa)](https://github.com/HimalayanNomads/drawa/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
-![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
+![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows%20(beta)-lightgrey)
 
 [Install](#install) · [Quick start](#quick-start) · [Features](#features) · [Shortcuts](#keyboard-shortcuts) · [Contributing](CONTRIBUTING.md)
 
@@ -44,7 +44,7 @@ Drawa runs entirely on your machine. It drives the agent CLIs you already have, 
 | `git` | Optional, 2.36 or later. Powers the Git window and file history. |
 | [`gh`](https://cli.github.com) | Optional. Powers the GitHub window. |
 | [universal-ctags](https://github.com/universal-ctags/ctags) | Optional. Code symbols: `Ctrl+K` finds functions, classes and the like by name, and clicking a name in a diff shows where it's defined. `brew install universal-ctags` on a Mac. Turn it off in Settings. |
-| OS | macOS or Linux. Windows isn't supported yet. |
+| OS | macOS, Linux, or Windows 10 and 11 (beta: no terminal windows yet, and `!` commands need [Git for Windows](https://git-scm.com/downloads/win)). |
 
 ### Choosing an agent
 
@@ -86,11 +86,19 @@ Headless `agy` cannot prompt for approval during a turn. **Ask first** (the defa
 
 ## Install
 
+macOS and Linux:
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/HimalayanNomads/drawa/main/install.sh | sh
 ```
 
-This downloads the right [release binary](https://github.com/HimalayanNomads/drawa/releases/latest) for your OS and architecture and installs it to `~/.local/bin/drawa`. You don't need Go or Node.
+Windows (beta), in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/HimalayanNomads/drawa/main/install.ps1 | iex
+```
+
+This downloads the right [release binary](https://github.com/HimalayanNomads/drawa/releases/latest) for your OS and architecture and installs it to `~/.local/bin/drawa` (`%LOCALAPPDATA%\Programs\drawa` on Windows). You don't need Go or Node.
 
 Update later with `drawa --update`. For manual downloads, custom install locations and uninstalling, see [INSTALL.md](INSTALL.md).
 

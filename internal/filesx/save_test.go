@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -19,7 +20,7 @@ func TestSave(t *testing.T) {
 	if b, _ := os.ReadFile(p); string(b) != "echo 2\n" {
 		t.Errorf("saved %q", b)
 	}
-	if info, _ := os.Stat(p); info.Mode().Perm() != 0o755 {
+	if info, _ := os.Stat(p); info.Mode().Perm() != 0o755 && runtime.GOOS != "windows" {
 		t.Errorf("mode %v, want 0755", info.Mode().Perm())
 	}
 	// the page's copy is stale: refuse rather than throw away what's on disk

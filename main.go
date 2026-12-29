@@ -41,13 +41,16 @@ import (
 	"drawa/internal/qr"
 	"drawa/internal/remote"
 	"drawa/internal/server"
+	"drawa/internal/sysx"
 	"drawa/internal/term"
 	"drawa/internal/update"
 	"drawa/internal/uploads"
 	"drawa/internal/webassets"
 )
 
-var binPath = filepath.Join(config.Repo, ".bin", "drawa-server")
+var binPath = filepath.Join(config.Repo, ".bin", binName)
+
+var binName = map[bool]string{true: "drawa-server.exe", false: "drawa-server"}[runtime.GOOS == "windows"]
 
 const banner = `
 ██████╗  ██████╗  █████╗ ██╗    ██╗ █████╗
@@ -76,10 +79,11 @@ func askTrust() bool {
 	}
 	trust := false
 	// the terminal itself, like sudo: stdin may be /dev/null or a pipe, and stdout may be redirected to a log
-	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
-		fmt.Fprint(tty, "Trust this repo's agent settings? Its hooks and plugins can run commands on your machine. [y/N] ")
-		line, _ := bufio.NewReader(tty).ReadString('\n')
-		tty.Close()
+	if in, out, err := sysx.OpenTTY(); err == nil {
+		fmt.Fprint(out, "Trust this repo's agent settings? Its hooks and plugins can run commands on your machine. [y/N] ")
+		line, _ := bufio.NewReader(in).ReadString('\n')
+		in.Close()
+		out.Close()
 		answer := strings.ToLower(strings.TrimSpace(line))
 		trust = answer == "y" || answer == "yes"
 	}
@@ -212,13 +216,14 @@ func rebuild() error {
 	if err := os.MkdirAll(filepath.Dir(binPath), 0o755); err != nil {
 		return err
 	}
-	cmd := exec.Command("go", "build", "-o", binPath, ".")
+	staged := binPath + ".new" // the running one can't be written to on Windows
+	cmd := exec.Command("go", "build", "-o", staged, ".")
 	cmd.Dir = config.Repo
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s", strings.TrimSpace(string(out)))
 	}
-	return nil
+	return sysx.Replace(staged, binPath)
 }
 
 // restartOnChange rebuilds and replaces this process (exec) whenever a source file changes. A build that fails
@@ -244,7 +249,7 @@ func restartOnChange() {
 		if err != nil {
 			continue
 		}
-		if err := syscall.Exec(exe, append([]string{exe}, os.Args[1:]...), os.Environ()); err != nil {
+		if err := sysx.Restart(exe); err != nil {
 			fmt.Println("restart failed:", err)
 		}
 	}
@@ -257,12 +262,14 @@ func openBrowser(url string) {
 		cmd = exec.Command("open", url)
 	case "linux":
 		cmd = exec.Command("xdg-open", url)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
 	default:
 		return
 	}
 	// its own session: a browser this starts would otherwise sit in the terminal's foreground group, and the
 	// Ctrl+C or hangup that stops drawa would close it too
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	sysx.Detach(cmd)
 	if cmd.Start() == nil {
 		go cmd.Wait() // reap xdg-open so it doesn't linger as a zombie
 	}
@@ -274,10 +281,14 @@ func openBrowser(url string) {
 // Not picking the next free port on our own: the canvas is saved per browser origin (host and port), so a
 // floating port would make a project's canvas seem to vanish on its next start.
 func portTaken(err error, url, root string) (msg string, same bool) {
-	if !errors.Is(err, syscall.EADDRINUSE) {
+	if !sysx.AddrInUse(err) {
 		return fmt.Sprintf("Can't listen on port %d: %v", config.Port, err), false
 	}
-	again := strings.TrimSpace(fmt.Sprintf("DRAWA_PORT=%d drawa %s", config.Port+1, strings.Join(os.Args[1:], " ")))
+	set := "DRAWA_PORT=%d drawa %s"
+	if runtime.GOOS == "windows" { // PowerShell's way
+		set = "$env:DRAWA_PORT=%d; drawa %s"
+	}
+	again := strings.TrimSpace(fmt.Sprintf(set, config.Port+1, strings.Join(os.Args[1:], " ")))
 	c := http.Client{Timeout: 2 * time.Second}
 	var info struct{ Root string }
 	if resp, err := c.Get(url + "/api/info"); err == nil {
@@ -285,7 +296,7 @@ func portTaken(err error, url, root string) (msg string, same bool) {
 		resp.Body.Close()
 	}
 	switch info.Root {
-	case root:
+	case filepath.ToSlash(root):
 		return fmt.Sprintf("Drawa is already running for %s at %s", root, url), true
 	case "":
 		return fmt.Sprintf("Port %d is taken by another program. Pick another port for drawa, e.g.:\n\n  %s", config.Port, again), false
@@ -313,6 +324,9 @@ func main() {
 		}
 		return
 	}
+	sysx.EnableColors()
+	sysx.CleanReplaced(binPath)
+	update.CleanUp()
 	fmt.Print(banner)
 	if config.Cloned { // before preflight, which needs Root to exist
 		if _, err := exec.LookPath("git"); err != nil {
@@ -338,12 +352,19 @@ func main() {
 		fmt.Println("Building the UI (first run only)...")
 		// pnpm if it's installed, else npm fetches it (pnpm 10 then switches to the version in package.json's
 		// packageManager), so Node alone is enough
-		cmd := exec.Command("sh", "-c", `if command -v pnpm >/dev/null 2>&1; then p=pnpm; else p="npx --yes pnpm@10"; fi; $p install --frozen-lockfile && $p run build`)
-		cmd.Dir = filepath.Join(config.Repo, "web")
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		if err := cmd.Run(); err != nil {
-			fmt.Println("UI build failed. Needs Node.js 20.19+ (and pnpm, or npm to fetch it).")
-			os.Exit(1)
+		pnpm := []string{"pnpm"}
+		if _, err := exec.LookPath("pnpm"); err != nil {
+			pnpm = []string{"npx", "--yes", "pnpm@10"}
+		}
+		for _, step := range [][]string{{"install", "--frozen-lockfile"}, {"run", "build"}} {
+			argv := append(slices.Clone(pnpm), step...)
+			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd.Dir = filepath.Join(config.Repo, "web")
+			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+			if err := cmd.Run(); err != nil {
+				fmt.Println("UI build failed. Needs Node.js 20.19+ (and pnpm, or npm to fetch it).")
+				os.Exit(1)
+			}
 		}
 	}
 	if _, err := prefs.Load(); err != nil { // writes ~/.drawa/config.json with the defaults on the first run
@@ -403,7 +424,11 @@ func main() {
 		openBrowser(url)
 	}
 	go versionWarnings()
-	if err := http.Serve(ln, server.Handler()); err != nil {
+	srv := &http.Server{Handler: server.Handler()}
+	sysx.FreePort = func() { srv.Close() }
+	if err := srv.Serve(ln); errors.Is(err, http.ErrServerClosed) {
+		select {} // a restart: this process ends with the new one
+	} else if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}

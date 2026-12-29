@@ -30,6 +30,7 @@ os=$(uname -s)
 case "$os" in
 	Darwin) goos=darwin ;;
 	Linux) goos=linux ;;
+	MINGW* | MSYS* | CYGWIN*) fail "Platform" "this installer is for macOS and Linux" "On Windows, run this in PowerShell: irm https://raw.githubusercontent.com/$repo/main/install.ps1 | iex" ;;
 	*) fail "Platform" "$os isn't supported" "Build from source instead: see INSTALL.md." ;;
 esac
 arch=$(uname -m)

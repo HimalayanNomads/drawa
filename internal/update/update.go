@@ -22,12 +22,12 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"drawa/internal/config"
 	"drawa/internal/live"
+	"drawa/internal/sysx"
 	"drawa/internal/term"
 )
 
@@ -42,6 +42,21 @@ var (
 
 // exe is this binary's path, read before an update replaces the file.
 var exe = executable()
+
+// CleanUp removes what an earlier update couldn't delete while it was running.
+func CleanUp() {
+	if exe != "" {
+		sysx.CleanReplaced(exe)
+	}
+}
+
+// binName is the program's name in the release archives.
+func binName() string {
+	if runtime.GOOS == "windows" {
+		return "drawa.exe"
+	}
+	return "drawa"
+}
 
 func executable() string {
 	p, err := os.Executable()
@@ -307,7 +322,7 @@ func verify(archivePath, asset, sumsPath string) error {
 	return nil
 }
 
-// extractBinary pulls the single `drawa` file out of the tar.gz, into the same temp dir as the archive.
+// extractBinary pulls the single `drawa` (or drawa.exe) file out of the tar.gz, into the same temp dir as the archive.
 func extractBinary(archivePath, dir string) (string, error) {
 	f, err := os.Open(archivePath)
 	if err != nil {
@@ -328,10 +343,10 @@ func extractBinary(archivePath, dir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if filepath.Base(hdr.Name) != "drawa" {
+		if filepath.Base(hdr.Name) != binName() {
 			continue
 		}
-		out := filepath.Join(dir, "drawa")
+		out := filepath.Join(dir, binName())
 		w, err := os.OpenFile(out, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 		if err != nil {
 			return "", err
@@ -346,7 +361,7 @@ func extractBinary(archivePath, dir string) (string, error) {
 }
 
 // replaceSelf swaps the new binary over the running one: a temp file in the same directory (same filesystem,
-// so the rename is atomic), then os.Rename, which replaces the name without writing into the running file.
+// so the rename is atomic), then sysx.Replace, which replaces the name without writing into the running file.
 func replaceSelf(newBinary string) error {
 	staged := exe + ".new"
 	if err := copyFile(newBinary, staged); err != nil {
@@ -357,7 +372,7 @@ func replaceSelf(newBinary string) error {
 		os.Remove(staged)
 		return err
 	}
-	if err := os.Rename(staged, exe); err != nil {
+	if err := sysx.Replace(staged, exe); err != nil {
 		os.Remove(staged)
 		return err
 	}
@@ -386,6 +401,6 @@ func copyFile(src, dst string) error {
 func Restart() {
 	live.KillAll()
 	term.CloseAll()
-	err := syscall.Exec(exe, append([]string{exe}, os.Args[1:]...), os.Environ())
+	err := sysx.Restart(exe)
 	fmt.Println("restart after update failed:", err)
 }

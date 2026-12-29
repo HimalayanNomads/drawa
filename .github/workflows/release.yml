@@ -1,11 +1,11 @@
 name: Release
 
-# Builds the frontend, embeds it into the Go binary (internal/webassets), cross-compiles `drawa` for macOS and
-# Linux, and publishes the results as a GitHub Release. See internal/webassets/webassets.go for why the UI has
+# Builds the frontend, embeds it into the Go binary (internal/webassets), cross-compiles `drawa` for macOS,
+# Linux and Windows, and publishes the results as a GitHub Release. See internal/webassets/webassets.go for why the UI has
 # to be embedded rather than shipped alongside the binary: config.Repo is a build-time path that only exists on
 # the machine that ran `go build`, so a binary built here can't find a sibling web/dist on someone else's box.
-# No Windows build: internal/procx/procx.go kills a subprocess's whole process group via POSIX-only syscalls
-# (Setpgid, syscall.Kill), which has no Windows equivalent without a real platform-specific implementation.
+# Windows is a .tar.gz too (Windows 10 and later have tar), so install.ps1, `drawa --update` and checksums.txt all
+# work the same way. No arm64 build: Windows on ARM runs the amd64 one.
 on:
   push:
     tags: ["v*.*.*"]
@@ -28,6 +28,9 @@ jobs:
             goarch: amd64
           - goos: linux
             goarch: arm64
+          - goos: windows
+            goarch: amd64
+            ext: .exe
     steps:
       - uses: actions/checkout@v7
 
@@ -65,10 +68,10 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           mkdir -p out
-          go build -trimpath -ldflags="-s -w -X drawa/internal/config.Version=${{ github.ref_name }}" -o out/drawa .
+          go build -trimpath -ldflags="-s -w -X drawa/internal/config.Version=${{ github.ref_name }}" -o out/drawa${{ matrix.ext }} .
 
       - name: Package
-        run: tar -czf "drawa-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz" -C out drawa
+        run: tar -czf "drawa-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz" -C out drawa${{ matrix.ext }}
 
       - uses: actions/upload-artifact@v7
         with:
@@ -86,7 +89,7 @@ jobs:
           merge-multiple: true
 
       - name: Checksums
-        run: cd artifacts && sha256sum *.tar.gz > checksums.txt # install.sh verifies downloads against this
+        run: cd artifacts && sha256sum *.tar.gz > checksums.txt # install.sh, install.ps1 and --update verify downloads against this
 
       - name: Publish release
         env:

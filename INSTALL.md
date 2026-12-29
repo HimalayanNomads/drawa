@@ -1,6 +1,6 @@
 # Installing drawa
 
-Needs [Claude Code](https://claude.com/claude-code) (`claude`) on `PATH` — `drawa` checks for it at startup and refuses to run without it. `git` and [`gh`](https://cli.github.com) are optional: without them the Git and GitHub windows don't work, but everything else does.
+Needs at least one agent CLI on `PATH`: [Claude Code](https://claude.com/claude-code) (`claude`), [OpenCode](https://opencode.ai) (`opencode`), [Codex](https://developers.openai.com/codex/cli) (`codex`) or [Antigravity](https://antigravity.google) (`agy`). Drawa checks at startup and doesn't run without one. `git` and [`gh`](https://cli.github.com) are optional: without them the Git and GitHub windows don't work, but everything else does.
 
 ## Quick install (macOS, Linux)
 
@@ -15,6 +15,24 @@ DRAWA_INSTALL_DIR=/usr/local/bin curl -fsSL https://raw.githubusercontent.com/Hi
 ```
 
 (needs `sudo sh` instead of `sh` if that directory isn't writable by your user). If the install directory isn't already on `PATH`, the script tells you the line to add to your shell's rc file.
+
+## Quick install (Windows, beta)
+
+In PowerShell, on 64-bit Windows 10 or 11:
+
+```powershell
+irm https://raw.githubusercontent.com/HimalayanNomads/drawa/main/install.ps1 | iex
+```
+
+Downloads the release build, verifies its SHA-256 checksum, installs it to `%LOCALAPPDATA%\Programs\drawa` and adds that folder to your user `PATH`. Set `$env:DRAWA_INSTALL_DIR` first to install somewhere else. It needs no administrator rights.
+
+What's different on Windows for now:
+
+- Terminal windows aren't there yet.
+- `!` commands run in the bash that comes with [Git for Windows](https://git-scm.com/downloads/win), not in PowerShell or WSL. If it's somewhere unusual, set `CLAUDE_CODE_GIT_BASH_PATH` to its `bash.exe` (Claude Code reads the same variable).
+- Stopping a session ends its agent at once, since Windows has no way to ask it to finish first.
+- An agent installed with npm needs Node.js on `PATH`. Drawa runs the program behind npm's `.cmd` file itself, and says so if it can't.
+- Windows on ARM runs the same build through emulation.
 
 ## Manual install
 
@@ -44,9 +62,15 @@ curl -fsSLO https://github.com/HimalayanNomads/drawa/releases/latest/download/dr
 tar -xzf drawa-linux-arm64.tar.gz
 ```
 
-Not sure which architecture: `uname -m` (`arm64`/`aarch64` → arm64, `x86_64` → amd64). There's no Windows build — `internal/procx/procx.go` kills a subprocess's whole process group with POSIX-only syscalls, which has no Windows equivalent yet.
+**Windows, x86_64 (PowerShell):**
+```powershell
+curl.exe -fsSLO https://github.com/HimalayanNomads/drawa/releases/latest/download/drawa-windows-amd64.tar.gz
+tar -xzf drawa-windows-amd64.tar.gz
+```
 
-Each archive extracts to a single `drawa` binary. Put it on `PATH`:
+Not sure which architecture: `uname -m` (`arm64`/`aarch64` → arm64, `x86_64` → amd64).
+
+Each archive extracts to a single `drawa` binary (`drawa.exe` on Windows: move it to a folder on your `PATH`). On macOS and Linux, put it on `PATH`:
 
 ```sh
 chmod +x drawa
@@ -80,9 +104,12 @@ Re-running the install script or repeating the manual steps works too. Either on
 rm "$(command -v drawa)"
 ```
 
+On Windows, stop drawa, then in PowerShell: `Remove-Item -Recurse "$env:LOCALAPPDATA\Programs\drawa"`. The folder's entry in your user `PATH` can stay or go.
+
 ## Troubleshooting
 
-- **`claude (the Claude Code CLI) isn't on PATH`** — install [Claude Code](https://claude.com/claude-code) first; `drawa` won't start without it.
-- **Port already in use** — another `drawa` (or something else) is on 8765. Run with `DRAWA_PORT=<port> drawa .` instead.
+- **Every agent under Prerequisites says "not found"**: install one of the agents above first; `drawa` won't start without one.
+- **Port already in use** — another `drawa` (or something else) is on 8765. Run with `DRAWA_PORT=<port> drawa .` instead (PowerShell: `$env:DRAWA_PORT=<port>; drawa .`).
 - **macOS: "drawa cannot be opened because the developer cannot be verified"** — release binaries aren't code-signed or notarized. This only happens when the file carries a quarantine flag (typically from a browser download, not `curl`). Clear it once: `xattr -d com.apple.quarantine /path/to/drawa`.
+- **Windows: "Windows protected your PC"**: release binaries aren't code-signed, so SmartScreen may ask about one downloaded in a browser. Choose **More info**, then **Run anyway**, or use the install script.
 - **`command not found: drawa` after installing** — the install directory isn't on `PATH` yet; the install script prints the export line to add, or check manually with `echo $PATH`.

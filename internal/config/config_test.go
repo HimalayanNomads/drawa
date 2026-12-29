@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -36,8 +37,11 @@ func TestInside(t *testing.T) {
 		{root, "lnk/nonexistent/deeper", false},
 		{root, "../root2/x", false}, // /root vs /root2 prefix
 		{root, "sib/x", false},
-		{"/", "etc/passwd", true},
-		{"/", "/tmp", true},
+	}
+	if runtime.GOOS != "windows" { // where / isn't a whole path
+		cases = append(cases, cases[0], cases[0])
+		cases[len(cases)-2].root, cases[len(cases)-2].rel = "/", "etc/passwd"
+		cases[len(cases)-1].root, cases[len(cases)-1].rel = "/", "/tmp"
 	}
 	for _, c := range cases {
 		Root = c.root
@@ -97,7 +101,7 @@ func TestInCache(t *testing.T) {
 		"/home/me/project":                  false,
 	}
 	for p, want := range cases {
-		if got := inCache(p, base); got != want {
+		if got := inCache(filepath.FromSlash(p), filepath.FromSlash(base)); got != want {
 			t.Errorf("inCache(%q) = %v, want %v", p, got, want)
 		}
 	}

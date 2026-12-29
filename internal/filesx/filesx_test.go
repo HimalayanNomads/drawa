@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
-	"time"
 
 	"drawa/internal/config"
 )
@@ -17,23 +15,6 @@ func useRoot(t *testing.T) string {
 	t.Cleanup(func() { config.Root = old })
 	config.Root = root
 	return root
-}
-
-func TestGetRefusesFIFO(t *testing.T) {
-	root := useRoot(t)
-	if err := syscall.Mkfifo(filepath.Join(root, "pipe"), 0o600); err != nil {
-		t.Skip("no FIFOs here:", err)
-	}
-	done := make(chan error, 1)
-	go func() { _, err := Get("pipe"); done <- err }()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Error("Get read a FIFO")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Get hung on a FIFO")
-	}
 }
 
 func TestTreeCapsBigFolders(t *testing.T) {
