@@ -42,6 +42,7 @@ export function typer(ta: HTMLTextAreaElement) {
 onConversationGone(S => {
   if (active?.S !== S) return;
   const { hearing, button } = active;
+  active.sent = true; // a hear() still waiting (a permission or language pack prompt) aborts when it returns
   active = undefined;
   hearing?.abort();
   pressed(button, false);
