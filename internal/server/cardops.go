@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"regexp"
 
+	"drawa/internal/checkpoint"
 	"drawa/internal/config"
 	"drawa/internal/live"
 	"drawa/internal/uploads"
@@ -122,7 +123,12 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 			lv.ChangeModel(model)
 			lv.SetModel(model)
 		}
-		err = lv.Send(content, id)
+		if id != "" {
+			checkpoint.Start(cid, id) // what the files were before this message: Rewind takes them back to it
+		}
+		if err = lv.Send(content, id); err != nil && id != "" {
+			checkpoint.Cancel(cid, id) // it never reached the agent: the next message's undo mustn't start here
+		}
 
 	case "/api/unsend":
 		// take back a queued message: {cancelled: false} when the agent has read it already
