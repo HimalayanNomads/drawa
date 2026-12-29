@@ -6,6 +6,7 @@ import { type LocalVoices, VoiceEngine, type VoiceState } from '../types/voice';
 import { api } from './api';
 import { toast } from './dom';
 import { prefs } from './prefs';
+import { sentences } from './speakable';
 import { localHear } from './speechlocal';
 import { webHear, webHears } from './speechweb';
 
@@ -131,7 +132,6 @@ export interface Speaker {
   stopped: boolean;
 }
 
-const SENTENCE = /[^.!?;:\n]+(?:[.!?;:]+|\n|$)\s*/g;
 const speakers = new Set<Speaker>();
 
 /** A new Speaker; `onStart` runs when it first makes a sound. */
@@ -152,9 +152,7 @@ export function speaker(onStart?: () => void): Speaker {
     add(text) {
       if (self.stopped) return;
       // short pieces join the one before, so the voice isn't chopped into words
-      for (const sentence of text.match(SENTENCE) ?? []) {
-        const clean = sentence.trim();
-        if (!clean) continue;
+      for (const clean of sentences(text)) {
         const last = queue.length - 1;
         if (last >= 0 && queue[last].length + clean.length < 60) queue[last] += ` ${clean}`;
         else queue.push(clean);

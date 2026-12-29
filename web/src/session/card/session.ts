@@ -283,7 +283,14 @@ export const nothingToWorkIn = () => !cards.length && !items('terminal').length;
 
 /** Close a card: stop its process, take its windows and ink with it, and refresh History (a new card if it was the
  *  last). */
+type GoneListener = (S: Session) => void;
+const goneListeners: GoneListener[] = [];
+/** `fn` runs when a card's conversation ends here: the card is closed, or /clear starts a new one in it. Whatever
+ *  still works for that conversation (the microphone, a reply being read aloud) stops then. */
+export const onConversationGone = (fn: GoneListener) => void goneListeners.push(fn);
+
 export function closeSession(S: Session) {
+  for (const fn of goneListeners) fn(S);
   rememberHandover(S);
   post('close', { cid: S.cid }).catch(() => {});
   moveAllOut(S.card); // the windows inside it stay, on the canvas beside where it was
@@ -307,6 +314,7 @@ export function closeSession(S: Session) {
  *  so the card's process is closed and its next message starts a new one; the old conversation stays in History. */
 export async function clearSession(S: Session) {
   if (!canSendLocally(S)) return;
+  for (const fn of goneListeners) fn(S);
   rememberHandover(S);
   S.stale = S.gen; // lines the old process still sends (a busy turn's tail, its exit) mustn't land in the cleared card
   S.log.replaceChildren(make('p', 'none', 'Clearing…')); // a send that's mid-way sees its bubble gone and stops (live.ts)

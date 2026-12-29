@@ -14,7 +14,7 @@ import { watchForVoice } from '../../lib/speechlocal';
 import { type Session, SessionStopReason } from '../../types/session';
 import { VoiceState } from '../../types/voice';
 import { onStop } from '../card/notify';
-import { cur } from '../card/session';
+import { cur, onConversationGone } from '../card/session';
 import { finishThenSend, showVoice, stopDictation, typer } from './dictate';
 import { beginReply, finishReply, quietReply, spokeReply } from './readaloud';
 
@@ -72,6 +72,10 @@ export function endVoiceMode() {
     button.title = 'Voice mode: talk and hear replies (Alt+Shift+V)';
   }
 }
+
+onConversationGone(S => {
+  if (on?.S === S) endVoiceMode();
+});
 
 /** Still on, for this card, and the card still open? Ends it when the card has gone. */
 function still(S: Session) {

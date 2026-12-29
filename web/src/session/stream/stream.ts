@@ -139,13 +139,16 @@ function startBlock(S: Session, i: number, b: ContentBlock) {
   }
 }
 
-type ReplyTextListener = (S: Session, block: Element, text: string, done: boolean) => void;
+type ReplyTextListener = (S: Session, block: Element, text: string, done: boolean, live: boolean) => void;
 const replyTextListeners: ReplyTextListener[] = [];
 /** `fn` runs as a card's reply text streams (not a sub-agent's): the whole Markdown of one text block so far, its
- *  element, and `done` once that block is complete. Reading replies aloud as they're written uses it. */
+ *  element, and `done` once that block is complete. `live` is false for the backlog a (re)attach reads at once, which
+ *  was written before this page was looking. Reading replies aloud as they're written uses it. */
 export const onReplyText = (fn: ReplyTextListener) => void replyTextListeners.push(fn);
 const replyText = (S: Session, k: Block, done: boolean) => {
-  if (!S.replaying) for (const fn of replyTextListeners) fn(S, k.el!, k.buf, done);
+  if (S.replaying) return;
+  const live = S.n > (S.backlog ?? -1); // as graph.ts times rows: the backlog arrives all at once
+  for (const fn of replyTextListeners) fn(S, k.el!, k.buf, done, live);
 };
 
 /** More of a streaming block arrived: buffered, and redrawn at most once a frame. */

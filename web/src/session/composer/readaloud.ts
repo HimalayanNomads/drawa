@@ -8,7 +8,7 @@ import { lastSentenceEnd, speakable } from '../../lib/speakable';
 import { hush, type Speaker, speaker, speaking } from '../../lib/speech';
 import { type Session, SessionStopReason } from '../../types/session';
 import { onStop } from '../card/notify';
-import { cur } from '../card/session';
+import { cur, onConversationGone } from '../card/session';
 import { onReplyText } from '../stream/stream';
 import { voiceModeOf } from './voicemode';
 
@@ -44,6 +44,12 @@ export function quietReply(S: Session) {
   reading.voice?.stop();
 }
 
+// a closed or cleared card's reply stops being read
+onConversationGone(S => {
+  quietReply(S);
+  readings.delete(S);
+});
+
 /** Nothing more is coming for this reply: resolves once what was taken has been said (at once if nothing was). */
 export function finishReply(S: Session): Promise<void> {
   const reading = readings.get(S);
@@ -60,7 +66,7 @@ export const spokeReply = (S: Session) => !!readings.get(S)?.voice;
 /** A reply read aloud without voice mode: the focused card's, when you've asked for that in Settings. */
 const readsTyped = (S: Session) => prefs().readAloud === 'always' && S === cur && !voiceModeOf(S);
 
-onReplyText((S, block, markdown, done) => {
+onReplyText((S, block, markdown, done, live) => {
   const reading = readings.get(S) ?? (readsTyped(S) ? beginReply(S) : undefined);
   if (!reading || reading.finishing) return;
   const text = speakable(markdown, done),
@@ -68,6 +74,8 @@ onReplyText((S, block, markdown, done) => {
     upTo = done ? text.length : lastSentenceEnd(text, from);
   if (upTo <= from) return;
   reading.said.set(block, upTo);
+  // the backlog a reload or take-over reads was written before you were listening: pass it over, read what follows
+  if (!live) return;
   if (reading.quiet || reading.capped || reading.voice?.stopped) return;
   let piece = text.slice(from, upTo);
   if (reading.total + piece.length > MAX_SPOKEN) {

@@ -8,7 +8,7 @@ import { type Hearing, hear } from '../../lib/speech';
 import type { Session } from '../../types/session';
 import { VoiceState } from '../../types/voice';
 import { renderCard } from '../card/render';
-import { cur } from '../card/session';
+import { cur, onConversationGone } from '../card/session';
 import { endVoiceMode, finishVoice, sentByHand, voiceModeOf } from './voicemode';
 
 let active: { S: Session; hearing?: Hearing; button: HTMLButtonElement; sent?: boolean; sentAt?: number } | undefined;
@@ -37,6 +37,15 @@ export function typer(ta: HTMLTextAreaElement) {
     ta.dispatchEvent(new Event('input')); // the box grows to fit, and the draft is saved (composer.ts)
   };
 }
+
+// a closed or cleared card's dictation is thrown away, not typed into a box that's gone or a conversation that ended
+onConversationGone(S => {
+  if (active?.S !== S) return;
+  const { hearing, button } = active;
+  active = undefined;
+  hearing?.abort();
+  pressed(button, false);
+});
 
 /** Stop dictating, wherever it is; what was said so far still arrives. */
 export function stopDictation() {

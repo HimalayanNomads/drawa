@@ -1,5 +1,5 @@
 // How a streaming reply turns into speech. Run: cd web && pnpm dlx tsx src/lib/speakable.check.ts
-import { lastSentenceEnd, speakable } from './speakable';
+import { lastSentenceEnd, sentences, speakable } from './speakable';
 
 /** Throw unless `got` equals `want`. */
 const eq = (got: unknown, want: unknown, what: string) => {
@@ -48,5 +48,12 @@ eq(speakable('Here:\n```js\nconst a = 1;\nconst b', false), 'Here: The code is o
 // a decimal or an abbreviation mid-stream isn't a sentence end until something follows it
 eq(lastSentenceEnd('It costs 3.5', 0), 0, 'decimal');
 eq(lastSentenceEnd('Done. Next', 0), 5, 'sentence then more');
+
+// pieces for the voice: cut only where a space or a line break follows the punctuation
+eq(
+  sentences('Edit main.go and set version 3.5 in .env at 10:30. Then run it: done!\nNext line').join(' | '),
+  'Edit main.go and set version 3.5 in .env at 10:30. | Then run it: | done! | Next line',
+  'pieces',
+);
 
 console.log('speakable: ok');

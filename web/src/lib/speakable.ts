@@ -47,3 +47,11 @@ export function lastSentenceEnd(text: string, from: number) {
   for (const match of text.slice(from).matchAll(/[.!?:;]+(?=\s)/g)) end = from + match.index + match[0].length;
   return end;
 }
+
+/** Text cut into the pieces a voice reads one at a time: after a sentence's punctuation where a space follows, and at
+ *  line breaks. "main.go", "3.5", ".env" and "10:30" stay whole. */
+export const sentences = (text: string) =>
+  text
+    .split(/(?<=[.!?;:])\s+|\n+/)
+    .map(piece => piece.trim())
+    .filter(Boolean);
