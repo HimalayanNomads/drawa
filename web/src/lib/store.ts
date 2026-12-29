@@ -54,23 +54,28 @@ export function save(slices?: string[] | Event) {
     .join(',')}}`;
   if (json === written) return; // nothing changed (a pan that came back, a click)
   written = json;
-  keepHere(json, true);
   // a pan or zoom alone stays in this browser until something else changes: two devices looking around the same
-  // canvas would otherwise keep refusing each other's saves (each one's next save is over a copy it didn't read)
-  if (!(only?.length === 1 && only[0] === 'view')) toDisk(json);
+  // canvas would otherwise keep refusing each other's saves (each one's next save is over a copy it didn't read).
+  // It doesn't mark this copy as holding a save the disk lacks (another device's next save would have it set aside
+  // as a lost canvas), nor clears that mark for an earlier save still unconfirmed
+  const viewOnly = only?.length === 1 && only[0] === 'view';
+  keepHere(json, viewOnly ? undefined : true);
+  if (!viewOnly) toDisk(json);
 }
-/** This browser's copy (`unsynced`: the disk hasn't confirmed it yet). It's only a fallback now: when it's full,
- *  the disk copy still saves. */
-function keepHere(json: string, unsynced: boolean) {
+/** This browser's copy (`unsynced`: the disk hasn't confirmed it yet; undefined: leave that mark as it is). It's only
+ *  a fallback now: when it's full, the disk copy still saves. */
+function keepHere(json: string, unsynced?: boolean) {
   try {
     localStorage.setItem(KEY(), json);
+    if (unsynced === undefined) return;
     if (unsynced) localStorage.setItem(UNSYNCED(), rev);
     else {
       localStorage.removeItem(UNSYNCED());
       localStorage.setItem(SYNCED(), '1');
     }
   } catch {
-    localStorage.removeItem(UNSYNCED()); // a stale copy mustn't claim to be newer than the disk's
+    // a stale copy mustn't claim to be newer than the disk's (a view-only one failing leaves the copy, and its mark)
+    if (unsynced !== undefined) localStorage.removeItem(UNSYNCED());
   }
 }
 
