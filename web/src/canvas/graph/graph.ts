@@ -10,12 +10,14 @@ import type { Session } from '../../types/session';
 import { byIds, hidden, items, liveRect, nested, onCanvas, place, rect } from '../core/items';
 import { anchor, anchored } from '../core/placement';
 import { changed, onChange, view, world } from '../core/view';
+import { forgetChanges, noteChange } from './clash';
 import {
   addRow,
   dropWindows,
   type FileInfo,
   fileInfo,
   fileList,
+  paintClash,
   paintFile,
   refreshInspector,
   sortFileRow,
@@ -41,6 +43,8 @@ interface Pending {
   row?: HTMLElement;
   cmd?: HTMLDetailsElement;
   act: Act;
+  /** An edit or write to this path, noted for clashes once it succeeds (`live`: just now, not replayed or backlog). */
+  change?: { path: string; live: boolean };
 }
 
 const edges = new Map<Session, Map<HTMLElement, Edge>>();
@@ -189,7 +193,9 @@ export function touchedFile(S: Session, toolId: string, act: Act, path: string, 
   row.classList.add('live');
   sortFileRow(l, row);
   paintEdge(e);
-  pending.set(toolId, { edge: e, file: f, row, act });
+  // a transcript replayed on restore is history: it's noted (the tags come back) but warns of nothing
+  const live = !S.replaying && S.n > (S.backlog ?? -1);
+  pending.set(toolId, { edge: e, file: f, row, act, change: act === 'read' ? undefined : { path, live } });
   redraw();
   refreshInspector(path);
 }
@@ -289,6 +295,8 @@ export function settle(toolId: string, ok: boolean, output?: string) {
     p.file.kind = 'fail';
     paintFile(p.file);
   }
+  // only an edit that happened counts as a change: one you denied, or that failed, changed nothing
+  if (ok && p.change && noteChange(p.edge.S, p.change.path, p.change.live).length) paintClash(p.change.path);
 }
 
 /** The session's request ended (done, stopped or errored): nothing on its edges is running any more. */
@@ -314,7 +322,9 @@ export function dropSession(S: Session) {
     e.label.remove();
   }
   edges.delete(S);
+  const shared = forgetChanges(S);
   dropWindows(S);
+  shared.forEach(paintClash); // the files it shared with others: the ones left may no longer clash
   // (plan nodes are removed by plan.ts)
   redraw();
 }
