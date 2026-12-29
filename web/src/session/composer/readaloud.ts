@@ -7,8 +7,9 @@ import { prefs } from '../../lib/prefs';
 import { lastSentenceEnd, speakable } from '../../lib/speakable';
 import { hush, type Speaker, speaker, speaking } from '../../lib/speech';
 import { type Session, SessionStopReason } from '../../types/session';
+import { onConversationGone } from '../card/gone';
 import { onStop } from '../card/notify';
-import { cur, onConversationGone } from '../card/session';
+import { cur } from '../card/session';
 import { onReplyText } from '../stream/stream';
 import { voiceModeOf } from './voicemode';
 

@@ -13,8 +13,9 @@ import { type Hearing, hear, hush, readable, speak } from '../../lib/speech';
 import { watchForVoice } from '../../lib/speechlocal';
 import { type Session, SessionStopReason } from '../../types/session';
 import { VoiceState } from '../../types/voice';
+import { onConversationGone } from '../card/gone';
 import { onStop } from '../card/notify';
-import { cur, onConversationGone } from '../card/session';
+import { cur } from '../card/session';
 import { finishThenSend, showVoice, stopDictation, typer } from './dictate';
 import { beginReply, finishReply, quietReply, spokeReply } from './readaloud';
 

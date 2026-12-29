@@ -7,8 +7,9 @@ import { command } from '../../lib/keys';
 import { type Hearing, hear } from '../../lib/speech';
 import type { Session } from '../../types/session';
 import { VoiceState } from '../../types/voice';
+import { onConversationGone } from '../card/gone';
 import { renderCard } from '../card/render';
-import { cur, onConversationGone } from '../card/session';
+import { cur } from '../card/session';
 import { endVoiceMode, finishVoice, sentByHand, voiceModeOf } from './voicemode';
 
 let active: { S: Session; hearing?: Hearing; button: HTMLButtonElement; sent?: boolean; sentAt?: number } | undefined;
