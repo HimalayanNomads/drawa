@@ -30,6 +30,8 @@ export function persist<T>(
 const KEY = () => `drawa:canvas:${project.root}`;
 /** Set while this browser's copy holds a save the disk hasn't confirmed: its value is the disk rev it followed. */
 const UNSYNCED = () => `drawa:canvas-unsynced:${project.root}`;
+/** Set while this browser's copy differs from the disk's only by a pan or zoom kept here: the disk rev it followed. */
+const VIEW = () => `drawa:canvas-view:${project.root}`;
 /** Set once this browser's copy has matched the disk's: a copy without it is from before disk saving, its own. */
 const SYNCED = () => `drawa:canvas-synced:${project.root}`;
 
@@ -56,26 +58,27 @@ export function save(slices?: string[] | Event) {
   written = json;
   // a pan or zoom alone stays in this browser until something else changes: two devices looking around the same
   // canvas would otherwise keep refusing each other's saves (each one's next save is over a copy it didn't read).
-  // It doesn't mark this copy as holding a save the disk lacks (another device's next save would have it set aside
-  // as a lost canvas), nor clears that mark for an earlier save still unconfirmed
+  // It gets a mark of its own, not the one for a save the disk lacks (another device's next save would have this copy
+  // set aside as a lost canvas), and it leaves that one as it was for an earlier save still unconfirmed
   const viewOnly = only?.length === 1 && only[0] === 'view';
-  keepHere(json, viewOnly ? undefined : true);
+  keepHere(json, viewOnly ? 'view' : true);
   if (!viewOnly) toDisk(json);
 }
-/** This browser's copy (`unsynced`: the disk hasn't confirmed it yet; undefined: leave that mark as it is). It's only
- *  a fallback now: when it's full, the disk copy still saves. */
-function keepHere(json: string, unsynced?: boolean) {
+/** This browser's copy (`unsynced`: the disk hasn't confirmed it yet; 'view': only its pan or zoom is newer than
+ *  the disk's). It's only a fallback now: when it's full, the disk copy still saves. */
+function keepHere(json: string, unsynced: boolean | 'view') {
   try {
     localStorage.setItem(KEY(), json);
-    if (unsynced === undefined) return;
-    if (unsynced) localStorage.setItem(UNSYNCED(), rev);
+    if (unsynced === 'view') localStorage.setItem(VIEW(), rev);
+    else if (unsynced) localStorage.setItem(UNSYNCED(), rev);
     else {
       localStorage.removeItem(UNSYNCED());
+      localStorage.removeItem(VIEW());
       localStorage.setItem(SYNCED(), '1');
     }
   } catch {
-    // a stale copy mustn't claim to be newer than the disk's (a view-only one failing leaves the copy, and its mark)
-    if (unsynced !== undefined) localStorage.removeItem(UNSYNCED());
+    // a stale copy mustn't claim to be newer than the disk's (a view-only one failing leaves the copy, and its marks)
+    if (unsynced !== 'view') localStorage.removeItem(UNSYNCED());
   }
 }
 
@@ -241,7 +244,9 @@ async function saved() {
   rev = disk.rev;
   written = disk.layout ?? '';
   const unsynced = localStorage.getItem(UNSYNCED());
-  if (disk.layout === null || (here !== null && unsynced === disk.rev)) return here ?? '{}';
+  // newer here: a save the disk didn't get, or a pan or zoom kept here, over the disk's copy as it still is
+  const newerHere = here !== null && (unsynced === disk.rev || localStorage.getItem(VIEW()) === disk.rev);
+  if (disk.layout === null || newerHere) return here ?? '{}';
   if (here === null || here === disk.layout) return disk.layout;
   // this browser's copy is one the disk never got: from before disk saving (never synced), or saves that didn't
   // land (the tab closed with one still queued, a save failed, another device saved first)
