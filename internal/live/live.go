@@ -28,6 +28,7 @@ type Live struct {
 	Mode  string
 	Model string
 
+	cid  string // the card it runs ("" for Meta's private instance)
 	be   Backend
 	done chan struct{} // closed once the process has exited (code is set by then)
 	code int
@@ -90,6 +91,7 @@ func New(cid, kind, sid, mode, model, effort string) (*Live, error) {
 		kind = Default
 	}
 	l := &Live{
+		cid:   cid,
 		Token: randHex(16), Gen: randHex(3), Kind: kind, Mode: mode, Model: model, effort: effort,
 		last: time.Now(), done: make(chan struct{}), calls: map[string]*Call{},
 	}
@@ -127,6 +129,9 @@ func (l *Live) Ended() {
 	l.mu.Lock()
 	code, replaced := l.code, l.replaced
 	l.mu.Unlock()
+	if !replaced {
+		l.endTurn() // a replaced process's turn isn't over: the new one carries on (and may have started it already)
+	}
 	if replaced { // a page still reading it would take the exit for the new process's, and fail its message
 		return
 	}
@@ -177,7 +182,11 @@ func (l *Live) classify(line string) string {
 		if len(l.asks) == 0 {
 			l.trimTo = l.base + len(l.lines) // this result's index: what came before goes when the next turn starts
 		}
+		idle := len(l.unread) == 0 // queued messages still to read start the next turn straight away
 		l.mu.Unlock()
+		if idle {
+			l.endTurn()
+		}
 	case len(line) > 4000 && (strings.Contains(line, `"type":"user"`) || strings.Contains(line, `"type":"assistant"`)):
 		line = sessions.Trimmed(line)
 	case strings.Contains(line, `"can_use_tool"`) || strings.Contains(line, `"permissionMode"`):

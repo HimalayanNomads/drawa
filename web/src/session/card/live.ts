@@ -19,6 +19,7 @@ import { agentsStopped } from '../../items/agent';
 import { expireAsks } from '../stream/asks';
 import { reload } from './history';
 import { canUnsend, who } from '../../lib/agents';
+import { rewindButton } from './rewind';
 import { onOwner, ownsServer } from '../../lib/tabs';
 import { addHandoverContext, canSendWithFallback, handoverAfterLimit } from './handover';
 import { save } from '../../lib/store';
@@ -109,6 +110,7 @@ export async function send(
     delete bubble.dataset.state;
     attach(S);
     if (waits && canUnsend(S.backend)) takeBackButtons(S, bubble);
+    rewindButton(S, bubble);
     return true;
   } catch (e) {
     if (!prepared && bubble.isConnected) restoreShell(S, shell);
