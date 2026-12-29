@@ -67,7 +67,7 @@ No Claude subscription? [OpenCode](https://opencode.ai) is an open-source coding
 Neither OpenCode, Codex nor Antigravity has an agent-specific process limit: set `DRAWA_MAX_LIVE` if your machine needs one. The Git window's **Write with ▾** picks which agent writes commit messages and pull request descriptions.
 
 - **OpenCode privacy.** A session's prompts, and the files it reads, go to the provider you pick. OpenCode's free models are run by third parties that may use what you send to improve their models (check [OpenCode Zen's terms](https://opencode.ai/docs/zen/)), so don't use them on code you can't share.
-- **Antigravity is limited.** `agy` can't ask for approval when run headless, so a card streams replies, shows the tools it calls, resumes and reopens past sessions, and writes commit messages, but anything that needs approval (edits, most commands) is turned down and listed under the reply, unless you start the session in **Allow everything** (`agy --dangerously-skip-permissions`: every tool runs without asking). There's no Stop, no mode or model switch mid-session (pick both before the first message), no pasted images, no slash commands, no canvas tools and no cost. Drawa keeps its own list of the project's Antigravity sessions in `~/.drawa/agy/`, and doesn't start one in a cloned repo you didn't trust. See [#34](https://github.com/HimalayanNomads/drawa/issues/34).
+- **Antigravity is limited.** `agy` can't ask for approval when run headless, so a card streams replies, shows the tools it calls, resumes and reopens past sessions, and writes commit messages, but anything that needs approval (most commands) is turned down and listed under the reply (since agy 1.5 its default mode edits files inside the project without asking), unless you start the session in **Allow everything** (`agy --dangerously-skip-permissions`: every tool runs without asking). There's no Stop, no mode or model switch mid-session (pick both before the first message), no pasted images, no slash commands, no canvas tools and no cost. Drawa keeps its own list of the project's Antigravity sessions in `~/.drawa/agy/`, and doesn't start one in a cloned repo you didn't trust. See [#34](https://github.com/HimalayanNomads/drawa/issues/34).
 - **Codex trust.** For a local folder, Drawa marks it trusted for Codex, so, as with Claude Code, its `.codex/` settings and `AGENTS.md` load. A cloned GitHub repo you didn't trust is marked untrusted, so they don't. Either way nothing is written to `~/.codex/config.toml`.
 
 <details>
@@ -80,7 +80,7 @@ Neither OpenCode, Codex nor Antigravity has an agent-specific process limit: set
 <details>
 <summary><b>How the permission modes map onto Antigravity</b></summary>
 
-Headless `agy` cannot prompt for approval during a turn. **Ask first** (the default) allows read-only tools, but any action requiring confirmation (file edits, mutating commands) is automatically turned down and listed under the reply. **Allow everything** starts the session with `--dangerously-skip-permissions`, letting all tools run without asking. Modes cannot be switched mid-session; pick either before sending your first message. Other modes (**Plan only**, **Allow edits**, **Auto**) are not supported.
+Headless `agy` cannot prompt for approval during a turn. **Ask first** (the default) runs agy in its own default mode, whatever your agy settings say: reads and file edits inside the project run, and any action requiring confirmation (most commands) is automatically turned down and listed under the reply. **Allow everything** starts the session with `--dangerously-skip-permissions`, letting all tools run without asking. Modes cannot be switched mid-session; pick either before sending your first message. Other modes (**Plan only**, **Allow edits**, **Auto**) are not supported.
 
 </details>
 
@@ -276,6 +276,8 @@ Settings that follow you to every project and browser live in `~/.drawa/config.j
 | `cardContent` | `external` | Where the windows and agents a session makes open: `external` onto the canvas beside its card, `inline` as tabs inside the card (listed in its count menu, behind the chat; a plan to review shows in front). A card's right-click menu can pick its own, which wins and is saved with the layout. It only decides where new ones start: you can still pull windows in or pop them out. Also in Settings → Sessions. |
 
 Fonts, which key sends a message and the browser voice are kept per browser.
+
+The canvas itself is saved on disk, in `~/.drawa/canvas/` (one file per project folder), so every browser and device that opens the project gets the same canvas, and clearing a browser's data doesn't lose it. A canvas saved by an older Drawa in the browser is moved there the first time you open the project.
 
 ## Keyboard shortcuts
 

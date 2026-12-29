@@ -311,7 +311,10 @@ func (s *server) ensureThread() (string, error) {
 		s.mu.Unlock()
 	}
 	approval, sandbox, _ := policy(mode)
-	params := map[string]any{"cwd": config.Root, "approvalPolicy": approval, "sandbox": sandbox, "config": s.threadConfig()}
+	// approvalsReviewer: some accounts default to auto_review, where Codex's own reviewer answers the asks Drawa
+	// shows you
+	params := map[string]any{"cwd": config.Root, "approvalPolicy": approval, "approvalsReviewer": "user", "sandbox": sandbox,
+		"config": s.threadConfig()}
 	if model != "" {
 		params["model"] = model
 	}
