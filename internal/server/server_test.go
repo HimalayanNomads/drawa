@@ -85,14 +85,14 @@ func TestMcpRoundTrip(t *testing.T) {
 	var listResp map[string]any
 	json.Unmarshal(body, &listResp)
 	tools := listResp["result"].(map[string]any)["tools"].([]any)
-	found := false
+	names := map[any]bool{}
 	for _, tl := range tools {
-		if tl.(map[string]any)["name"] == "canvas_create" {
-			found = true
-		}
+		names[tl.(map[string]any)["name"]] = true
 	}
-	if !found {
-		t.Fatalf("canvas_create missing from tools/list: %s", body)
+	for _, want := range []string{"canvas_create", "canvas_draw", "canvas_redraw", "canvas_erase", "canvas_erase_others", "canvas_look"} {
+		if !names[want] {
+			t.Fatalf("%s missing from tools/list: %s", want, body)
+		}
 	}
 
 	// tools/call for canvas_list should push a canvas_call line and block until the page answers it.

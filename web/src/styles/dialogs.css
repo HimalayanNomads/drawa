@@ -1,4 +1,4 @@
-/* Modal dialogs: confirmation, diagram zoom, sketch editor. */
+/* Modal dialogs: confirmation, diagram zoom. */
 dialog{padding:0;border:1px solid var(--line);border-radius:var(--r-box);background:var(--bg);color:var(--ink);box-shadow:var(--shadow-lift)}
 dialog[open]{animation:enter .2s var(--ease)}
 dialog::backdrop{background:var(--backdrop)}
@@ -54,7 +54,7 @@ dialog .bar{display:flex;align-items:center;gap:8px;padding:8px;border-bottom:1p
 #update[data-state=restart] p{margin-top:2px}
 
 #zoom{width:94vw;height:90vh;max-width:none;max-height:none;overflow:hidden}
-#zoom[open],#sketcher[open]{display:flex;flex-direction:column}
+#zoom[open]{display:flex;flex-direction:column}
 #zoom .bar span{margin-right:auto;padding-left:6px;font-size:12.5px;color:var(--muted)}
 #zoom .stage{flex:1;min-height:0;overflow:hidden;cursor:grab;background:var(--code)}
 #zoom .stage:active{cursor:grabbing}
@@ -62,9 +62,3 @@ dialog .bar{display:flex;align-items:center;gap:8px;padding:8px;border-bottom:1p
 #zoom .content svg{width:100%;height:100%;max-width:none!important}
 #zoom .content img{max-width:100%;max-height:100%;cursor:inherit}
 
-#sketcher{width:96vw;height:92vh;max-width:none;max-height:none;overflow:hidden}
-#sketcher .bar{padding-left:12px}
-#sketcher input{flex:1;max-width:360px;height:32px;padding:0 10px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink);font:500 13.5px var(--sans)}
-#sketcher input:focus-visible{outline:none;border-color:var(--focus)}
-#sketcher .status{margin-left:auto;font-size:12px;color:var(--muted)}
-#sketcher .host{flex:1;min-height:0;position:relative}

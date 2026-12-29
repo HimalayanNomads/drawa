@@ -161,7 +161,7 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 
 - **Sub-agents in the open.** Each sub-agent gets its own window showing its work as it happens, and you can message it directly.
 - **Agents can use the canvas too.** They can read, create, edit and link canvas items through built-in tools, with changes going through the normal approval flow.
-- **A whiteboard around your code.** Sticky notes, a Markdown scratchpad, Mermaid diagrams, pictures, pinned snippets, shapes, arrows and freehand ink. `@`-reference any of them in a message, or drop them on a card.
+- **A whiteboard around your code.** Sticky notes, a Markdown scratchpad, Mermaid diagrams, pictures, pinned snippets, shapes, arrows and freehand ink; Claude can draw on it too, and does so on its own when a picture explains something better than text. `@`-reference any of them in a message, or drop them on a card.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/diagram-dark.png">
@@ -179,7 +179,7 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
   - **Ctrl+W, Ctrl+T and Ctrl+N** never reach a web page, so in a normal tab they act on the browser (Drawa asks before the tab closes). The ⤢ button on a terminal's tab goes fullscreen with the keyboard locked (Chrome, Edge), where they reach the shell.
   - **Stuck in fullscreen?** Press and hold **Esc** until the browser leaves fullscreen (about two seconds), or click the **×** that appears at the top of the screen. `Ctrl+\`, the shell exiting and the server stopping also leave it.
 - **Picks up where you left off.** Resume past sessions from history. The whole layout survives a reload, and a reload re-attaches to sessions that are still running.
-- **Find finished work.** Settings → Notifications → **Upon completion** defaults to **Show alerts**: a three-second toast with **Show** to focus and center the session while you're in Drawa, or a system notification while you're away (if allowed). Toasts skip a card already visible and focused. **Do nothing** turns completion alerts off; the unread tab count and question, approval and plan alerts stay on.
+- **Find finished work.** Settings → Notifications has separate choices for **When a turn ends** (defaults to **Show alerts**: a three-second toast with **Show** to focus and center the session while you're in Drawa, or a browser notification while you're away) and **Needs you** (questions, approvals and plans while you're away), plus a per-browser **Browser notifications** switch showing the current browser permission state. Toasts skip a card already visible and focused. **Do nothing** turns those alerts off; the unread tab count and screen-reader announcements stay on.
 - **Works on your phone.** Start with `--net` and open the printed link or QR code: the same canvas, starting in Hand mode so a drag pans.
 
 <picture>
@@ -241,6 +241,7 @@ Settings that follow you to every project and browser live in `~/.drawa/config.j
 
 ```json
 {
+  "attention": "alert",
   "completion": "toast",
   "darkScheme": "claude-dark",
   "lightScheme": "claude-light",
@@ -253,7 +254,8 @@ Settings that follow you to every project and browser live in `~/.drawa/config.j
 
 | Key | Default | Values |
 |---|---|---|
-| `completion` | `toast` | **Show alerts** (`toast`) shows a three-second notice while present and a system notification while away (if allowed); `none` turns completion alerts off. Missing values use `toast`; the old `browser` value migrates to `toast`, while an existing `none` stays off. Invalid values use the default without overwriting the hand edit. Question, approval and plan alerts and the unread tab count are unchanged. Play sound is unavailable pending [#151](https://github.com/HimalayanNomads/drawa/issues/151). |
+| `completion` | `toast` | **Show alerts** (`toast`) shows a three-second notice while present and a system notification while away (if allowed); `none` turns completion alerts off. Missing values use `toast`; the old `browser` value migrates to `toast`, while an existing `none` stays off. Invalid values use the default without overwriting the hand edit. Play sound is unavailable pending [#151](https://github.com/HimalayanNomads/drawa/issues/151). |
+| `attention` | `alert` | **Show alerts** (`alert`) sends a browser notification while away for questions, approvals and plans (if allowed); `none` skips those browser notifications. Screen-reader announcements and the unread tab count stay on. |
 | `ui` | `full` | `full` shows every window's title tab; `minimal` shows a window's tab only when you hover or focus it. A session card waiting for your approval keeps its tab either way. |
 | `theme` | `system` | `system` follows your computer's light or dark mode; `light` or `dark` fixes it. |
 | `lightScheme`, `darkScheme` | `claude-light`, `claude-dark` | The color scheme for each mode: the ids in `web/src/lib/theme.ts`, such as `rose-pine-dawn`, `catppuccin-mocha` or `nord`. |
@@ -280,7 +282,7 @@ Shortcuts follow Excalidraw's where the tool exists, and don't fire while you're
 | **Windows** | `W`/`Shift+W` next/previous window (selects it, so `Delete`, arrows and `Ctrl+G` act on it) · `M` collapse/expand · `Shift+F` full view · `F2` rename · `Shift+P` pin to the sidebar · `Shift+S` stick to the screen. They act on the selected window, else the one in front |
 | **Terminal** | ``Ctrl+` `` new terminal · typing in one sends every key to the shell · `Ctrl+\` back to the canvas (normal mode: `j`/`k`, `Ctrl+D`/`Ctrl+U`, `gg`/`G` scroll) · `i`, `a` or `Enter` back to the shell · stuck in fullscreen: hold `Esc` |
 | **File editor** | the pencil on a file window, a double-click on its text, or **Edit** at the top of the file inspector edits it · `Ctrl/Cmd+S` save · the pencil again stops editing (asks first if there are unsaved changes) · with Vim motions on (Settings): `:w` save · `:q` stop · `:q!` drop changes · `:wq` or `:x` save and stop · `gd` / `gD` the name's first use in the function / file (where it's declared), `Ctrl+O` back · `Esc` then `Tab` leaves the editor |
-| **Draw** | `D` toggle Draw mode · `P`/`7` pen · `A`/`5` arrow between items · `E`/`0` eraser · `T`/`8` text · `R`/`2` rectangle · `3` diamond · `O`/`4` ellipse · `L`/`6` line (`Shift` for square, circle, 45°) · `Ctrl+Z` undo · `Ctrl+Shift+Z`/`Ctrl+Y` redo · `Esc` stop |
+| **Draw** | `D` toggle Draw mode · `P`/`7` pen · `A`/`5` arrow between items · `E`/`0` eraser · `T`/`8` text · `R`/`2` rectangle · `3` diamond · `O`/`4` ellipse · `L`/`6` line (`Shift` for square, circle, 45°) · after one shape, text or arrow you're back to selecting it, `Q` keeps the tool on · double-click a shape to label it · `Ctrl+Z` undo · `Ctrl+Shift+Z`/`Ctrl+Y` redo · `Esc` stop |
 | **Selection** | `Ctrl/Cmd+A` select all · arrows nudge (`Shift`: 10px) · `Delete` remove · `Esc` clear · `Ctrl/Cmd+G` group the selected windows (groups in it merge; nothing selected: an empty group) · `Ctrl/Cmd+Shift+G` ungroup the selected groups |
 | **Message box** | `Enter` send · `Shift+Enter` new line (or `Ctrl+Enter` send and `Enter` new line: pick in Settings, in the ☰ menu) · `Esc` leave the box · `↑` at the start / `↓` at the end: previous/next message or `!` command you sent in this session (past the newest: your draft) |
 

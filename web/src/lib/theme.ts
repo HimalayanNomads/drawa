@@ -7,7 +7,7 @@ import { command } from './keys';
 import { onPrefs, type Prefs, prefs, setPrefs } from './prefs';
 import { enhance, segmented } from './select';
 
-type Mode = 'light' | 'dark';
+export type Mode = 'light' | 'dark';
 /** [id in schemes.css, label]. First of each list is the default. */
 const SCHEMES: Record<Mode, [string, string][]> = {
   light: [
@@ -54,6 +54,23 @@ export const isDark = () => mode() === 'dark';
 const listeners: (() => void)[] = [];
 /** Called after the mode or scheme changes (for things drawn with theme colors baked in). */
 export const onTheme = (f: () => void) => listeners.push(f);
+
+/** Run `draw` with the page's colors as they are in `wanted`, then put them back before anything is painted: for a
+ *  picture of the other theme. `draw` must finish in one go (nothing awaited). */
+export function inTheme<Result>(wanted: Mode, draw: () => Result): Result {
+  if (wanted === mode()) return draw();
+  const root = document.documentElement,
+    { theme, scheme: current } = root.dataset;
+  root.classList.add('no-transitions'); // or every button would fade to the other theme and back
+  Object.assign(root.dataset, { theme: wanted, scheme: scheme(wanted) });
+  try {
+    return draw();
+  } finally {
+    Object.assign(root.dataset, { theme, scheme: current });
+    void document.body.offsetHeight; // the old colors settle while transitions are still off
+    root.classList.remove('no-transitions');
+  }
+}
 
 const pick = $<HTMLSelectElement>('#theme-mode');
 const pickers: Record<Mode, HTMLSelectElement> = { light: $('#scheme-light'), dark: $('#scheme-dark') };

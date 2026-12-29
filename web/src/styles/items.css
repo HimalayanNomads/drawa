@@ -156,11 +156,6 @@
 .dnode-st:empty::before{content:"Edits redraw as you type"}
 .dnode-st.bad{color:var(--warn)}
 
-/* an Excalidraw sketch: preview only, edited in #sketcher */
-.snode-b{display:grid;place-items:center;padding:10px;cursor:crosshair;container-type:size}
-.snode-b:has(>.none)>.ink-box{display:none}
-.snode-b svg{max-width:100%;max-height:100%}
-
 /* ---------- plan review: a document window ---------- */
 .pnode[data-state=review]{--edge:color-mix(in oklab,var(--accent) 70%,var(--line))}
 .pnode[data-state=approved]{--edge:color-mix(in oklab,var(--add) 50%,var(--line))}
