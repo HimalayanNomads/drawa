@@ -192,7 +192,8 @@ func (t *translator) completed(raw json.RawMessage) []string {
 		switch string(t.errorInfo) {
 		case `"usageLimitExceeded"`:
 			lines[len(lines)-1] = live.MarkUsageLimit(lines[len(lines)-1], t.limitResetAt)
-		case `"apiKeySpendLimitExceeded"`, `"projectSpendLimitExceeded"`, `"organizationSpendLimitExceeded"`:
+		case `"apiKeySpendLimitExceeded"`, `"projectSpendLimitExceeded"`, `"organizationSpendLimitExceeded"`,
+			`"gatewaySpendLimitExceeded"`:
 			lines[len(lines)-1] = live.MarkUsageLimit(lines[len(lines)-1], 0)
 		}
 	}
