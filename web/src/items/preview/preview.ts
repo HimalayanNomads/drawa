@@ -13,6 +13,7 @@ import { changed } from '../../canvas/core/view';
 import { makeWindow, removeButton, winTitle } from '../../canvas/core/window';
 import { inkBox } from '../../canvas/ink/stroke';
 import { api, q } from '../../lib/api';
+import { base } from '../../lib/base';
 import { base64 } from '../../lib/blobs';
 import { ICON, iconButton, make, revealIn, spinWhile } from '../../lib/dom';
 import { enhanceMarked } from '../../lib/markdown';
@@ -103,7 +104,7 @@ async function htmlView(path: string, text: string) {
       if (js != null) el.setAttribute('src', `data:text/javascript;base64,${await base64(new Blob([js]))}`);
     }),
     ...inline('img[src]', 'src', IMAGE, async (el, p) => {
-      const r = await fetch(`/api/raw?path=${q(p)}`);
+      const r = await fetch(`${base}/api/raw?path=${q(p)}`);
       if (r.ok) el.setAttribute('src', `data:${r.headers.get('content-type')};base64,${await base64(await r.blob())}`);
     }),
   ]);
@@ -132,7 +133,7 @@ function picture(el: HTMLElement, host: HTMLElement, again: boolean) {
   img.onerror = () => {
     if (img.isConnected) fill(host, make('p', 'none', "This picture can't be read: moved, deleted, or over 20 MB."));
   };
-  img.src = `/api/raw?path=${q(el.dataset.path!)}${again ? `&v=${Date.now()}` : ''}`;
+  img.src = `${base}/api/raw?path=${q(el.dataset.path!)}${again ? `&v=${Date.now()}` : ''}`;
   return img;
 }
 
@@ -232,7 +233,7 @@ fileOpener(
   },
   async (path, line) =>
     IMAGE.test(path)
-      ? Object.assign(make('img', 'finder-img'), { src: `/api/raw?path=${q(path)}`, alt: '' })
+      ? Object.assign(make('img', 'finder-img'), { src: `${base}/api/raw?path=${q(path)}`, alt: '' })
       : textView(path, 200, line),
 );
 

@@ -195,6 +195,23 @@ func Reap() {
 }
 
 // Working counts the cards a restart would cut off mid-work (see Live.working).
+// Load is what the running processes hold: how many there are, and how many approvals wait for an answer. The
+// workspace hub asks, to tell which folder needs you and which server can stop.
+func Load() (processes, asks int) {
+	Mu.Lock()
+	defer Mu.Unlock()
+	processes = len(starting)
+	for _, l := range Registry {
+		l.mu.Lock()
+		if !l.exited {
+			processes++
+			asks += len(l.asks)
+		}
+		l.mu.Unlock()
+	}
+	return processes, asks
+}
+
 func Working() int {
 	Mu.Lock()
 	defer Mu.Unlock()

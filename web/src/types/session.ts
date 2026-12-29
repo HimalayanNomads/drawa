@@ -1,6 +1,8 @@
 // What a session card is: its live process, its conversation's state, and the elements it's drawn with.
+
 import type { Ref } from '../canvas/core/refs';
 import type { Change } from '../panels/diff';
+import type { ScrollSpot } from '../session/card/scrollspot';
 import type { Pasted } from '../session/composer/images';
 
 export enum SessionStopReason {
@@ -74,7 +76,9 @@ export interface Session {
   modeSel?: HTMLSelectElement; // its picker in the message bar
   confirmedMode?: string; // the mode Claude last reported (or the card was restored with)
   reader?: string; // this page's reader id on the server stream (canvas tool calls name the page to run them)
-  atEnd: boolean; // new output scrolls into view: off once you scroll up to read, on again back at the bottom
+  atEnd: boolean;
+  unpin?: () => void; // stop pinToBottom()
+  spot?: ScrollSpot; // where you were reading when the page was left // new output scrolls into view: off once you scroll up to read, on again back at the bottom
   replaying?: boolean; // rebuilding a saved transcript: no per-message scroll pinning or header updates (see history.ts)
   asks: Set<string>; // approval requests waiting on you
   refs: Ref[]; // canvas items attached to the next message

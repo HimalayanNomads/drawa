@@ -3,6 +3,7 @@
 // <bash-input> / <bash-stdout> format, unless you take them out (×).
 
 import { who } from '../../lib/agents';
+import { base } from '../../lib/base';
 import { ICON, iconButton, make, truncate } from '../../lib/dom';
 import type { Session } from '../../types/session';
 import { appendToLog, follow } from '../card/render';
@@ -44,7 +45,7 @@ export async function runShell(S: Session, cmd: string) {
   head.append(stop);
   const run: Run = { cmd, out: '', code: null, box };
   try {
-    const res = await fetch('/api/shell', {
+    const res = await fetch(`${base}/api/shell`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ cmd }),

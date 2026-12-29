@@ -77,6 +77,7 @@ export function pinToBottom(S: Session) {
   const log = S.log,
     end = performance.now() + SETTLE_MS,
     yours = new AbortController();
+  S.unpin = () => yours.abort(); // a restored scroll position wins over following the end
   for (const t of ['wheel', 'pointerdown', 'touchstart', 'keydown'])
     log.addEventListener(t, () => yours.abort(), { passive: true, signal: yours.signal });
   /** Scroll to the bottom again each frame until the time is up or you take over. */

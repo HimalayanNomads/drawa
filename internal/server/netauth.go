@@ -116,6 +116,14 @@ func netFailed(addr string) {
 	}
 }
 
+// remoteDevice: the request came from another machine, under --net here or as the hub in front of us saw it.
+func remoteDevice(r *http.Request) bool {
+	return (config.Net && !loopback(r)) || (config.Child && r.Header.Get(RemoteHeader) != "")
+}
+
+// Loopback reports a request from this machine (by RemoteAddr).
+func Loopback(r *http.Request) bool { return loopback(r) }
+
 func loopback(r *http.Request) bool {
 	ip := net.ParseIP(remoteAddr(r))
 	return ip != nil && ip.IsLoopback()

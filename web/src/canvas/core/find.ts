@@ -56,6 +56,25 @@ interface Hit {
   kind: string;
   excerpt: string;
   score: number;
+  section?: string; // a source's heading
+}
+/** Something Ctrl+K can list that isn't a window, file or command: `run` picks it. */
+export interface Found {
+  title: string;
+  excerpt: string;
+  run: () => void;
+}
+const sources: { section: string; items: () => Found[] }[] = [];
+/** List more under its own heading: the items whose title or excerpt has every word typed. */
+export const finderSource = (section: string, items: () => Found[]) => void sources.push({ section, items });
+function findSources(q: string): Hit[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  return sources.flatMap(({ section, items }) =>
+    items()
+      .filter(f => words.every(w => `${f.title} ${f.excerpt}`.toLowerCase().includes(w)))
+      .map(f => ({ ...f, section, kind: '', score: 0 })),
+  );
 }
 interface Entry {
   el: HTMLElement;
@@ -195,7 +214,8 @@ function findCommands(q: string): Hit[] {
     }));
 }
 /** The section heading a hit belongs under: Commands, Symbols, Files or Windows. */
-const sectionOf = (h?: Hit) => (!h ? '' : h.run ? 'Commands' : h.line ? 'Symbols' : h.path ? 'Files' : 'Windows');
+const sectionOf = (h?: Hit) =>
+  !h ? '' : (h.section ?? (h.run ? 'Commands' : h.line ? 'Symbols' : h.path ? 'Files' : 'Windows'));
 
 /** The windows whose title or text has every word typed, best match first (titles count more). */
 function search(q: string): Hit[] {
@@ -239,7 +259,13 @@ function search(q: string): Hit[] {
 
 /** Draw the hit list: commands, windows, files, then symbols, with section headings. */
 function drawHits() {
-  hits = [...findCommands(input.value), ...search(input.value).slice(0, 50), ...found, ...syms];
+  hits = [
+    ...findSources(input.value),
+    ...findCommands(input.value),
+    ...search(input.value).slice(0, 50),
+    ...found,
+    ...syms,
+  ];
   sel = Math.min(sel, Math.max(0, hits.length - 1));
   list.replaceChildren(
     ...(hits.length

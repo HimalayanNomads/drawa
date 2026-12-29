@@ -2,9 +2,15 @@
 //
 //	drawa [--net] [project-folder]   (default: the current folder, like `code .`); opens http://127.0.0.1:8765
 //	drawa [--net] <github-url>       clones into the cache and opens it
+//	drawa start [folder]           the same in the background: returns once it serves, logging to ~/.drawa/hub.log
+//	drawa status | drawa stop      what is running, and stop it (foreground or background)
 //	drawa --clean [github-url]       removes cached clones with no unsaved work
 //	drawa --update                   installs the latest release over this binary
 //	drawa --version
+//
+// Several folders share one drawa: the first one started is the hub (internal/hub), which runs a child server per
+// folder; a later `drawa <folder>` hands its folder to it and exits. --single (and DRAWA_DEV=1, DRAWA_REMOTE_*) is one
+// server for one folder, with no hub.
 //
 // --net also listens on the machine's network address, so another device on the same network can open it;
 // without it the server only answers on localhost. Builds web/ on first run (with pnpm, fetched through npm if it
@@ -14,9 +20,11 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net"
@@ -35,6 +43,7 @@ import (
 	_ "drawa/internal/agy"   // registers the agy backend
 	_ "drawa/internal/codex" // registers the codex backend
 	"drawa/internal/config"
+	"drawa/internal/hub"
 	"drawa/internal/live"
 	_ "drawa/internal/opencode" // registers the opencode backend
 	"drawa/internal/prefs"
@@ -75,6 +84,9 @@ func askTrust() bool {
 		}
 	}
 	trust := false
+	if config.Child {
+		return trust
+	}
 	// the terminal itself, like sudo: stdin may be /dev/null or a pipe, and stdout may be redirected to a log
 	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
 		fmt.Fprint(tty, "Trust this repo's agent settings? Its hooks and plugins can run commands on your machine. [y/N] ")
@@ -144,7 +156,7 @@ func preflight() {
 
 // firstArg is the first non-flag argument anywhere, as config.rootDir reads it ("" if none).
 func firstArg() string {
-	for _, a := range os.Args[1:] {
+	for _, a := range config.Args() {
 		if !strings.HasPrefix(a, "-") {
 			return a
 		}
@@ -221,6 +233,76 @@ func rebuild() error {
 	return nil
 }
 
+// stopChildren is the hub's part of shutting down.
+var stopChildren = func() {}
+
+// single: serve one folder with no hub. The Vite dev server and the remote handoff expect a plain server.
+func single() bool {
+	return slices.Contains(os.Args[1:], "--single") || os.Getenv("DRAWA_DEV") == "1" ||
+		os.Getenv("DRAWA_REMOTE_URL") != "" || os.Getenv("DRAWA_REMOTE_HOST_PORT") != ""
+}
+
+// handOver gives this folder to a running hub and opens it there. False: there's none, so we become it.
+func handOver(headless bool) bool {
+	trust, want := "", 0
+	if config.Cloned {
+		trust = os.Getenv(config.TrustEnv)
+	}
+	if os.Getenv("DRAWA_PORT") != "" {
+		want = config.Port
+	}
+	url, err := hub.Register(config.Root, trust, want, config.Net)
+	if errors.Is(err, hub.ErrNoHub) {
+		return false
+	}
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	fmt.Printf("Opened %s in the running drawa: %s\n", config.Root, url)
+	if !headless {
+		openBrowser(url)
+	}
+	return true
+}
+
+// serveChild is a hub's server for one folder: loopback only, on the port the hub picked, until the hub goes.
+func serveChild() {
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", config.Port))
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	quit := func() {
+		live.KillAll()
+		term.CloseAll()
+		os.Exit(0)
+	}
+	go func() {
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		<-sig
+		quit()
+	}()
+	go func() { // the hub holds the other end: it closes however the hub dies
+		io.Copy(io.Discard, os.Stdin)
+		quit()
+	}()
+	go live.Reap()
+	go sweepUploads()
+	if err := http.Serve(ln, server.Handler()); err != nil {
+		fmt.Println(err)
+		quit()
+	}
+}
+
+func sweepUploads() {
+	_ = uploads.SweepOlderThan(uploads.MaxAge)
+	for range time.Tick(uploads.SweepEvery) {
+		_ = uploads.SweepOlderThan(uploads.MaxAge)
+	}
+}
+
 // restartOnChange rebuilds and replaces this process (exec) whenever a source file changes. A build that fails
 // to compile keeps the old server running rather than replacing it with nothing.
 func restartOnChange() {
@@ -237,6 +319,7 @@ func restartOnChange() {
 			continue
 		}
 		fmt.Println("server changed, restarting")
+		stopChildren()
 		server.StopRemoteHost()
 		live.KillAll() // exec would orphan them; the page resumes each session on its next message
 		term.CloseAll()
@@ -268,6 +351,93 @@ func openBrowser(url string) {
 	}
 }
 
+// status is `drawa status`.
+func status() {
+	info, err := hub.Status()
+	if err != nil {
+		fmt.Println(cmp.Or(noHub(err), err.Error()))
+		os.Exit(1)
+	}
+	fmt.Printf("drawa is running (pid %d) on port %d\n", info.PID, info.Port)
+	for _, w := range info.Workspaces {
+		fmt.Printf("  %-8s %s  %s\n", w.Child.Status, hub.URL(info.Port, w.ID), w.Root)
+	}
+}
+
+// noHub is err in words when it only says none is running ("" otherwise).
+func noHub(err error) string {
+	if errors.Is(err, hub.ErrNoHub) {
+		return "drawa isn't running."
+	}
+	return ""
+}
+
+// start runs the hub detached from this terminal and returns once it serves. The questions were asked here (trust
+// rides DRAWA_TRUST): the background process has no terminal to ask on.
+func start(headless bool) {
+	exe, err := os.Executable()
+	// from source, exe may be `go run`'s temporary file, gone as soon as this command returns
+	if _, statErr := os.Stat(filepath.Join(config.Repo, "go.mod")); config.Version == "dev" && statErr == nil {
+		exe, err = binPath, rebuild()
+	}
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	logPath := filepath.Join(home, ".drawa", "hub.log")
+	os.MkdirAll(filepath.Dir(logPath), 0o700)
+	os.Remove(logPath) // a fresh 0600 file: under --net it holds the link's token
+	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	defer log.Close()
+	cmd := exec.Command(exe, config.Args()...)
+	cmd.Env = append(os.Environ(), "DRAWA_OPENED=1") // this command opens the tab
+	cmd.Stdout, cmd.Stderr = log, log
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // closing the terminal leaves it running
+	if err := cmd.Start(); err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	exited := make(chan struct{})
+	go func() { cmd.Wait(); close(exited) }()
+	failed := func(why string) {
+		out, _ := os.ReadFile(logPath)
+		fmt.Printf("%s\n%s: %s\n", out, why, logPath)
+		os.Exit(1)
+	}
+	for deadline := time.Now().Add(5 * time.Minute); ; { // a first run builds the UI
+		if info, err := hub.Status(); err == nil && info.PID == cmd.Process.Pid {
+			url := hub.URL(info.Port, hub.ID(config.Root))
+			if config.Net { // the network link and its QR code are only in the log
+				out, _ := os.ReadFile(logPath)
+				fmt.Printf("%s\n", out)
+			}
+			fmt.Printf("drawa is running in the background (pid %d): %s\nLog: %s\nStop it with: drawa stop\n", info.PID, url, logPath)
+			if !headless {
+				openBrowser(url)
+			}
+			return
+		}
+		select {
+		case <-exited:
+			failed("drawa didn't start")
+		case <-time.After(200 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			cmd.Process.Kill()
+			failed("drawa didn't start in time")
+		}
+	}
+}
+
 // portTaken explains a failed listen. `same`: the port is held by a drawa already serving this folder (a second
 // `drawa` in the same project), so its tab is the right one to open. Any other holder is never opened: that tab
 // would show another project, or something that isn't drawa at all.
@@ -277,7 +447,7 @@ func portTaken(err error, url, root string) (msg string, same bool) {
 	if !errors.Is(err, syscall.EADDRINUSE) {
 		return fmt.Sprintf("Can't listen on port %d: %v", config.Port, err), false
 	}
-	again := strings.TrimSpace(fmt.Sprintf("DRAWA_PORT=%d drawa %s", config.Port+1, strings.Join(os.Args[1:], " ")))
+	again := strings.TrimSpace(fmt.Sprintf("DRAWA_PORT=%d drawa %s", config.Port+1, strings.Join(config.Args(), " ")))
 	c := http.Client{Timeout: 2 * time.Second}
 	var info struct{ Root string }
 	if resp, err := c.Get(url + "/api/info"); err == nil {
@@ -295,6 +465,24 @@ func portTaken(err error, url, root string) (msg string, same bool) {
 
 func main() {
 	headless := slices.Contains(os.Args[1:], "--headless")
+	switch config.Command {
+	case "status":
+		status()
+		return
+	case "stop":
+		pid, err := hub.Shutdown()
+		if err != nil {
+			fmt.Println(cmp.Or(noHub(err), err.Error()))
+			os.Exit(1)
+		}
+		fmt.Printf("Stopped drawa (pid %d).\n", pid)
+		return
+	case "start":
+		if single() {
+			fmt.Println("drawa start runs the hub: not with --single, DRAWA_DEV or DRAWA_REMOTE_*.")
+			os.Exit(1)
+		}
+	}
 	if slices.Contains(os.Args[1:], "--version") {
 		fmt.Println("drawa", config.Version)
 		return
@@ -313,7 +501,9 @@ func main() {
 		}
 		return
 	}
-	fmt.Print(banner)
+	if !config.Child {
+		fmt.Print(banner)
+	}
 	if config.Cloned { // before preflight, which needs Root to exist
 		if _, err := exec.LookPath("git"); err != nil {
 			fmt.Println("git is needed to open a GitHub URL.")
@@ -329,6 +519,18 @@ func main() {
 		if config.Untrusted() {
 			fmt.Println("Opening untrusted: the repo's own agent settings (hooks, permissions, MCP servers, plugins) are ignored.")
 		}
+	}
+	if config.Child { // the hub already checked the tools, built the UI and watches the sources
+		serveChild()
+		return
+	}
+	useHub := !single()
+	if useHub && handOver(headless) {
+		return
+	}
+	if config.Command == "start" {
+		start(headless)
+		return
 	}
 	preflight()
 	if _, err := os.Stat(filepath.Join(config.Dist, "index.html")); err != nil && !webassets.Available() {
@@ -349,23 +551,7 @@ func main() {
 	if _, err := prefs.Load(); err != nil { // writes ~/.drawa/config.json with the defaults on the first run
 		fmt.Println("Settings:", err)
 	}
-	go restartOnChange()
-	go func() { // each claude runs in its own process group, so Ctrl+C in this terminal no longer reaches it
-		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-		<-sig
-		server.StopRemoteHost()
-		live.KillAll()
-		term.CloseAll()
-		os.Exit(130)
-	}()
-	go live.Reap()
-	go func() {
-		_ = uploads.SweepOlderThan(uploads.MaxAge)
-		for range time.Tick(uploads.SweepEvery) {
-			_ = uploads.SweepOlderThan(uploads.MaxAge)
-		}
-	}()
+	go sweepUploads()
 	url := fmt.Sprintf("http://127.0.0.1:%d", config.Port)
 	addr := fmt.Sprintf("127.0.0.1:%d", config.Port) // localhost only unless --net: this endpoint runs Claude Code with your permissions
 	if config.Net {
@@ -373,6 +559,14 @@ func main() {
 	}
 	// bind before opening a tab: with the port taken, the tab would show whatever project holds it
 	ln, err := net.Listen("tcp", addr)
+	if errors.Is(err, syscall.EADDRINUSE) && useHub {
+		for range 10 { // two started at once: the other one is about to write hub.json
+			time.Sleep(300 * time.Millisecond)
+			if handOver(headless) {
+				return
+			}
+		}
+	}
 	if err != nil {
 		msg, same := portTaken(err, url, config.Root)
 		fmt.Println(msg)
@@ -382,6 +576,48 @@ func main() {
 		}
 		os.Exit(1)
 	}
+	handler, page, forget := server.Handler(), url, func() {}
+	if useHub {
+		exe, err := os.Executable()
+		if err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		h, err := hub.New(exe)
+		if err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		trust := ""
+		if config.Cloned {
+			trust = os.Getenv(config.TrustEnv)
+		}
+		id := h.Add(config.Root, os.Environ(), trust)
+		if err := h.Announce(config.Port, config.Net); err != nil {
+			fmt.Println("Other folders can't be added:", err)
+		}
+		handler, page, forget, stopChildren = h, hub.URL(config.Port, id), hub.Forget, h.Stop
+	}
+	shutdown := func(code int) {
+		forget()
+		stopChildren()
+		server.StopRemoteHost()
+		live.KillAll()
+		term.CloseAll()
+		os.Exit(code)
+	}
+	if h, ok := handler.(*hub.Hub); ok {
+		h.Quit = func() { shutdown(0) }
+		go h.Sleep()
+	}
+	go restartOnChange()
+	go func() { // each claude runs in its own process group, so Ctrl+C in this terminal no longer reaches it
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		<-sig
+		shutdown(130)
+	}()
+	go live.Reap()
 	fmt.Printf("Opening drawa UI for %s\n\n", config.Root)
 	fmt.Printf("  - Local:   %s\n", url)
 	if config.Net {
@@ -400,10 +636,10 @@ func main() {
 	}
 	if !headless && os.Getenv("DRAWA_OPENED") == "" { // set before exec, so self-restarts don't open another tab
 		os.Setenv("DRAWA_OPENED", "1")
-		openBrowser(url)
+		openBrowser(page)
 	}
 	go versionWarnings()
-	if err := http.Serve(ln, server.Handler()); err != nil {
+	if err := http.Serve(ln, handler); err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}

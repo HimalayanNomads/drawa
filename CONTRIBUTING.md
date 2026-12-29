@@ -131,7 +131,7 @@ flowchart TB
     ui["Session cards and windows"] --> engine["Canvas engine"] --> client["Server client"]
   end
 
-  subgraph go["Backend · main.go + internal/"]
+  subgraph go["Backend · main.go + internal/ · one server per folder, behind the hub (internal/hub)"]
     direction LR
     api["HTTP API and event stream"] --> procs["Session manager · agent backends"]
     api --> repo["Git, GitHub and files"]

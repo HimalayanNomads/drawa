@@ -4,6 +4,7 @@ import { openFileAt } from '../canvas/core/find';
 import { centerOn } from '../canvas/core/placement';
 import { files, pinFile, refreshSelection, setInspector } from '../canvas/graph/sessionwins';
 import { api, q, type TreeItem } from '../lib/api';
+import { base } from '../lib/base';
 import { $, make, pathEl, pressed, revealIn, toast } from '../lib/dom';
 import { enhance, enhanceMarked, highlighter, md } from '../lib/markdown';
 import { tipText } from '../lib/tooltip';
@@ -184,7 +185,7 @@ export function mdView(p: string, text: string) {
     const s = img.getAttribute('src') ?? '';
     if (!s || NON_RELATIVE_URL.test(s)) continue;
     try {
-      img.src = `/api/raw?path=${q(decodeURIComponent(new URL(s, dir).pathname.slice(1)))}`;
+      img.src = `${base}/api/raw?path=${q(decodeURIComponent(new URL(s, dir).pathname.slice(1)))}`;
     } catch {
       /* a stray % in the path: left as written */
     }

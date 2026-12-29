@@ -1,6 +1,7 @@
 // biome-ignore-all assist/source/organizeImports: import order here is evaluation order, which sets registration order (see CLAUDE.md)
 // The live connection to a card's Claude process: send messages, and read its output stream (re-attaching
 // after network drops or a reload) until the process exits.
+import { base } from '../../lib/base';
 import { make, uuid, iconButton, ICON, toast, button } from '../../lib/dom';
 import { post } from '../../lib/api';
 import { requestEnded } from '../../canvas/graph/graph';
@@ -230,10 +231,18 @@ export function attach(_S?: Session) {
   soon = setTimeout(listenToCards, 30); // cards restored or opened together share one re-open
 }
 
+addEventListener('visibilitychange', () => {
+  if (!base) return;
+  if (!document.hidden) return void attach();
+  conn?.abort();
+  conn = null;
+});
+
 /** (Re)open the page's one event stream when the set of cards it reads changed. Only the tab that owns the server
  *  reads. */
 function listenToCards() {
-  if (!ownsServer()) return;
+  // Workspaces share an origin's ~6 connections: a hidden tab gives its stream up and reattaches when shown.
+  if (!ownsServer() || (base && document.hidden)) return;
   // re-open when cards come or go, or when a card not attached yet got a different start (a restore sets it after the
   // card exists: e.g. line 0 for one whose transcript isn't written yet)
   const extra = parts.map(part => part.key()).join(';'),
@@ -263,7 +272,7 @@ async function readStream(ctrl: AbortController) {
   let res: Response;
   try {
     const more = parts.map(part => part.query()).filter(Boolean);
-    res = await fetch(`/api/events?page=${page}&c=${c}${more.map(query => `&${query}`).join('')}`, {
+    res = await fetch(`${base}/api/events?page=${page}&c=${c}${more.map(query => `&${query}`).join('')}`, {
       signal: ctrl.signal,
     });
   } catch {

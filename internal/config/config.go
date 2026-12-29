@@ -3,6 +3,7 @@
 package config
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -36,8 +38,25 @@ func maxLive() int {
 	return max(n, 0)
 }
 
+// ChildKey is set on a server the workspace hub started (internal/hub): /api requests must carry it. Taken out of
+// the environment at once, so agents and terminals don't inherit it and a drawa run from one isn't taken for a child.
+var ChildKey = takeEnv(ChildKeyEnv)
+
+var Child = ChildKey != ""
+
+const (
+	ChildKeyEnv  = "DRAWA_CHILD_KEY"
+	ChildPortEnv = "DRAWA_CHILD_PORT" // not DRAWA_PORT: terminals would inherit the child's port as the user's choice
+)
+
+func takeEnv(k string) string {
+	v := os.Getenv(k)
+	os.Unsetenv(k)
+	return v
+}
+
 func port() int {
-	if v := os.Getenv("DRAWA_PORT"); v != "" {
+	if v := cmp.Or(takeEnv(ChildPortEnv), os.Getenv("DRAWA_PORT")); v != "" {
 		if p, err := strconv.Atoi(v); err == nil && p > 0 && p < 65536 {
 			return p
 		}
@@ -99,6 +118,27 @@ func netToken() string {
 	return t
 }
 
+// Command is `drawa start`, `stop` or `status`, which run drawa in the background (see main.go); "" otherwise. A
+// folder with one of those names is opened as ./start.
+var Command, rest = splitCommand(os.Args[1:])
+
+// splitCommand takes Command (the first argument that isn't a flag) out of the command line.
+func splitCommand(args []string) (string, []string) {
+	for i, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if a == "start" || a == "stop" || a == "status" {
+			return a, slices.Delete(slices.Clone(args), i, i+1)
+		}
+		break
+	}
+	return "", args
+}
+
+// Args is the command line without the program and Command.
+func Args() []string { return rest }
+
 // Root is the project folder Claude works in: the first non-flag argument, default the current folder. A GitHub
 // URL maps to its clone folder in the cache (a local path of the same name wins); main() does the cloning, since
 // this runs at init and must not touch the network.
@@ -129,7 +169,7 @@ func TrustFor(v, root string) (trust, ok bool) {
 
 func rootDir() string {
 	arg := "."
-	for _, a := range os.Args[1:] {
+	for _, a := range Args() {
 		if !strings.HasPrefix(a, "-") {
 			arg = a
 			break
