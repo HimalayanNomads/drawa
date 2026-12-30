@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 
-	"drawa/internal/config"
 	"drawa/internal/voice"
 )
 
@@ -16,7 +15,7 @@ func voiceRoute(q url.Values) (any, int, error) { return voice.Status(), 200, ni
 // voiceOp is POST /api/voice: install or remove the local voices. Only from this machine: with --net, a device
 // holding the network link may use the voices, but installing programs on this computer is a step further.
 func voiceOp(w http.ResponseWriter, r *http.Request, body map[string]any) {
-	if config.Shared() && !loopback(r) {
+	if !loopback(r) {
 		sendJSON(w, map[string]any{"error": "local voices install only on the machine running drawa"}, 403)
 		return
 	}

@@ -97,6 +97,7 @@ func TestUntar(t *testing.T) {
 		&tar.Header{Name: "piper/piper", Typeflag: tar.TypeReg, Mode: 0o755},
 		&tar.Header{Name: "piper/espeak-ng-data/en_dict", Typeflag: tar.TypeReg, Mode: 0o644},
 		&tar.Header{Name: "piper/libx.so", Typeflag: tar.TypeSymlink, Linkname: "libx.so.1"},
+		&tar.Header{Name: "piper/bin/piper2", Typeflag: tar.TypeLink, Linkname: "piper/piper"},
 		&tar.Header{Name: "other/skipped", Typeflag: tar.TypeReg, Mode: 0o644},
 	)
 	dest := filepath.Join(t.TempDir(), "out")
@@ -112,14 +113,19 @@ func TestUntar(t *testing.T) {
 	if link, _ := os.Readlink(filepath.Join(dest, "libx.so")); link != "libx.so.1" {
 		t.Errorf("link = %q", link)
 	}
+	if !executable(filepath.Join(dest, "bin", "piper2")) {
+		t.Error("a hard link was skipped")
+	}
 	if _, err := os.Stat(filepath.Join(dest, "skipped")); err == nil {
 		t.Error("an entry outside the prefix was unpacked")
 	}
 
 	for name, h := range map[string]*tar.Header{
-		"dotdot path":  {Name: "piper/../../evil", Typeflag: tar.TypeReg, Mode: 0o644},
-		"link outside": {Name: "piper/evil", Typeflag: tar.TypeSymlink, Linkname: "../../etc/passwd"},
-		"link abs":     {Name: "piper/evil", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
+		"dotdot path":            {Name: "piper/../../evil", Typeflag: tar.TypeReg, Mode: 0o644},
+		"link outside":           {Name: "piper/evil", Typeflag: tar.TypeSymlink, Linkname: "../../etc/passwd"},
+		"link abs":               {Name: "piper/evil", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
+		"hard link outside":      {Name: "piper/evil", Typeflag: tar.TypeLink, Linkname: "piper/../../evil"},
+		"hard link not unpacked": {Name: "piper/evil", Typeflag: tar.TypeLink, Linkname: "/etc/passwd"},
 	} {
 		if err := untar(makeTar(t, h), "piper/", filepath.Join(t.TempDir(), "out")); err == nil {
 			t.Errorf("%s: unpacked", name)

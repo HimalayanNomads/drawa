@@ -1,9 +1,11 @@
 // Guards the addresses --net and --tailscale open up. Only a loopback peer (by RemoteAddr: the Host header is the
-// client's to forge) skips it. A valid ?token= is swapped for a cookie so the rest of a browser's own requests
+// client's to forge) skips it, and only on the server's own port: everything on the one Tailscale passes requests to is
+// from another device. A valid ?token= is swapped for a cookie so the rest of a browser's own requests
 // pass automatically, and an address that guesses wrong too many times is locked out for a while.
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"net"
 	"net/http"
@@ -30,8 +32,12 @@ var (
 // netAuthorized reports whether this request may proceed; when it returns false it has already answered
 // (403, or the redirect that drops a valid ?token= from the address bar).
 func netAuthorized(w http.ResponseWriter, r *http.Request) bool {
-	if !config.Shared() || loopback(r) {
+	if loopback(r) {
 		return true
+	}
+	if !config.Shared() { // some proxy on this machine (a share left on for this port): there's no token to ask for
+		netRefuse(w, r, "Drawa isn't shared with other devices. Start it with --tailscale or --net to open it there.")
+		return false
 	}
 	addr := remoteAddr(r)
 	if lockedOut(addr) {
@@ -121,6 +127,18 @@ func loopback(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// fromTailnet marks a request that came in on the port only Tailscale's proxy uses.
+type fromTailnet struct{}
+
+// TailnetHandler is Handler for that port. Its requests all arrive over loopback, whoever made them, so where they came
+// in is what says they're another device's, not a header a proxy may leave out.
+func TailnetHandler() http.Handler {
+	h := Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), fromTailnet{}, true)))
+	})
+}
+
 // remoteAddr is the device a request came from. A proxy on this machine (tailscale serve) connects over loopback and
 // names the device in X-Forwarded-For: whatever Host such a request claims, it isn't this machine's own. From anywhere
 // else the header is the client's to forge, so it's ignored.
@@ -130,7 +148,8 @@ func remoteAddr(r *http.Request) string {
 		addr = h
 	}
 	if ip := net.ParseIP(addr); ip != nil && ip.IsLoopback() {
-		if via := r.Header.Values("X-Forwarded-For"); len(via) > 0 {
+		via := r.Header.Values("X-Forwarded-For")
+		if len(via) > 0 || r.Context().Value(fromTailnet{}) != nil {
 			return "via " + strings.Join(via, ", ") // never parses as an address, so never as loopback
 		}
 	}

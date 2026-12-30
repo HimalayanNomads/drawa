@@ -65,8 +65,8 @@ var Dist = filepath.Join(Repo, "web", "dist")
 // network can reach the server too. Off by default, since this endpoint runs Claude Code with your permissions.
 var Net = hasFlag("--net")
 
-// Tailscale is true when --tailscale was passed: your own devices reach the server at this machine's https Tailscale
-// address (internal/tailnet).
+// Tailscale is true when --tailscale was passed: devices on your Tailscale network reach the server at this machine's
+// https address there (internal/tailnet).
 var Tailscale = hasFlag("--tailscale")
 
 // Shared reports whether other devices can reach the server at all, and so need the token.

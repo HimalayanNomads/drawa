@@ -30,6 +30,7 @@ func TestVoiceNotInstalled(t *testing.T) {
 	voice.Dir = filepath.Join(t.TempDir(), "voices")
 	t.Cleanup(func() { voice.Dir = was })
 	req := httptest.NewRequest("POST", "/api/speak", nil)
+	req.RemoteAddr = "127.0.0.1:5000"
 	rec := httptest.NewRecorder()
 	speak(rec, req, map[string]any{"text": "hi"})
 	if rec.Code != 404 {

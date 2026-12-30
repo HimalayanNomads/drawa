@@ -426,9 +426,9 @@ func fetchSmall(url string, limit int64) ([]byte, error) {
 // maxFile is the most one file in an archive may be: Kokoro's model is 346MB.
 const maxFile = 400 << 20
 
-// untar unpacks the entries under prefix from a .tar.gz or .tar.bz2 into dest, without it. Only files, folders and
-// symlinks to a file beside them (the .so version links) are taken; any path that would land outside dest, or a file
-// past maxFile, refuses the whole archive. The progress bar follows how much of the archive has been read.
+// untar unpacks the entries under prefix from a .tar.gz or .tar.bz2 into dest, without it. Only files, folders,
+// symlinks to a file beside them (the .so version links) and hard links are taken; any path that would land outside
+// dest, or a file past maxFile, refuses the whole archive. The progress bar follows how much of the archive has been read.
 func untar(archive, prefix, dest string) error {
 	f, err := os.Open(archive)
 	if err != nil {
@@ -456,15 +456,13 @@ func untar(archive, prefix, dest string) error {
 		if err != nil {
 			return err
 		}
-		rel, ok := strings.CutPrefix(h.Name, prefix)
-		if !ok || rel == "" {
+		path, err := unpacked(h.Name, prefix, dest)
+		if err != nil {
+			return err
+		}
+		if path == "" {
 			continue
 		}
-		rel = filepath.Clean(filepath.FromSlash(rel))
-		if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("unsafe path %q", h.Name)
-		}
-		path := filepath.Join(dest, rel)
 		switch h.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(path, 0o755); err != nil {
@@ -496,8 +494,35 @@ func untar(archive, prefix, dest string) error {
 			if err := os.Symlink(h.Linkname, path); err != nil {
 				return err
 			}
+		case tar.TypeLink: // a second name for a file earlier in the archive
+			from, err := unpacked(h.Linkname, prefix, dest)
+			if err != nil {
+				return err
+			}
+			if from == "" {
+				return fmt.Errorf("%q links to %q, which isn't unpacked", h.Name, h.Linkname)
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return err
+			}
+			if err := os.Link(from, path); err != nil {
+				return err
+			}
 		}
 	}
+}
+
+// unpacked is where an archive's entry goes in dest: "" for one outside prefix, an error for one that would leave dest.
+func unpacked(name, prefix, dest string) (string, error) {
+	rel, ok := strings.CutPrefix(name, prefix)
+	if !ok || rel == "" {
+		return "", nil
+	}
+	rel = filepath.Clean(filepath.FromSlash(rel))
+	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("unsafe path %q", name)
+	}
+	return filepath.Join(dest, rel), nil
 }
 
 // Remove deletes everything under Dir; refused while an install runs.

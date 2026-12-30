@@ -79,6 +79,14 @@ func TestNetAuth(t *testing.T) {
 			}
 		}
 	}
+	// on the port only Tailscale's proxy uses, a request is another device's even when nothing on it says so
+	bare := httptest.NewRequest("GET", "/api/info", nil)
+	bare.Host, bare.RemoteAddr = "localhost:8765", "127.0.0.1:5000"
+	if rec := httptest.NewRecorder(); true {
+		if TailnetHandler().ServeHTTP(rec, bare); rec.Code != 403 {
+			t.Errorf("Tailscale's port, no X-Forwarded-For, no token: status %d, want 403", rec.Code)
+		}
+	}
 	forged := httptest.NewRequest("GET", "/api/info", nil)
 	forged.Host, forged.RemoteAddr = netHost, lan
 	forged.Header.Set("X-Forwarded-For", "127.0.0.1")
@@ -114,5 +122,34 @@ func TestNetAuth(t *testing.T) {
 	netAuthMu.Unlock()
 	if lockedOut("10.0.0.9") || len(netLocked) != 0 {
 		t.Error("an expired lock wasn't lifted and dropped")
+	}
+}
+
+// Not sharing, there's no token: a request another device made through a proxy on this machine (a share left on for this
+// port) is refused, whatever it asks for.
+func TestNotSharedRefusesOtherDevices(t *testing.T) {
+	if config.Shared() {
+		t.Skip("shared")
+	}
+	h := Handler()
+	for _, c := range []struct {
+		method, path, forwarded string
+		want                    int
+	}{
+		{"GET", "/api/info", "100.64.0.7", 403},
+		{"POST", "/api/term", "100.64.0.7", 403},
+		{"GET", "/api/info", "", 200},
+	} {
+		req := httptest.NewRequest(c.method, c.path, strings.NewReader("{}"))
+		req.Host, req.RemoteAddr = selfHost, "127.0.0.1:5000"
+		req.Header.Set("Origin", selfOrigin)
+		req.Header.Set("Content-Type", "application/json")
+		if c.forwarded != "" {
+			req.Header.Set("X-Forwarded-For", c.forwarded)
+		}
+		rec := httptest.NewRecorder()
+		if h.ServeHTTP(rec, req); rec.Code != c.want {
+			t.Errorf("%s %s forwarded from %q: status %d, want %d", c.method, c.path, c.forwarded, rec.Code, c.want)
+		}
 	}
 }

@@ -120,7 +120,7 @@ Drawa opens http://127.0.0.1:8765 in your browser, and Claude works in that fold
 drawa                  # the current folder
 drawa ~/some/project   # any other folder
 drawa --net .          # also reachable from other devices on the network
-drawa --tailscale .    # also reachable from your own devices, over https (voice works there)
+drawa --tailscale .    # also reachable over your Tailscale network, on https (voice works there)
 drawa https://github.com/owner/repo   # clones it into a cache folder and opens it (reruns reuse the clone)
 drawa --clean          # removes cached clones (or pass one repo's URL)
 ```
@@ -140,7 +140,7 @@ By default Drawa only answers on localhost. Pass `--net` (in any position) and, 
 
 It also prints a QR code of the Network link, so a phone can open it with its camera. The Network link lets another device on the same network — a laptop, a phone — open the same workspace. It only works with its `?token=` (a fresh one each run, checked once, then kept in a cookie and dropped from the address), and an address that guesses wrong 5 times locks out for a few minutes. See [Security](#security).
 
-`--tailscale` is the same over [Tailscale](https://tailscale.com), at an `https://<this machine>.<your tailnet>.ts.net` address: only devices signed in to your tailnet reach it, on any network, and the browser allows the microphone there. It needs Tailscale on both devices, with MagicDNS and HTTPS Certificates on in its [DNS settings](https://login.tailscale.com/admin/dns). The link has a QR code and a token too, and the sharing ends when Drawa stops.
+`--tailscale` is the same over [Tailscale](https://tailscale.com), at an `https://<this machine>.<your tailnet>.ts.net` address: devices your tailnet's access rules let through reach it, on any network, and the browser allows the microphone there. That can include other people's devices, if you share your tailnet, so the token is what keeps it yours. It needs Tailscale on both devices, with MagicDNS and HTTPS Certificates on in its [DNS settings](https://login.tailscale.com/admin/dns). The link has a QR code and a token too, and the sharing ends when Drawa does, even if it crashes. Drawa won't start sharing on a port where Tailscale already shares something or has Funnel on.
 
 ## Features
 
@@ -307,7 +307,7 @@ Shortcuts follow Excalidraw's where the tool exists, and don't fire while you're
 
 Drawa is built to run locally for one user:
 
-- The server listens on `127.0.0.1` only, unless you pass `--net` (see [Quick start](#quick-start); `--tailscale` keeps it so, with Tailscale passing requests on), and checks the `Host` header on every request either way.
+- The server listens on `127.0.0.1` only, unless you pass `--net` (see [Quick start](#quick-start); `--tailscale` keeps it so, with Tailscale passing requests to a second port on `127.0.0.1`, where every request needs the token), and checks the `Host` header on every request either way.
 - With `--net` or `--tailscale`, the shared address additionally needs its one-time `?token=`; wrong guesses lock that address out after 5 tries. Still only pass `--net` on a network you trust, and treat the printed link like a password — don't post it anywhere public.
 - Changing requests must come from Drawa's own page (a matching `Origin`).
 - File access is confined to the project folder you opened.
