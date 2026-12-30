@@ -230,6 +230,7 @@ body.has-full :is(#nav,#hint){display:none} /* a window in full view fills the s
 .wcard[data-group=Working] .wmark circle{opacity:.35}
 .wcard[data-group=Working] .wmark path{stroke:var(--accent)}
 .wcard[data-group=Done] .wmark svg{stroke:var(--add-hue)}
+.wcard[data-group=Failed] .wmark svg{stroke:var(--danger)}
 .wage{flex:none;min-width:28px;margin-right:8px;text-align:right;font:11px var(--sans);font-variant-numeric:tabular-nums;color:var(--muted)}
 .wacts{display:flex}
 .waway{display:flex;align-items:center;justify-content:space-between;min-height:28px;margin-top:6px;padding:4px 8px 0 10px;border-top:1px solid var(--line);font:11.5px var(--sans);color:var(--muted)}

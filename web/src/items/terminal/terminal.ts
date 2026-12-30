@@ -345,6 +345,8 @@ command({
   keys: ['Control+Backslash'],
 });
 command({ label: 'Terminal: back to terminal mode', group: 'Windows', alone: true, keys: ['i'] });
+command({ label: 'Terminal: copy the selection', group: 'Windows', alone: true, keys: ['Control+Shift+c'] });
+command({ label: 'Terminal: paste', group: 'Windows', alone: true, keys: ['Control+Shift+v'] });
 
 persist(
   'terminals',

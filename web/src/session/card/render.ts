@@ -16,7 +16,7 @@ export const atWork = (state?: string) => state === 'busy' || state === 'asking'
  *  rest? Its turns had ended by then: the saved state and its time stand. */
 // `n` already counts the line being handled, so the last buffered one is n === backlog
 export const seenBefore = (S: Session) =>
-  S.backlog !== undefined && S.n <= S.backlog && (S.savedState === 'idle' || S.savedState === 'done');
+  S.backlog !== undefined && S.n <= S.backlog && !!S.savedState && !atWork(S.savedState);
 
 /** Header, status classes and composer placeholder from the session's current state. */
 export function renderCard(S: Session) {
@@ -24,7 +24,7 @@ export function renderCard(S: Session) {
   refreshProviderPicker(S);
   refreshFallbackPicker(S);
   const busy = S.pending > 0 || S.bg > 0;
-  const state = S.asks.size ? 'asking' : busy ? 'busy' : S.done ? 'done' : 'idle';
+  const state = S.asks.size ? 'asking' : busy ? 'busy' : (S.news ?? 'idle');
   const was = S.card.dataset.state;
   if (was !== state) {
     S.card.dataset.state = state;

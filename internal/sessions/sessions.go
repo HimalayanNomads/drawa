@@ -100,6 +100,7 @@ type line struct {
 	Type        string `json:"type"`
 	IsSidechain bool   `json:"isSidechain"`
 	IsMeta      bool   `json:"isMeta"`
+	IsAPIError  bool   `json:"isApiErrorMessage"`
 	UUID        string `json:"uuid"`
 	Message     struct {
 		Content any `json:"content"`
@@ -371,6 +372,9 @@ func Load(sid, agent string) []map[string]any {
 		}
 		if d.IsMeta {
 			m["isMeta"] = true // text the CLI added (a skill's instructions, an agent's report): the page folds it, as it does live
+		}
+		if d.IsAPIError {
+			m["error"] = true // the turn failed here: the page shows it as the error it was, not as a reply
 		}
 		if t == "assistant" && d.Message.Usage != nil {
 			m["usage"] = d.Message.Usage // for the context meter

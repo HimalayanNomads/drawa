@@ -6,6 +6,7 @@ export const folded = (card: HTMLElement) => card.classList.contains('min');
 /** A folded card that works, needs you or just finished stays with those: that matters more. */
 export function groupFor(card: HTMLElement): SessionGroup {
   if (card.dataset.state === 'asking') return SessionGroup.NeedsYou;
+  if (card.dataset.state === 'failed') return SessionGroup.Failed;
   if (card.dataset.state === 'busy') return SessionGroup.Working;
   if (card.dataset.state === 'done') return SessionGroup.Done; // finished since you put it away, too
   return folded(card) ? SessionGroup.PutAway : SessionGroup.Idle;
@@ -13,6 +14,7 @@ export function groupFor(card: HTMLElement): SessionGroup {
 /** Each one's mark: a shape of its own, so it doesn't take color to tell them apart. */
 export const MARKS: Record<SessionGroup, string> = {
   [SessionGroup.NeedsYou]: '<path d="M8 1.5 14.5 8 8 14.5 1.5 8Z"/>',
+  [SessionGroup.Failed]: '<path d="M4 4l8 8M12 4l-8 8"/>',
   [SessionGroup.Working]: '<circle cx="8" cy="8" r="5.5"/><path d="M8 2.5A5.5 5.5 0 0 1 13.5 8"/>',
   [SessionGroup.Done]: '<path d="M3 8.5 6.5 12 13 4.5"/>',
   [SessionGroup.Idle]: '<circle cx="8" cy="8" r="3"/>',

@@ -96,7 +96,8 @@ onReplyText((S, block, markdown, done, live) => {
 
 // a reading that voice mode didn't start ends with its turn (voice mode finishes its own, to listen after it)
 onStop((S, reason) => {
-  if (reason === SessionStopReason.Done && !voiceModeOf(S)) void finishReply(S);
+  const over = reason === SessionStopReason.Done || reason === SessionStopReason.Failed;
+  if (over && !voiceModeOf(S)) void finishReply(S);
 });
 
 command({

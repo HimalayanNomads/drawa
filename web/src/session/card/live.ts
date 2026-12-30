@@ -6,9 +6,9 @@ import { post } from '../../lib/api';
 import { requestEnded } from '../../canvas/graph/graph';
 import { toContent, type Ref } from '../../canvas/core/refs';
 import { cards } from './session';
-import { appendToLog, atWork, renderCard } from './render';
+import { appendToLog, atWork, renderCard, seenBefore } from './render';
 import { promptBubble, bubbleText } from './turns';
-import { type Session, SessionStopReason } from '../../types/session';
+import { type Session, SessionStopReason, TurnEnd } from '../../types/session';
 import { refChip, putBack } from '../composer/composer';
 import { handleMessage, type Msg } from '../stream/stream';
 import { thumbnail, imageBlock, type Pasted } from '../composer/images';
@@ -16,6 +16,8 @@ import { askPermission, notify, watching } from './notify';
 import { canvasCall } from '../../canvas/core/tools';
 import { restoreShell, takeShell } from '../composer/shell';
 import { agentsStopped } from '../../items/agent';
+import { resultState } from '../../items/agentstate';
+import { AgentState } from '../../types/windows';
 import { expireAsks } from '../stream/asks';
 import { reload } from './history';
 import { canUnsend, who } from '../../lib/agents';
@@ -69,7 +71,7 @@ export async function send(
   S.queued.push(bubble);
   if (!content) unsent.set(bubble, { prompt, refs, images });
   if (S.title === 'New session') S.title = prompt.slice(0, 48);
-  S.done = false;
+  S.news = undefined;
   const waits = S.pending > 0; // behind a running turn; otherwise Claude starts on it at once, with nothing to take back
   S.pending++;
   renderCard(S);
@@ -324,13 +326,17 @@ async function readStream(ctrl: AbortController) {
 }
 
 /** Working when the layout was saved, and not any more: its turn ended while the page was closed, and its result line
- *  isn't coming. That's news if it finished: the last thing in the transcript is a reply, not a step cut off. */
+ *  isn't coming. The last thing in the transcript says how: a reply, your stop, or else an error or a step cut off. */
 // needs both the saved state and what the stream says, which come in either order: called after each
 export function endedWhileClosed(S: Session) {
   if (!atWork(S.savedState) || S.pending || S.bg || S.asks.size) return;
   S.savedState = undefined;
   delete S.card.dataset.at; // when it ended isn't known
-  S.done ||= !!S.log.lastElementChild?.matches('.md') && !watching(S);
+  const last = S.log.lastElementChild,
+    how = last?.matches('.note.stopped') // (the CLI's marker for that, as stream.ts shows it)
+      ? AgentState.Stopped
+      : resultState(!last?.matches('.md'), last?.textContent ?? '');
+  if (how !== AgentState.Stopped && !watching(S)) S.news ??= how === AgentState.Done ? TurnEnd.Done : TurnEnd.Failed;
   renderCard(S);
 }
 
@@ -444,7 +450,8 @@ async function quotaReached(S: Session, resetsAt: unknown, attempt?: RoutedPromp
   }
   if (!S.card.isConnected || S.stale || S.gen !== interruptedGeneration) return;
   const switched = handoverAfterLimit(S, resetsAt, !attempt?.retried, !!attempt);
-  const done = () => S.pending || notify(S, SessionStopReason.Done);
+  // (switched: the card is another agent's now, which didn't fail)
+  const done = () => S.pending || notify(S, switched ? SessionStopReason.Done : SessionStopReason.Failed);
   if (!attempt) return done();
   if (switched && !attempt.ranTools && attempt.bubble.isConnected) {
     const source = S.segments?.at(-1);
@@ -480,7 +487,12 @@ async function quotaReached(S: Session, resetsAt: unknown, attempt?: RoutedPromp
 /** The card's process is gone: nothing it was doing will finish, and nothing it asked can be answered. Messages it
  *  never read go back in the box, to send again. */
 function ended(S: Session, why: string) {
-  if (S.pending > S.queued.length)
+  if (S.pending > S.queued.length) {
+    // (not one you were stopping: some agents' processes go instead of answering that)
+    if (!seenBefore(S) && !S.stopBtn.dataset.state) {
+      if (!watching(S)) S.news = TurnEnd.Failed;
+      notify(S, SessionStopReason.Failed);
+    }
     appendToLog(
       S,
       make(
@@ -489,6 +501,7 @@ function ended(S: Session, why: string) {
         `Interrupted: ${who(S.backend)} stopped before finishing${why ? ` (${why})` : ''}. Send a message to carry on.`,
       ),
     );
+  }
   let back = 0;
   for (const b of S.queued.splice(0)) {
     b.classList.replace('queued', 'failed');

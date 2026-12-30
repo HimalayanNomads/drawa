@@ -23,6 +23,8 @@ export enum AgentState {
 /** What a session is doing, in the order the Sessions list shows them. */
 export enum SessionGroup {
   NeedsYou = 'Needs you',
+  /** its turn ended on an error, and not looked at yet */
+  Failed = 'Failed',
   Working = 'Working',
   /** finished, and not looked at yet */
   Done = 'Done',

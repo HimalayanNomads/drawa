@@ -12,7 +12,7 @@ import { who } from '../../lib/agents';
 import { api } from '../../lib/api';
 import { phone } from '../../lib/dom';
 import { each, persist } from '../../lib/store';
-import type { Session } from '../../types/session';
+import { type Session, TurnEnd } from '../../types/session';
 import type { CardContent } from '../../types/windows';
 import { hasDraft } from '../composer/drafts';
 import { reportOf } from '../stream/notices';
@@ -136,9 +136,9 @@ persist(
 );
 persist('focus', () => cur?.cid ?? undefined);
 
-/** Finished and not looked at yet, and since when: a reload keeps both. */
+/** How its turn ended, if you haven't looked yet, and since when: a reload keeps both. */
 function setState(S: Session, saved: SavedCard) {
-  S.done ||= saved.state === 'done'; // (or its turn ended while the transcript loaded)
+  S.news ??= Object.values(TurnEnd).find(end => end === saved.state); // (or its turn ended while the transcript loaded)
   S.savedState = saved.state;
   if (saved.at) S.card.dataset.at = String(saved.at);
   if (S.gen || S.gone) endedWhileClosed(S); // the stream was quicker than the transcript
@@ -163,7 +163,7 @@ removable(
   'Sessions are closed, stopping any that are working; their conversations stay in History.',
 );
 
-const STATUS: Record<string, string> = { asking: 'Needs you', busy: 'Working', done: 'Done' };
+const STATUS: Record<string, string> = { asking: 'Needs you', busy: 'Working', done: 'Done', failed: 'Failed' };
 // drop a card on another card's message box: that conversation goes along as context (its recent part, as text)
 referable('session', {
   icon: '◆',

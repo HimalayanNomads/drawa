@@ -179,7 +179,6 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
     mcpTotal: 0,
     mcpConnected: 0,
     cost: 0,
-    done: false,
     card,
     log,
     ta: null!,
@@ -239,9 +238,9 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
     if (e.target !== card) return; // a window inside it
     // put away is dealt with, but undoing that hasn't looked at it
     const min = (e as CustomEvent<boolean>).detail,
-      done = !min && !!S.foldedDone;
-    S.foldedDone = min && S.done;
-    if (min || done) S.done = done;
+      news = min ? undefined : S.foldedNews;
+    S.foldedNews = min ? S.news : undefined;
+    if (min || news) S.news = news;
     if (!min) title.title = RENAME_TIP; // the pointer may still be on it, so no pointerenter to say so
     renderCard(S);
   });
@@ -301,12 +300,12 @@ export function nextWaiting() {
   reveal(S.card);
 }
 
-/** You've looked at this card: a finished one isn't news any more. */
+/** You've looked at this card: how its turn ended isn't news any more. */
 function look(S: Session) {
   lookedAt(S);
-  S.foldedDone = false;
-  if (!S.done) return;
-  S.done = false;
+  S.foldedNews = undefined;
+  if (!S.news) return;
+  S.news = undefined;
   renderCard(S);
 }
 
@@ -384,7 +383,7 @@ export async function clearSession(S: Session) {
     sid: null,
     title: 'New session',
     cost: 0,
-    done: false,
+    news: undefined,
     pending: 0,
     bg: 0,
     blocks: {},

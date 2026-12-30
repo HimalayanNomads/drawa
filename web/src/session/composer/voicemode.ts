@@ -220,11 +220,12 @@ onStop(async (S, reason, question) => {
   await finishReply(S);
   if (!still(S) || withYou()) return;
   unwatch();
-  if (reason === SessionStopReason.Done) {
+  const failed = reason === SessionStopReason.Failed;
+  if (failed || reason === SessionStopReason.Done) {
     // a reply that said nothing aloud as it streamed (all code, say) is summed up from the screen
-    if (!spoke) {
+    if (failed || !spoke) {
       set(VoiceState.Speaking);
-      await speak(readable(lastReply(S)) || `${name} finished.`);
+      await speak(failed ? `${name} hit an error. It's on screen.` : readable(lastReply(S)) || `${name} finished.`);
     }
     if (still(S) && !withYou()) void listen(S);
     return;

@@ -28,7 +28,7 @@ import { appendToLog, follow, renderCard, seenBefore } from '../card/render';
 import { promptBubble } from '../card/turns';
 import { rewindButton } from '../card/rewind';
 import { clearSession } from '../card/session';
-import { SessionStopReason, type Session, type ToolRow, type Block } from '../../types/session';
+import { SessionStopReason, TurnEnd, type Session, type ToolRow, type Block } from '../../types/session';
 import { approval, askSettled, withdrawAsk } from './asks';
 import { thumbnail } from '../composer/images';
 import { notify, watching } from '../card/notify';
@@ -536,8 +536,9 @@ export function handleMessage(S: Session, m: Msg) {
         button('Start a new conversation', '', () => clearSession(S)),
       );
   } else if (m.type === 'result') {
-    if (m.is_error && m.subtype !== 'error_during_execution') appendToLog(S, make('div', 'err', m.result || m.subtype));
-    const cut = m.subtype === 'error_during_execution';
+    const cut = m.subtype === 'error_during_execution', // you stopped it
+      failed = m.is_error && !cut;
+    if (failed) appendToLog(S, make('div', 'err', m.result || m.subtype));
     if (cut) stopped(S);
     const denied = [
       ...new Set<string>(
@@ -566,7 +567,7 @@ export function handleMessage(S: Session, m: Msg) {
     }
     const turns = m.num_turns ?? 0;
     S.cost += m.total_cost_usd ?? 0;
-    if (!seenBefore(S)) S.done = !m.is_error && !watching(S);
+    if (!seenBefore(S)) S.news = cut || watching(S) ? undefined : failed ? TurnEnd.Failed : TurnEnd.Done;
     const foot = appendToLog(
       S,
       make('p', 'foot', `${((m.duration_ms ?? 0) / 1000).toFixed(1)}s · ${turns} turn${turns === 1 ? '' : 's'}`),
@@ -581,7 +582,8 @@ export function handleMessage(S: Session, m: Msg) {
     S.picked = false;
     S.pending = S.queued.length;
     // with a fallback set, quotaReached (live.ts) notifies unless the fallback retries the turn
-    if (!S.pending && !seenBefore(S) && !(m.usage_limit === true && S.fallback)) notify(S, SessionStopReason.Done);
+    if (!S.pending && !seenBefore(S) && !(m.usage_limit === true && S.fallback))
+      notify(S, failed ? SessionStopReason.Failed : SessionStopReason.Done);
     if (!S.pending) {
       S.log.querySelectorAll('details.run:not(.bg)').forEach(d => d.classList.remove('run'));
       if (!S.bg) requestEnded(S);
@@ -650,6 +652,8 @@ export function replay(
         row.append(chip);
       }
     }
+  } else if (m.error) {
+    appendToLog(S, make('div', 'err', blocks.map(b => b.text ?? '').join('\n'))); // as live
   } else {
     for (const b of blocks) {
       startBlock(S, 0, b);
