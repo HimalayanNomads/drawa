@@ -13,7 +13,7 @@ import { onConversationGone } from '../card/gone';
 import { onStop } from '../card/notify';
 import { cur } from '../card/session';
 import { onReplyText } from '../stream/stream';
-import { talksElsewhere } from './dictate';
+import { dictating, talksElsewhere } from './dictate';
 import { voiceModeOf, voiceModeOn } from './voicemode';
 
 const MAX_SPOKEN = 1500; // about a minute and a half: past that it's quicker to read the screen
@@ -74,7 +74,8 @@ export const spokeReply = (S: Session) => !!readings.get(S)?.voice;
 const readsHere = (S: Session) =>
   !talksElsewhere(S) && (only ? only === S.cid && document.hasFocus() : !seenInOwnTab(S.cid));
 /** A reply read aloud without voice mode: the focused card's, when you've asked for that in Settings. */
-const readsTyped = (S: Session) => prefs().readAloud === 'always' && S === cur && !voiceModeOn() && readsHere(S);
+const readsTyped = (S: Session) =>
+  prefs().readAloud === 'always' && S === cur && !voiceModeOn() && !dictating() && readsHere(S);
 
 const passed = new WeakMap<Element, number>(); // how much of a block came while it wasn't this tab's, or card's, to read
 

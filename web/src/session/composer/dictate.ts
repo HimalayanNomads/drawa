@@ -74,6 +74,8 @@ export function takeMicrophone(voice = '') {
 }
 /** Voice mode ended in this tab. */
 export const voiceOver = () => microphone.postMessage({ taken: false, voice: '' });
+/** Is voice typing listening, on any card? Then no reply starts being read aloud: the microphone would type it in. */
+export const dictating = () => !!active;
 /** Is voice mode on for this card in another tab? That one reads its replies. */
 export const talksElsewhere = (S: Session) => elsewhere === S.cid;
 
@@ -127,7 +129,9 @@ async function start(S: Session, button: HTMLButtonElement) {
       if (active === mine) active = undefined;
       pressed(button, false);
       showVoice(S);
-      if (!mine.taken) S.ta.focus();
+      // back to the box, unless you've gone elsewhere meanwhile: your next keys would go to this card
+      const at = document.activeElement;
+      if (!mine.taken && (!at || at === document.body || S.card.contains(at))) S.ta.focus();
       // later, since a form ignores a submit from inside its own
       if (mine.sentAt && !error) setTimeout(() => S.ta.form?.requestSubmit());
     },

@@ -5,9 +5,14 @@ type Box = Pick<
   'value' | 'selectionStart' | 'selectionEnd' | 'setSelectionRange' | 'dispatchEvent'
 >;
 
-const segments = new Intl.Segmenter(undefined, { granularity: 'word' }); // (not every language puts spaces between words)
-const wordEnds = (text: string) =>
-  [...segments.segment(text)].filter(part => part.isWordLike).map(part => part.index + part.segment.length);
+// (not every language puts spaces between words.) Made on first use, and spaces where a browser has no Segmenter
+// (Firefox before 125): built when this module loads, it would stop the whole page there.
+let segments: Intl.Segmenter | undefined;
+const wordEnds = (text: string) => {
+  if (!('Segmenter' in Intl)) return [...text.matchAll(/\S+/g)].map(word => word.index + word[0].length);
+  segments ??= new Intl.Segmenter(undefined, { granularity: 'word' });
+  return [...segments.segment(text)].filter(part => part.isWordLike).map(part => part.index + part.segment.length);
+};
 
 /** Types at the cursor (over the selection) of `box`, replacing the last words each time: `type(words)` puts the latest
  *  guess there. What you type or change meanwhile stays: words you've changed are yours, and only later ones are added. */

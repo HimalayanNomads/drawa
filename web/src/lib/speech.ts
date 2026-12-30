@@ -117,11 +117,19 @@ async function sayInBrowser(text: string, stopped: () => boolean) {
     utterance.onboundary = () => (word = performance.now());
     if (voice) utterance.voice = voice;
     utterance.lang = voice?.lang ?? language();
-    // and in case onend never comes anyway: once the browser has been silent a while, the sentence is over
-    let quiet = 0;
+    // in case onend never comes anyway, the sentence is over once the browser has been silent a while, or (Chrome's
+    // online voices can stop partway through a long sentence while still saying they're speaking) after a slow
+    // reading's time
+    let quiet = 0,
+      spent = 0; // time spent on it, not counting holds
+    const most = 5000 + text.length * 150;
     const watch = setInterval(() => {
       quiet = speechSynthesis.speaking || speechSynthesis.pending || hold ? 0 : quiet + 1;
-      if (quiet >= SILENT_CHECKS || stopped()) end();
+      if (!hold) spent += 500;
+      if (quiet >= SILENT_CHECKS || spent > most || stopped()) {
+        if (spent > most) speechSynthesis.cancel(); // stuck: nothing else would ever play
+        end();
+      }
     }, 500);
     const end = () => {
       clearInterval(watch);
@@ -272,9 +280,8 @@ export function speaker(onStart?: () => void, after?: Promise<void>): Speaker {
       await say();
     } catch {
       // a sentence failed oddly: end the reading (the reply is on screen), or it would never end and voice mode
-      // would never listen again
-      queue.length = 0;
-      ended = true;
+      // would never listen again; stopped, so the rest of the reply isn't read by a speaker nothing can hush
+      self.stop();
     } finally {
       running = false;
       saying = undefined;

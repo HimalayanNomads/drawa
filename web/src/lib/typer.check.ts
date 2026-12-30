@@ -1,4 +1,4 @@
-// Voice typing into a box you're typing in too, checked without a browser. Run: cd web && npx --yes tsx src/lib/typer.check.ts
+// Voice typing into a box you're typing in too, checked without a browser. Run: cd web && pnpm dlx tsx src/lib/typer.check.ts
 import { typer } from './typer';
 
 /** A text box: `|` marks the cursor, `[` and `]` a selection. */
