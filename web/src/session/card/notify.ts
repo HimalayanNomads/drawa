@@ -127,6 +127,7 @@ const announce = (text: string) => {
 function getHeading(session: Session, sessionStopReason: SessionStopReason, question: boolean) {
   const name = who(session.backend);
   if (sessionStopReason === SessionStopReason.Done) return `${name} finished`;
+  if (sessionStopReason === SessionStopReason.Failed) return `${name} hit an error`;
   if (sessionStopReason === SessionStopReason.Plan) return `${name} has a plan ready for review`;
   return `${name} ${question ? 'has questions' : 'needs your approval'}`;
 }
@@ -194,17 +195,22 @@ onWindowsChange(showWaiting); // answered, or closed
 export function notify(session: Session, sessionStopReason: SessionStopReason, question = false) {
   const heading = getHeading(session, sessionStopReason, question),
     message = `${heading}: ${session.title}`,
+    failed = sessionStopReason === SessionStopReason.Failed,
+    over = failed || sessionStopReason === SessionStopReason.Done, // else it waits for you
     away = isAway();
-  if (sessionStopReason !== SessionStopReason.Done) announce(message);
+  if (!over) announce(message);
   if (away) {
     unread++;
     updateTitle();
   }
-  if (sessionStopReason === SessionStopReason.Done) {
+  if (over) {
     if (prefs().completion === CompletionMode.None) return;
     if (!away) {
       if (!session.card.isConnected || watching(session)) return;
-      const completion = cardNotice(session, LUCIDE.check, heading, session.title, () => completion.remove());
+      const completion = cardNotice(session, failed ? LUCIDE.circleX : LUCIDE.check, heading, session.title, () =>
+        completion.remove(),
+      );
+      completion.classList.toggle('failed', failed);
       setTimeout(() => completion.remove(), COMPLETION_NOTICE_TIMEOUT_MS);
       return;
     }
@@ -213,9 +219,9 @@ export function notify(session: Session, sessionStopReason: SessionStopReason, q
     showWaiting();
   }
   if (!away) return;
-  const kind: NotifyKind = sessionStopReason === SessionStopReason.Done ? 'finished' : 'attention';
+  const kind: NotifyKind = over ? 'finished' : 'attention';
   browserNotify(kind, heading, session.title, session.cid + sessionStopReason, {
-    silent: sessionStopReason === SessionStopReason.Done,
+    silent: over,
     onClick: () => {
       if (session.card.isConnected) reveal(session.card);
     },

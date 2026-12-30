@@ -270,7 +270,7 @@ function render() {
       .filter(group => group !== SessionGroup.PutAway)
       .flatMap(rows),
     away = rows(SessionGroup.PutAway),
-    // several at once: what's finished or idle and still out
+    // several at once: what's finished or idle and still out (not a failed one: you haven't seen that yet)
     quiet = query
       ? []
       : cards.filter(card => [SessionGroup.Done, SessionGroup.Idle].includes(groupFor(card)) && !folded(card));
