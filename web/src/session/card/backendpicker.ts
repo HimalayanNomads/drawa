@@ -1,4 +1,4 @@
-import { agentMeta, installed, type Model, metaNow, title } from '../../lib/agents';
+import { type Agent, agentMeta, installed, type Model, metaNow, title } from '../../lib/agents';
 import { make } from '../../lib/dom';
 import { enhance } from '../../lib/select';
 import { saveSoon } from '../../lib/store';
@@ -20,9 +20,12 @@ const providerControls = new WeakMap<Session, HTMLSelectElement>();
 const modelPrefix = 'model:';
 const guestFallback = 'guest';
 
+/** Whether this agent can run the card: a multiplayer card needs one that can work on the host's project, or its copy. */
+const canRun = (S: Session, agent: Agent) => !(S.shared && !agent.shared) && !(S.offline && !agent.ownDir);
+
 function standbyBackend(S: Session) {
   if (S.backend !== 'claude' && S.backend !== 'codex') return;
-  const agents = installed();
+  const agents = installed().filter(agent => canRun(S, agent));
   if (agents.some(agent => agent.name === 'claude') && agents.some(agent => agent.name === 'codex'))
     return S.backend === 'claude' ? 'codex' : 'claude';
 }
@@ -51,6 +54,10 @@ export function refreshProviderPicker(S: Session) {
   const select = providerControls.get(S);
   if (!select) return;
   if (select.value !== S.backend) select.value = S.backend;
+  for (const agent of installed()) {
+    const option = [...select.options].find(({ value }) => value === agent.name);
+    if (option) option.disabled = !canRun(S, agent);
+  }
   const locked = !!(S.sid || S.pending || S.switching || S.segments?.length || (S.gen && !S.gone));
   if (select.disabled !== locked) select.disabled = locked;
   const label = locked ? 'Provider running this conversation' : 'Choose which provider starts this conversation';

@@ -129,7 +129,7 @@ func TestUntrustedArgv(t *testing.T) {
 	defer func() { config.Cloned, config.Trusted = cloned, trusted }()
 	for _, c := range []struct{ cloned, trusted, want bool }{{false, false, false}, {true, true, false}, {true, false, true}} {
 		config.Cloned, config.Trusted = c.cloned, c.trusted
-		if got := strings.Contains(strings.Join(buildArgv("", "", "", "", "", false), " "), "--setting-sources user"); got != c.want {
+		if got := strings.Contains(strings.Join(buildArgv(Spec{}, ""), " "), "--setting-sources user"); got != c.want {
 			t.Errorf("cloned=%v trusted=%v: --setting-sources user in argv = %v", c.cloned, c.trusted, got)
 		}
 	}
@@ -149,5 +149,15 @@ func TestReviewRunsWithoutTools(t *testing.T) {
 	}
 	if k, _ := Lookup("claude"); k.Review == nil {
 		t.Fatal("Claude doesn't offer review")
+	}
+}
+
+// An offline handoff's folder is another person's: the user's own settings only, even while this project is trusted.
+func TestOfflineCardSkipsProjectSettings(t *testing.T) {
+	cloned, trusted := config.Cloned, config.Trusted
+	defer func() { config.Cloned, config.Trusted = cloned, trusted }()
+	config.Cloned, config.Trusted = false, true
+	if argv := strings.Join(buildArgv(Spec{Dir: "/x"}, ""), " "); strings.Count(argv, "--setting-sources user") != 1 {
+		t.Errorf("offline card's argv: %q", argv)
 	}
 }

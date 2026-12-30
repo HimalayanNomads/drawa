@@ -120,6 +120,11 @@ type Kind struct {
 	// no MCP servers and in an empty folder, so text that talks the agent round can change its answer and nothing
 	// else. nil: this agent can't promise that (it reads files or runs commands headless), so it doesn't review.
 	Review func(prompt, text string) (bool, string)
+	// Shared: its cards can work on a host's project: it takes Spec.ShareURL.
+	Shared bool
+	// OwnDir: its cards can work in Spec.Dir. All of it must happen there, and nothing in that folder may configure
+	// the agent (hooks, MCP servers): the files are someone else's.
+	OwnDir bool
 	Warn   func() string // a note for preflight when its CLI is installed (e.g. an untested version), or ""
 	// NoEffort: it can't take a reasoning effort from Drawa; a link saying why, which the page shows beside a disabled
 	// effort picker. "": it takes one (or has no levels to offer, and the picker hides).

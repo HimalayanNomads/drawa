@@ -454,3 +454,31 @@ func TestExitedOtherBackendNoConflict(t *testing.T) {
 		t.Fatalf("err %v, same process %v", err, l == old)
 	}
 }
+
+// Multiplayer cards start only with an agent that can stay on the host's project, or in its offline copy.
+func TestMultiplayerCardsNeedAnAbleAgent(t *testing.T) {
+	dir, share := CardDir, ShareCard
+	defer func() { CardDir, ShareCard = dir, share }()
+	spawned := 0
+	spawn := func(Spec, Sink) (Backend, error) { spawned++; return nopBackend{}, nil }
+	kinds["mp-none"] = Kind{Title: "None", Spawn: spawn}
+	kinds["mp-shared"] = Kind{Title: "Shared", Spawn: spawn, Shared: true}
+	kinds["mp-own"] = Kind{Title: "Own", Spawn: spawn, OwnDir: true}
+	defer func() { delete(kinds, "mp-none"); delete(kinds, "mp-shared"); delete(kinds, "mp-own") }()
+	for _, c := range []struct {
+		kind            string
+		offline, shared bool
+		ok              bool
+	}{
+		{"mp-none", false, false, true}, {"mp-none", true, false, false}, {"mp-none", false, true, false},
+		{"mp-shared", false, true, true}, {"mp-shared", true, false, false}, {"mp-own", true, false, true},
+	} {
+		CardDir = func(string) string { return map[bool]string{true: t.TempDir()}[c.offline] }
+		ShareCard = func(string) bool { return c.shared }
+		before := spawned
+		_, err := New("mp", c.kind, "", "", "", "")
+		if (err == nil) != c.ok || (spawned > before) != c.ok {
+			t.Errorf("%s offline=%v shared=%v: %v, spawned=%v, want ok=%v", c.kind, c.offline, c.shared, err, spawned > before, c.ok)
+		}
+	}
+}

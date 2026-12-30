@@ -132,3 +132,18 @@ func TestShareOverRelay(t *testing.T) {
 		t.Fatal("a guest card's canvas tools include the private handoff transfer")
 	}
 }
+
+// Another device's browser (drawa --tailscale) can use Drawa, but never hand out access to the project.
+func TestOnlyThisMachineDrivesSharing(t *testing.T) {
+	for via, want := range map[string]int{"": 400, "100.64.0.7": 403} { // 400: past the check, to the unknown op
+		req := httptest.NewRequest("POST", "/api/share", strings.NewReader(""))
+		req.RemoteAddr = "127.0.0.1:5000"
+		if via != "" {
+			req.Header.Set("X-Forwarded-For", via)
+		}
+		rec := httptest.NewRecorder()
+		if shareOp(rec, req, []byte(`{"op":"none"}`)); rec.Code != want {
+			t.Errorf("forwarded from %q: status %d, want %d", via, rec.Code, want)
+		}
+	}
+}

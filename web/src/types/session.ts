@@ -48,6 +48,7 @@ export interface Session {
   limitedUntil?: number; // the current CLI's confirmed quota block
   switching?: boolean; // the next send starts a new CLI on this same card
   shared?: boolean; // works on a host's shared project (multiplayer): its agent's file tools are the host's
+  offline?: boolean; // works in an offline copy of a host's project (multiplayer)
   transferring?: boolean; // waiting for the old CLI's send request to settle
   title: string;
   reportedModel: string; // the model the process actually reports running (named by the picker's Default; set from its own output)

@@ -39,6 +39,7 @@ func init() {
 		Blurb: "Your Claude subscription, through the claude CLI", Resume: "claude --resume",
 		Modes: config.Modes, Sid: config.UUIDRe, Unsend: true, Stop: true,
 		Spawn: spawnClaude, Meta: claudeMeta, History: claudeHistory{}, OneShot: claudeOneShot, Review: claudeReview,
+		Shared: true, OwnDir: true,
 	})
 }
 
@@ -82,7 +83,11 @@ func writeMCPConfig(url, shareURL string) (string, error) {
 // managed policy, and what Drawa passes itself (--mcp-config, so the canvas tools keep working). The repo's files
 // can still carry prompt injection once Claude reads them; tool calls go through the approval flow as usual.
 func untrustedArgs() []string {
-	if !config.Untrusted() {
+	return settingsArgs(config.Untrusted())
+}
+
+func settingsArgs(untrusted bool) []string {
+	if !untrusted {
 		return nil
 	}
 	return []string{"--setting-sources", "user"}
@@ -96,25 +101,26 @@ var shareArgs = []string{
 	"--disallowedTools", "Read,Write,Edit,MultiEdit,NotebookEdit,Glob,Grep,LS,Bash",
 }
 
-func buildArgv(sid, mode, model, effort, mcpPath string, shared bool) []string {
-	argv := append(append([]string{}, claudeArgv...), untrustedArgs()...)
+// An offline handoff's folder (s.Dir) holds another person's files, so it's untrusted whatever this project is.
+func buildArgv(s Spec, mcpPath string) []string {
+	argv := append(append([]string{}, claudeArgv...), settingsArgs(config.Untrusted() || s.Dir != "")...)
 	if mcpPath != "" {
 		argv = append(argv, "--mcp-config", mcpPath)
 	}
-	if shared {
+	if s.ShareURL != "" {
 		argv = append(argv, shareArgs...)
 	}
-	if sid != "" {
-		argv = append(argv, "--resume", sid)
+	if s.Sid != "" {
+		argv = append(argv, "--resume", s.Sid)
 	}
-	if config.Modes[mode] {
-		argv = append(argv, "--permission-mode", mode)
+	if config.Modes[s.Mode] {
+		argv = append(argv, "--permission-mode", s.Mode)
 	}
-	if model != "" {
-		argv = append(argv, "--model", model)
+	if s.Model != "" {
+		argv = append(argv, "--model", s.Model)
 	}
-	if config.Efforts[effort] {
-		argv = append(argv, "--effort", effort)
+	if config.Efforts[s.Effort] {
+		argv = append(argv, "--effort", s.Effort)
 	}
 	return argv
 }
@@ -131,7 +137,7 @@ func spawnClaude(s Spec, sink Sink) (be Backend, err error) {
 			}
 		}()
 	}
-	argv := buildArgv(s.Sid, s.Mode, s.Model, s.Effort, c.mcpCfg, s.ShareURL != "")
+	argv := buildArgv(s, c.mcpCfg)
 	if s.Cid == "" { // Meta's private probe: its `/usage` transcript would crowd real sessions out of the list
 		argv = append(argv, "--no-session-persistence")
 	}
