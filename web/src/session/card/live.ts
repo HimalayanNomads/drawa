@@ -1,6 +1,7 @@
 // biome-ignore-all assist/source/organizeImports: import order here is evaluation order, which sets registration order (see CLAUDE.md)
 // The live connection to a card's Claude process: send messages, and read its output stream (re-attaching
 // after network drops or a reload) until the process exits.
+import { markSent } from '../../lib/sent';
 import { make, uuid, iconButton, ICON, toast, button } from '../../lib/dom';
 import { post } from '../../lib/api';
 import { requestEnded } from '../../canvas/graph/graph';
@@ -60,6 +61,7 @@ export async function send(
   const bubble = appendToLog(S, promptBubble(prompt, 'queued')),
     id = uuid();
   bubble.dataset.uuid = id; // Claude's echo carries it too (shown() goes by it)
+  markSent(id); // its reply is read aloud on this device only
   if (refs.length || images.length) {
     const row = make('div', 'refs sent');
     row.append(...images.map(img => thumbnail(img)), ...refs.map(r => refChip(r)));

@@ -38,7 +38,8 @@ import (
 // replies aloud the same way, with Piper (Linux) or Kokoro (Mac) as the local one, and "voiceName" is which of
 // Kokoro's voices. "voiceBargeIn": "on" stops a reply being read the moment
 // you start talking (best with headphones); "off" leaves that to Esc or the voice button. "readAloud": "voice" reads
-// replies in voice mode only; "always" also reads the focused card's replies after a typed message.
+// replies in voice mode only; "always" also reads the focused card's replies after a typed message, on the device that
+// sent it.
 // "cardContent" is where the windows and agents a session card makes open: "external"
 // onto the canvas beside the card, "inline" as tabs inside it (a card's own choice, saved with the layout, wins:
 // web/src/canvas/core/cardcontent.ts).

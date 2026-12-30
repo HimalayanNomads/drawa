@@ -76,7 +76,8 @@ export interface Session {
   stopBtn: HTMLButtonElement;
   blocks: Record<number, Block>;
   tools: Record<string, ToolRow>;
-  pending: number; // messages sent and not yet answered
+  pending: number;
+  askedHere?: boolean; // the message being answered was sent from this browser (lib/sent.ts) // messages sent and not yet answered
   bg: number; // background agents still running
   queued: HTMLElement[]; // bubbles waiting for Claude to pick them up
   picked: boolean; // Claude echoed a message back during the current turn

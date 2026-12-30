@@ -1,6 +1,7 @@
 // biome-ignore-all assist/source/organizeImports: import order here is evaluation order, which sets registration order (see CLAUDE.md)
 // Rendering Claude's stream-json output into a card: text, thinking, tool calls and their results, sub-agent
 // activity, background-agent notifications. Saved transcripts replay through the same path, so the graph rebuilds too.
+import { sentHere } from '../../lib/sent';
 import type { ContentBlock, SavedMessage } from '../../lib/api';
 import { button, iconButton, LUCIDE, make, relPath, truncate } from '../../lib/dom';
 import { save } from '../../lib/store';
@@ -503,6 +504,7 @@ export function handleMessage(S: Session, m: Msg) {
     } else if (text) {
       // Claude picked up a message: ours (queued here), or one this page didn't send (restored card, another tab)
       const q = S.queued.shift();
+      S.askedHere = sentHere(m.uuid, q?.dataset.uuid); // is its reply this device's to read aloud?
       if (q) q.classList.remove('queued');
       // (skipped when already shown: by its uuid when this page rendered it from the stream, else by text, since the
       // transcript writes it when queued but the stream echoes it only once Claude starts)
