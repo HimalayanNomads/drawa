@@ -100,7 +100,8 @@ onReplyText((S, block, markdown, done, live) => {
       reading = beginReply(S, undefined, reading?.finishing);
     }
   }
-  if (!reading || reading.finishing) return;
+  // false: asked on another device (voice mode here may be waiting on the turn all the same)
+  if (!reading || reading.finishing || S.askedHere === false) return;
   const text = speakable(markdown, done),
     from = reading.said.get(block) ?? passed.get(block) ?? 0,
     upTo = done ? text.length : lastSentenceEnd(text, from);
