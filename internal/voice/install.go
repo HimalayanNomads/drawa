@@ -2,6 +2,8 @@ package voice
 
 import (
 	"archive/tar"
+	"bufio"
+	"compress/bzip2"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -13,8 +15,11 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +33,7 @@ type asset struct {
 }
 
 // Piper's last standalone release. Its macOS archives hold an x86_64 program with the libraries it links missing,
-// so only Linux gets Piper; a Mac's own voices are already local, and the page plays them.
+// so only Linux gets Piper; a Mac gets Kokoro instead (kokoro.go).
 // ponytail: Piper's maintained successor (OHF-Voice/piper1-gpl) ships Python wheels only; move to it if Drawa ever
 // takes Python as a dependency.
 var piperReleases = map[string]asset{
@@ -36,11 +41,16 @@ var piperReleases = map[string]asset{
 	"linux/arm64": {"https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_aarch64.tar.gz", "fea0fd2d87c54dbc7078d0f878289f404bd4d6eea6e7444a77835d1537ab88eb", 25 << 20},
 }
 
-func piperAsset() *asset {
-	if a, ok := piperReleases[runtime.GOOS+"/"+runtime.GOARCH]; ok {
-		return &a
+// speech names what this machine installs for spoken replies and how big it is, or "" when there's nothing for it.
+func speech() string {
+	platform := runtime.GOOS + "/" + runtime.GOARCH
+	if _, ok := piperReleases[platform]; ok {
+		return "Piper, about 90MB"
 	}
-	return nil
+	if _, ok := sherpaReleases[platform]; ok {
+		return "Kokoro, about 325MB"
+	}
+	return ""
 }
 
 // The voice: Piper's own list (rhasspy/piper-voices), pinned to a commit so the small config can't change under us.
@@ -67,7 +77,7 @@ var WhisperModels = map[string]asset{
 	"tiny.en": {"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin", "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f", 78 << 20},
 }
 
-// Options say what to install: Speak is Piper and a voice (Linux only), Typing is whisper.cpp and Model (a
+// Options say what to install: Speak is Piper and a voice, or Kokoro on a Mac, Typing is whisper.cpp and Model (a
 // WhisperModels key, default base.en).
 type Options struct {
 	Speak, Typing bool
@@ -79,6 +89,7 @@ var progress struct {
 	sync.Mutex
 	running   bool
 	line, err string
+	percent   int
 }
 
 var ErrInstalling = errors.New("an install is already running")
@@ -124,6 +135,12 @@ func setLine(line string) {
 	progress.Unlock()
 }
 
+func setPercent(percent int) {
+	progress.Lock()
+	progress.percent = percent
+	progress.Unlock()
+}
+
 func finish(err error) {
 	progress.Lock()
 	defer progress.Unlock()
@@ -152,12 +169,18 @@ func install(opts Options, say func(string)) error {
 	if !opts.Speak && !opts.Typing {
 		return errors.New("nothing to install")
 	}
-	if a := piperAsset(); opts.Speak && a != nil {
-		if err := installPiper(*a, say); err != nil {
+	if opts.Speak {
+		platform, err := runtime.GOOS+"/"+runtime.GOARCH, error(nil)
+		if a, ok := piperReleases[platform]; ok {
+			err = installPiper(a, say)
+		} else if a, ok := sherpaReleases[platform]; ok {
+			err = installKokoro(a, say)
+		} else {
+			say("Spoken replies: the browser's own voices (there are no others for this computer)")
+		}
+		if err != nil {
 			return err
 		}
-	} else if opts.Speak {
-		say("Spoken replies: this computer's own voices (Piper runs on Linux only)")
 	}
 	if opts.Typing {
 		if err := installWhisper(model, say); err != nil {
@@ -174,19 +197,7 @@ func installPiper(a asset, say func(string)) error {
 		return nil
 	}
 	if bin, _ := piperPaths(); bin == "" {
-		archive, err := download(a, "Piper", say)
-		if err != nil {
-			return err
-		}
-		defer os.Remove(archive)
-		staging := filepath.Join(Dir, "piper.new")
-		os.RemoveAll(staging)
-		if err := untar(archive, "piper/", staging); err != nil {
-			os.RemoveAll(staging)
-			return fmt.Errorf("unpacking Piper: %w", err)
-		}
-		os.RemoveAll(filepath.Join(Dir, "piper"))
-		if err := os.Rename(staging, filepath.Join(Dir, "piper")); err != nil {
+		if err := unpack(a, "Piper", "piper", say); err != nil {
 			return err
 		}
 	}
@@ -272,8 +283,11 @@ func buildWhisper(dir string, say func(string)) error {
 		cmd := exec.CommandContext(ctx, name, args...)
 		cmd.Dir = src
 		cmd.Env = childEnv("GIT_TERMINAL_PROMPT=0")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("%s: %v: %s", step, err, lastLine(out))
+		var out buildOutput
+		cmd.Stdout, cmd.Stderr = &out, &out
+		defer setPercent(0)
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("%s: %v: %s", step, err, lastLine(out.all))
 		}
 		return nil
 	}
@@ -284,8 +298,10 @@ func buildWhisper(dir string, say func(string)) error {
 	if err != nil || strings.TrimSpace(string(head)) != whisperCommit {
 		return fmt.Errorf("whisper.cpp %s isn't the commit Drawa expects (%s): not building it", whisperTag, whisperCommit[:12])
 	}
+	// no GPU on a Mac: macOS compiles whisper's GPU code when it isn't cached, which held up the words for 6 to 20
+	// seconds; the CPU takes under half a second for a sentence, every time
 	if err := run("Configuring whisper.cpp", "cmake", "-S", ".", "-B", "build", "-DCMAKE_BUILD_TYPE=Release",
-		"-DBUILD_SHARED_LIBS=OFF", "-DWHISPER_BUILD_TESTS=OFF", "-DWHISPER_BUILD_SERVER=OFF", "-DWHISPER_SDL2=OFF"); err != nil {
+		"-DBUILD_SHARED_LIBS=OFF", "-DGGML_METAL=OFF", "-DWHISPER_BUILD_TESTS=OFF", "-DWHISPER_BUILD_SERVER=OFF", "-DWHISPER_SDL2=OFF"); err != nil {
 		return err
 	}
 	jobs := fmt.Sprint(max(1, runtime.NumCPU()))
@@ -300,6 +316,20 @@ func buildWhisper(dir string, say func(string)) error {
 	return os.WriteFile(filepath.Join(dir, "whisper-cli"), data, 0o755)
 }
 
+// buildOutput keeps a step's output, and passes on how far along cmake says the build is ("[ 42%] Building ...").
+type buildOutput struct{ all []byte }
+
+var built = regexp.MustCompile(`\[ *(\d+)%\]`)
+
+func (o *buildOutput) Write(p []byte) (int, error) {
+	if marks := built.FindAllSubmatch(p, -1); marks != nil {
+		percent, _ := strconv.Atoi(string(marks[len(marks)-1][1]))
+		setPercent(min(99, percent))
+	}
+	o.all = append(o.all, p...)
+	return len(p), nil
+}
+
 func haveCompiler() bool {
 	for _, cc := range []string{"c++", "g++", "clang++"} {
 		if _, err := exec.LookPath(cc); err == nil {
@@ -307,6 +337,28 @@ func haveCompiler() bool {
 		}
 	}
 	return false
+}
+
+// unpack downloads an archive and moves the one folder it holds to Dir/name, once all of it is there.
+func unpack(a asset, what, name string, say func(string)) error {
+	archive, err := download(a, what, say)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(archive)
+	say("Unpacking " + what)
+	folder := name + "/"
+	if top, ok := strings.CutSuffix(path.Base(a.url), ".tar.bz2"); ok {
+		folder = top + "/" // sherpa-onnx's archives hold a folder of their own name
+	}
+	dest := filepath.Join(Dir, name)
+	os.RemoveAll(dest + ".new")
+	if err := untar(archive, folder, dest+".new"); err != nil {
+		os.RemoveAll(dest + ".new")
+		return fmt.Errorf("unpacking %s: %w", what, err)
+	}
+	os.RemoveAll(dest)
+	return os.Rename(dest+".new", dest)
 }
 
 // download fetches a into Dir under a temporary name and checks its SHA-256; the caller renames it into place.
@@ -324,6 +376,7 @@ func download(a asset, what string, say func(string)) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	defer setPercent(0)
 	hash := sha256.New()
 	counted := &counter{total: a.size, report: func(pct int) { say(fmt.Sprintf("Downloading %s: %d%%", what, pct)) }}
 	// a release file far past its expected size isn't the file we pinned: stop reading rather than fill the disk
@@ -348,10 +401,12 @@ type counter struct {
 func (c *counter) Write(p []byte) (int, error) {
 	c.done += int64(len(p))
 	if c.total > 0 {
-		if pct := int(min(99, c.done*100/c.total)); pct >= c.last+10 {
+		pct := int(min(99, c.done*100/c.total))
+		if pct >= c.last+10 {
 			c.last = pct - pct%10
 			c.report(c.last)
 		}
+		setPercent(pct)
 	}
 	return len(p), nil
 }
@@ -368,19 +423,31 @@ func fetchSmall(url string, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, limit))
 }
 
-// untar unpacks the entries under prefix into dest, without it. Only files, folders and symlinks to a file beside
-// them (the .so version links) are taken; any path that would land outside dest refuses the whole archive.
+// maxFile is the most one file in an archive may be: Kokoro's model is 346MB.
+const maxFile = 400 << 20
+
+// untar unpacks the entries under prefix from a .tar.gz or .tar.bz2 into dest, without it. Only files, folders and
+// symlinks to a file beside them (the .so version links) are taken; any path that would land outside dest, or a file
+// past maxFile, refuses the whole archive. The progress bar follows how much of the archive has been read.
 func untar(archive, prefix, dest string) error {
 	f, err := os.Open(archive)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	gz, err := gzip.NewReader(f)
+	info, err := f.Stat()
 	if err != nil {
 		return err
 	}
-	tr := tar.NewReader(gz)
+	defer setPercent(0)
+	in := bufio.NewReader(io.TeeReader(f, &counter{total: info.Size(), report: func(int) {}}))
+	unzipped := bzip2.NewReader(in)
+	if magic, _ := in.Peek(3); string(magic) != "BZh" {
+		if unzipped, err = gzip.NewReader(in); err != nil {
+			return err
+		}
+	}
+	tr := tar.NewReader(unzipped)
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -404,6 +471,9 @@ func untar(archive, prefix, dest string) error {
 				return err
 			}
 		case tar.TypeReg:
+			if h.Size > maxFile {
+				return fmt.Errorf("%q is too big", h.Name)
+			}
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				return err
 			}
@@ -411,7 +481,7 @@ func untar(archive, prefix, dest string) error {
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(out, io.LimitReader(tr, 200<<20))
+			_, err = io.Copy(out, tr)
 			out.Close()
 			if err != nil {
 				return err
@@ -473,10 +543,11 @@ func CLI(args []string, out io.Writer) (handled bool, err error) {
 	case has("--voices"):
 		st := Status()
 		yes := map[bool]string{true: "installed", false: "not installed"}
-		fmt.Fprintf(out, "Spoken replies (Piper): %s %s\nVoice typing (whisper.cpp): %s %s\n", yes[st.Speak], st.Voice, yes[st.Typing], st.Model)
-		if !st.CanSpeak {
-			fmt.Fprintln(out, "Piper runs on Linux only; this computer's own voices speak replies here.")
+		speech := st.Speech
+		if speech == "" {
+			speech = "nothing to install for this computer: the browser's own voices speak"
 		}
+		fmt.Fprintf(out, "Spoken replies: %s (%s)\nVoice typing (whisper.cpp): %s %s\n", yes[st.Speak], speech, yes[st.Typing], st.Model)
 		return true, nil
 	}
 	return false, nil

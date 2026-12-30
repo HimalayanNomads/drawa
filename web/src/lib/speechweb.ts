@@ -3,8 +3,9 @@
 // maker's service, which we use only after you've said yes once. Firefox has none: lib/speech.ts says so.
 
 import { VoiceState } from '../types/voice';
-import { confirmBox, toast } from './dom';
+import { confirmBox, make, notice, toast } from './dom';
 import type { Hearing, HearOptions } from './speech';
+import { heardWords, meterMic } from './speechlocal';
 
 // The Web Speech recognition API isn't in TypeScript's DOM types: just the part we use.
 interface RecognitionResult {
@@ -22,6 +23,7 @@ interface Recognition {
   start(): void;
   stop(): void;
   abort(): void;
+  onstart: (() => void) | null;
   onresult: ((event: RecognitionEvent) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
@@ -50,8 +52,9 @@ const CLOUD_KEY = 'drawa:voice:cloud',
   PACK_DECLINED_KEY = 'drawa:voice:no-pack:';
 
 /** Can speech be turned into text on this computer: true, false (use the browser's service), or null when the
- *  language pack failed to download (said why). Asks once before downloading the pack. */
-async function onDevice(lang: string): Promise<boolean | null> {
+ *  language pack failed to download (said why). Asks once before downloading the pack; `onDownload` runs as that
+ *  starts. */
+async function onDevice(lang: string, onDownload: () => void): Promise<boolean | null> {
   if (!Recognizer?.available || !Recognizer.install) return false;
   const pack = { langs: [lang], processLocally: true };
   let status: string;
@@ -62,19 +65,55 @@ async function onDevice(lang: string): Promise<boolean | null> {
   }
   if (status === 'available') return true;
   if (status === 'unavailable' || localStorage.getItem(PACK_DECLINED_KEY + lang)) return false;
-  const download = await confirmBox(
-    `Download speech for ${lang}?`,
-    'Your browser can turn speech into text on this computer after a one-time download of its language pack. What you say then never leaves this computer.',
-    'Download',
-  );
+  const download =
+    status === 'downloading' || // agreed to before, and still going
+    (await confirmBox(
+      `Download speech for ${lang}?`,
+      "Your browser can turn speech into text on this computer after a one-time download of its language pack. What you say then never leaves this computer. Browsers don't show how far along it is; for a download that does, install local voice typing in Settings › Voice.",
+      'Download',
+    ));
   if (!download) {
     localStorage.setItem(PACK_DECLINED_KEY + lang, '1');
     return false;
   }
-  toast('Downloading the speech pack…');
-  if (await Recognizer.install(pack).catch(() => false)) return true;
-  toast("The speech pack didn't download. Try again later");
+  onDownload();
+  const done = downloading();
+  const installed = await Recognizer.install(pack).catch(() => false);
+  done();
+  if (installed) return true;
+  toast("The speech pack didn't download. Try again, or install local voice typing in Settings › Voice");
   return null;
+}
+
+let shown: { waiting: number; hide: () => void } | undefined;
+/** Say the speech pack is downloading, with a spinner and the time it has taken (the browser gives no percentage);
+ *  returns what takes it away. Two cards waiting for the same pack share one. */
+function downloading() {
+  if (!shown) {
+    const time = make('small', 'elapsed', '0:00'),
+      started = performance.now();
+    time.setAttribute('aria-hidden', 'true'); // or a screen reader would read out every second
+    const message = notice('Downloading the speech pack, just this once. You can keep typing.', time);
+    message.classList.add('working');
+    const tick = setInterval(() => {
+      const seconds = Math.round((performance.now() - started) / 1000);
+      time.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    }, 1000);
+    shown = {
+      waiting: 0,
+      hide: () => {
+        clearInterval(tick);
+        message.remove();
+      },
+    };
+  }
+  const mine = shown;
+  mine.waiting++;
+  return () => {
+    if (--mine.waiting) return;
+    mine.hide();
+    shown = undefined;
+  };
 }
 
 /** Has the user agreed to the browser sending audio to its maker? Asks the first time. */
@@ -103,16 +142,23 @@ function why(error: string, local: boolean) {
 /** Start listening with the browser's recognizer; null when it can't (said why) or you declined. */
 export async function webHear(options: HearOptions, lang: string): Promise<Hearing | null> {
   if (!Recognizer) return null;
-  const local = await onDevice(lang);
-  if (local === null || (!local && !(await cloudAllowed()))) return null;
+  const local = await onDevice(lang, () => options.onState?.(VoiceState.Downloading));
+  if (local === null || (!local && !(await cloudAllowed())) || options.wanted?.() === false) return null;
   const recognition = new Recognizer();
   recognition.lang = lang;
   recognition.continuous = true;
   recognition.interimResults = true;
   if (local) recognition.processLocally = true;
   let pause = 0,
-    error = '';
+    error = '',
+    meter: ReturnType<typeof meterMic> | undefined;
+  // Chromium shares the microphone with the recognizer, so the voice deck can show how loud you are; elsewhere
+  // opening it twice can end the recognizer, so there each word heard counts as a sound
+  recognition.onstart = () => {
+    if (Recognizer.available) meter = meterMic();
+  };
   recognition.onresult = event => {
+    if (!meter) heardWords();
     // read from the start each time: a recognizer may deliver a settled result again, which adding on would double
     let heard = '',
       interim = '';
@@ -130,6 +176,7 @@ export async function webHear(options: HearOptions, lang: string): Promise<Heari
   };
   recognition.onend = () => {
     clearTimeout(pause);
+    void meter?.then(mic => mic?.close());
     options.onEnd(error || undefined);
   };
   try {

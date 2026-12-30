@@ -1,6 +1,7 @@
-// Package voice is Drawa's local speech: spoken replies with Piper and voice typing with whisper.cpp, set up on
-// request under ~/.drawa/voices (install.go) and found there, or whisper-cli on PATH, when the page asks. Nothing
-// here runs unless you installed it; the page falls back to the browser's own speech (web/src/lib/speech.ts).
+// Package voice is Drawa's local speech: spoken replies with Piper (Linux) or Kokoro (Mac, kokoro.go) and voice
+// typing with whisper.cpp, set up on request under ~/.drawa/voices (install.go) and found there, or whisper-cli on
+// PATH, when the page asks. It only makes the audio: the page plays it. Nothing here runs unless you installed it;
+// the page falls back to the browser's own speech (web/src/lib/speech.ts).
 package voice
 
 import (
@@ -22,7 +23,8 @@ import (
 	"drawa/internal/config"
 )
 
-// Dir holds everything installed: piper/ (the program), voices/ (Piper voices), whisper/ (whisper-cli and a model).
+// Dir holds everything installed: piper/ (the program) and voices/ (its voices), or sherpa/ and kokoro/ on a Mac,
+// and whisper/ (whisper-cli and a model).
 // A variable so tests can point it at a temporary folder.
 var Dir = defaultDir()
 
@@ -36,27 +38,31 @@ func defaultDir() string {
 
 // State is what GET /api/voice answers: what's installed, and how an install started from Settings is going.
 type State struct {
-	Speak      bool   `json:"speak"`           // Piper and a voice are installed: spoken replies can be local
-	Voice      string `json:"voice,omitempty"` // that voice's name
-	Typing     bool   `json:"typing"`          // whisper-cli and a model are there: voice typing can be local
-	Model      string `json:"model,omitempty"` // that model's name, like base.en
-	CanSpeak   bool   `json:"canSpeak"`        // this machine can install Piper (Linux on amd64 or arm64)
-	Installing bool   `json:"installing"`
-	Progress   string `json:"progress,omitempty"` // the install's last step
-	Error      string `json:"error,omitempty"`    // why the last install stopped
+	Speak      bool    `json:"speak"`            // a voice is installed: spoken replies can be local
+	Voices     []Voice `json:"voices,omitempty"` // the ones to choose from, then
+	Speech     string  `json:"speech,omitempty"` // what this machine can install for that and its size; "" for nothing
+	Typing     bool    `json:"typing"`           // whisper-cli and a model are there: voice typing can be local
+	Model      string  `json:"model,omitempty"`  // that model's name, like base.en
+	Installing bool    `json:"installing"`
+	Progress   string  `json:"progress,omitempty"` // the install's last step
+	Percent    int     `json:"percent,omitempty"`  // how far along that step is; 0 when it doesn't say
+	Error      string  `json:"error,omitempty"`    // why the last install stopped
 }
 
 // Status reports what's installed, read from disk each time (an install from the terminal shows up at once).
 func Status() State {
-	st := State{CanSpeak: piperAsset() != nil}
+	st := State{Speech: speech()}
 	if _, voice := piperPaths(); voice != "" {
-		st.Speak, st.Voice = true, strings.TrimSuffix(filepath.Base(voice), ".onnx")
+		name := strings.TrimSuffix(filepath.Base(voice), ".onnx")
+		st.Speak, st.Voices = true, []Voice{{name, name}}
+	} else if bin, _ := kokoroPaths(); bin != "" {
+		st.Speak, st.Voices = true, kokoroVoices
 	}
 	if _, model := whisperPaths(); model != "" {
 		st.Typing, st.Model = true, strings.TrimSuffix(strings.TrimPrefix(filepath.Base(model), "ggml-"), ".bin")
 	}
 	progress.Lock()
-	st.Installing, st.Progress, st.Error = progress.running, progress.line, progress.err
+	st.Installing, st.Progress, st.Percent, st.Error = progress.running, progress.line, progress.percent, progress.err
 	progress.Unlock()
 	return st
 }
@@ -106,7 +112,7 @@ var (
 	ErrBusy         = errors.New("the voice engine is busy")
 )
 
-// MaxSpeak caps one spoken reply: the page sends a summary-length text, and Piper's time grows with it.
+// MaxSpeak caps one spoken reply: the page sends a summary-length text, and the time to make it grows with it.
 const MaxSpeak = 4000
 
 // One synthesis and one transcription at a time: both take every core they get, and a second one would only make
@@ -122,12 +128,13 @@ func acquire(ctx context.Context, slot chan struct{}) (func(), error) {
 	}
 }
 
-// Speak turns text into a WAV with Piper. The text goes on stdin, never argv. One Piper process stays up between
-// calls (piperProc), so each sentence costs synthesis only, not loading the voice again: what lets the page speak a
-// reply sentence by sentence as it streams.
-func Speak(ctx context.Context, text string) ([]byte, error) {
+// Speak turns text into a WAV with Piper, or else with Kokoro in the voice of that name. Piper takes the text on
+// stdin and one process stays up between calls (piperProc), so each sentence costs synthesis only, not loading the
+// voice again: what lets the page speak a reply sentence by sentence as it streams.
+func Speak(ctx context.Context, text, name string) ([]byte, error) {
 	bin, voice := piperPaths()
-	if voice == "" {
+	program, model := kokoroPaths()
+	if voice == "" && program == "" {
 		return nil, ErrNotInstalled
 	}
 	text = strings.TrimSpace(text)
@@ -137,7 +144,7 @@ func Speak(ctx context.Context, text string) ([]byte, error) {
 	if r := []rune(text); len(r) > MaxSpeak {
 		text = string(r[:MaxSpeak])
 	}
-	// Piper reads a line as one utterance: a reply's line breaks would each pause and restart the voice
+	// a line is one utterance: a reply's line breaks would each pause and restart the voice
 	text = strings.Join(strings.Fields(text), " ")
 	release, err := acquire(ctx, speaking)
 	if err != nil {
@@ -146,6 +153,9 @@ func Speak(ctx context.Context, text string) ([]byte, error) {
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	if voice == "" {
+		return kokoro(ctx, program, model, name, text)
+	}
 	wav, err := piper.say(ctx, bin, voice, text)
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		// a crashed or stale process: start a fresh one and try once more

@@ -108,6 +108,10 @@
 .card .compose .voice.on{background:var(--sel);color:var(--accent-text)}
 .card .compose:is([data-voice=listening],[data-voice=transcribing]){border-color:var(--accent)}
 .card .compose[data-voice=speaking]{border-color:var(--read-hue)}
+.card .compose[data-voice=downloading] .voice.on svg{display:none}
+.card .compose[data-voice=downloading] .voice.on::after{content:"";width:14px;height:14px;border:1.5px solid var(--line-2);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
+/* on a phone the buttons leave the text about 50px, so it gets a row of its own above them */
+@media (max-width:480px){.card .compose{flex-wrap:wrap}.card .compose textarea{flex-basis:calc(100% - 24px)}.card .compose .voice[aria-label^='Voice typing']{margin-left:auto}}
 
 /* Claude's task list, pinned above the message box */
 .card .tasks{margin:0 0 8px}

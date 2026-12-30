@@ -4,9 +4,9 @@
 //	drawa [--net] <github-url>       clones into the cache and opens it
 //	drawa --clean [github-url]       removes cached clones with no unsaved work
 //	drawa --update                   installs the latest release over this binary
-//	drawa --voices-install [--typing] [--tiny]   installs local voices: Piper for spoken replies, whisper.cpp for
-//	                                 voice typing (internal/voice); --voices shows what's installed, --voices-remove
-//	                                 deletes it
+//	drawa --voices-install [--typing] [--tiny]   installs local voices: Piper (Linux) or Kokoro (Mac) for spoken
+//	                                 replies, whisper.cpp for voice typing (internal/voice); --voices shows what's
+//	                                 installed, --voices-remove deletes it
 //	drawa --version
 //
 // --net also listens on the machine's network address, so another device on the same network can open it;

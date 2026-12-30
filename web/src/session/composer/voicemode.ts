@@ -2,15 +2,15 @@
 // like a typed message; the reply is spoken sentence by sentence as it's written (readaloud.ts), and when it's done
 // it listens again. Start talking over a reply (Settings › Voice › Interrupt by talking) or press Esc to stop it and
 // say something new; your words queue for the agent as a typed message would. An approval, a question or a plan is
-// announced and waits for you on screen. Say "stop voice mode" (or press its button) to end it.
+// announced and waits for you on screen. The deck (voicedeck.ts) shows how it's going, wherever the card is. Say "stop voice mode" (or press its button) to end it.
 // ponytail: approvals and questions are answered on screen; answering them by voice is the next step.
 
 import { who } from '../../lib/agents';
 import { ICON, iconButton, pressed, toast } from '../../lib/dom';
 import { command } from '../../lib/keys';
 import { prefs } from '../../lib/prefs';
-import { type Hearing, hear, hush, readable, speak } from '../../lib/speech';
-import { watchForVoice } from '../../lib/speechlocal';
+import { type Hearing, hear, holdSpeech, hush, readable, speak } from '../../lib/speech';
+import { type Overheard, watchForVoice } from '../../lib/speechlocal';
 import { type Session, SessionStopReason } from '../../types/session';
 import { VoiceState } from '../../types/voice';
 import { onConversationGone } from '../card/gone';
@@ -18,6 +18,7 @@ import { onStop } from '../card/notify';
 import { cur } from '../card/session';
 import { finishThenSend, showVoice, stopDictation, typer } from './dictate';
 import { beginReply, finishReply, quietReply, spokeReply } from './readaloud';
+import { closeDeck, deckState, deckWords, openDeck } from './voicedeck';
 
 const STOP_WORDS = /^(please )?(stop|end|exit|quit|turn off)( voice| listening)?( mode)?[.!]?$/i;
 const MAX_EMPTY = 12; // listening turns in a row that heard nothing before voice mode ends by itself
@@ -37,18 +38,13 @@ const buttons = new WeakMap<Session, HTMLButtonElement>();
 /** Is voice mode on for this card? */
 export const voiceModeOf = (S: Session) => on?.S === S;
 
-const TITLES: Record<VoiceState, string> = {
-  [VoiceState.Listening]: 'listening',
-  [VoiceState.Transcribing]: 'turning what you said into text',
-  [VoiceState.Waiting]: 'thinking',
-  [VoiceState.Speaking]: 'speaking, Esc or talk to interrupt',
-};
 function set(state: VoiceState) {
   if (!on) return;
   on.state = state;
   showVoice(on.S, state);
-  const button = buttons.get(on.S);
-  if (button) button.title = `Voice mode: ${TITLES[state]} (Alt+Shift+V to end)`;
+  deckState(state);
+  if (state !== VoiceState.Speaking) unwatch();
+  else if (prefs().voiceBargeIn === 'on') void watch(on.S);
 }
 
 /** Stop listening for you to talk over the reply. */
@@ -66,6 +62,7 @@ export function endVoiceMode() {
   hearing?.abort();
   quietReply(S);
   hush();
+  closeDeck();
   showVoice(S);
   const button = buttons.get(S);
   if (button) {
@@ -86,11 +83,13 @@ function still(S: Session) {
   return false;
 }
 
+const WITH_YOU = [VoiceState.Downloading, VoiceState.Listening, VoiceState.Transcribing];
 /** Is it busy with you (listening, or turning your words into text) rather than with the reply? */
-const withYou = () => on?.state === VoiceState.Listening || on?.state === VoiceState.Transcribing;
+const withYou = () => !!on && WITH_YOU.includes(on.state);
 
-async function listen(S: Session) {
-  if (!still(S)) return;
+/** Listen for what you say next; `from`: you've started already, talking over the reply. */
+async function listen(S: Session, from?: Overheard) {
+  if (!still(S)) return from?.mic.close();
   unwatch();
   const turn: { sentAt?: number } = {};
   on!.turn = turn;
@@ -99,13 +98,16 @@ async function listen(S: Session) {
   const type = typer(S.ta);
   let said = '';
   const hearing = await hear({
+    from,
     untilPause: true,
     onWords: (heard, interim) => {
       if (!mine()) return;
       said = `${heard} ${interim}`.trim();
       type(said);
+      deckWords(said);
     },
     onState: state => mine() && set(state),
+    wanted: mine,
     onEnd: error => {
       if (!mine()) return;
       on!.hearing = undefined;
@@ -164,24 +166,27 @@ function thinking(S: Session) {
   beginReply(S, () => {
     if (!still(S) || on!.state !== VoiceState.Waiting) return;
     set(VoiceState.Speaking);
-    if (prefs().voiceBargeIn === 'on') void watch(S);
   });
 }
 
 /** Talking over the reply stops it and listens: what you say next goes to the agent. */
 async function watch(S: Session) {
-  const stop = await watchForVoice(() => interrupt(S));
-  if (!stop) return;
-  if (still(S) && on!.state === VoiceState.Speaking && !on!.unwatch) on!.unwatch = stop;
-  else stop();
+  if (on!.unwatch) return;
+  let over = false; // (the microphone opens a moment later: called off by then?)
+  on!.unwatch = () => (over = true);
+  const stop = await watchForVoice({ hold: holdSpeech, stop: said => interrupt(S, said) });
+  if (over || !still(S)) stop?.();
+  else on!.unwatch = stop ?? undefined;
 }
 
-function interrupt(S: Session) {
-  if (!still(S) || on!.state !== VoiceState.Speaking) return;
+/** Stop the reply and listen; `said`: you talked over it, and this is what was heard so far. */
+function interrupt(S: Session, said?: Overheard) {
+  if (!still(S) || on!.state !== VoiceState.Speaking) return said?.mic.close();
+  if (said) on!.unwatch = undefined; // its microphone is still in use
   unwatch();
   quietReply(S);
   hush(); // an announcement or a summary isn't part of the reply: left playing, the microphone would hear it
-  void listen(S);
+  void listen(S, said);
 }
 
 /** Send what's in the box, as the send button would. */
@@ -240,7 +245,11 @@ async function start(S: Session) {
   stopDictation();
   on = { S, state: VoiceState.Listening, empty: 0 };
   const button = buttons.get(S);
-  if (button) pressed(button, true);
+  if (button) {
+    pressed(button, true);
+    button.title = 'End voice mode (Alt+Shift+V)';
+  }
+  openDeck(S, { skip: () => interrupt(S), end: endVoiceMode });
   if (S.pending) thinking(S);
   else await listen(S);
 }

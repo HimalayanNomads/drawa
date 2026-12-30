@@ -66,9 +66,10 @@ export function renderCard(S: Session) {
 /** What the message box says while its voice is on (session/composer/dictate.ts sets `data-voice`). */
 function voiceHint(S: Session) {
   const state = S.ta.form?.dataset.voice as VoiceState | undefined;
+  if (state === VoiceState.Downloading) return 'Downloading speech\u2026';
   if (state === VoiceState.Listening) return 'Listening\u2026';
   if (state === VoiceState.Transcribing) return 'Turning what you said into text\u2026';
-  if (state === VoiceState.Speaking) return 'Reading the reply aloud \u00b7 Esc skips';
+  if (state === VoiceState.Speaking) return 'Reading the reply aloud';
   if (state === VoiceState.Waiting) return `${who(S.backend)} is working. Voice mode reads its reply aloud.`;
   return '';
 }

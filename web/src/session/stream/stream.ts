@@ -140,6 +140,12 @@ function startBlock(S: Session, i: number, b: ContentBlock) {
   }
 }
 
+type ToolListener = (S: Session, act: string | undefined, name: string, arg: string) => void;
+const toolListeners: ToolListener[] = [];
+/** `fn` runs as a card's agent starts using a tool: what kind of action it is, if one of ours, the tool's name and
+ *  what it's used on. The voice deck shows it. */
+export const onToolCall = (fn: ToolListener) => void toolListeners.push(fn);
+
 type ReplyTextListener = (S: Session, block: Element, text: string, done: boolean, live: boolean) => void;
 const replyTextListeners: ReplyTextListener[] = [];
 /** `fn` runs as a card's reply text streams (not a sub-agent's): the whole Markdown of one text block so far, its
@@ -263,7 +269,9 @@ function endBlock(S: Session, i: number) {
       if (ACTS[k.name ?? ''] === 'run' && inp.command) io.append(terminal(inp));
       else io.appendChild(make('pre', '', JSON.stringify(inp, null, 2))).dataset.l = 'Input';
     }
-    groupArg(d, d.querySelector('.arg')!.textContent ?? '');
+    const arg = d.querySelector('.arg')!.textContent ?? '';
+    groupArg(d, arg);
+    if (!S.replaying) for (const fn of toolListeners) fn(S, ACTS[k.name ?? ''], k.name ?? 'Tool', arg);
   }
 }
 

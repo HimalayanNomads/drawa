@@ -6,8 +6,10 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -123,6 +125,35 @@ func TestUntar(t *testing.T) {
 			t.Errorf("%s: unpacked", name)
 		}
 	}
+
+	// a file past the limit refuses the archive: cut short, it would be a broken model that looks installed
+	big := &tar.Header{Name: "piper/model", Typeflag: tar.TypeReg, Mode: 0o644, Size: maxFile + 1}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tar.NewWriter(gz).WriteHeader(big)
+	gz.Close()
+	path := filepath.Join(t.TempDir(), "big.tar.gz")
+	os.WriteFile(path, buf.Bytes(), 0o600)
+	if err := untar(path, "piper/", filepath.Join(t.TempDir(), "out")); err == nil || !strings.Contains(err.Error(), "too big") {
+		t.Errorf("a file past the limit: %v", err)
+	}
+}
+
+// Kokoro's archives are bzip2, which Go reads but can't write: this one holds kokoro/model.onnx.
+func TestUntarBzip2(t *testing.T) {
+	data, err := base64.StdEncoding.DecodeString("QlpoOTFBWSZTWbxYZx0AADxdkNIAQAH/BAAA5k+eQAQAAEggAHQgp6Taj1Gg00Gh6mQSShk0AABoB/bO+Rs4EWxcEoh6IFzEthrRGeDIewhsmUjdjZguZ7PkjyQjk4iBAUWgE5gdXRCHRtwwN4TPpStViI/i7kinChIXiwzjoA==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "k.tar.bz2")
+	os.WriteFile(path, data, 0o600)
+	dest := filepath.Join(t.TempDir(), "out")
+	if err := untar(path, "kokoro/", dest); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dest, "model.onnx")); string(got) != "the model" {
+		t.Errorf("unpacked %q", got)
+	}
 }
 
 func TestDownloadChecksSha(t *testing.T) {
@@ -149,6 +180,24 @@ func TestDownloadChecksSha(t *testing.T) {
 	}
 }
 
+// The progress bar follows cmake's own percentages, and stops short of 100 until the step is over.
+func TestBuildOutputPercent(t *testing.T) {
+	t.Cleanup(func() { setPercent(0) })
+	var out buildOutput
+	for _, step := range []struct {
+		line string
+		want int
+	}{{"-- Configuring done\n", 0}, {"[  4%] Building C object\n[ 42%] Building CXX object\n", 42}, {"warning: 80% of\n", 42}, {"[100%] Built target whisper-cli\n", 99}} {
+		io.Copy(&out, struct{ io.Reader }{strings.NewReader(step.line)}) // as os/exec hands it over
+		if got := Status().Percent; got != step.want {
+			t.Errorf("after %q: %d%%, want %d%%", step.line, got, step.want)
+		}
+	}
+	if !strings.HasSuffix(string(out.all), "whisper-cli\n") {
+		t.Errorf("output lost: %q", out.all)
+	}
+}
+
 // script writes an executable shell script: stand-ins for piper and whisper-cli.
 func script(t *testing.T, path, body string) {
 	t.Helper()
@@ -166,7 +215,7 @@ func TestSpeakAndTranscribe(t *testing.T) {
 	if st := Status(); st.Speak || st.Typing {
 		t.Fatalf("empty folder reads as installed: %+v", st)
 	}
-	if _, err := Speak(context.Background(), "hi"); err != ErrNotInstalled {
+	if _, err := Speak(context.Background(), "hi", ""); err != ErrNotInstalled {
 		t.Errorf("Speak before install: %v", err)
 	}
 	// the stand-in piper, like the real one with --output_dir (its 6th argument), writes each stdin line to a WAV
@@ -179,10 +228,10 @@ func TestSpeakAndTranscribe(t *testing.T) {
 		t.Error("a voice without its config counts")
 	}
 	os.WriteFile(filepath.Join(Dir, "voices", "v.onnx.json"), []byte("{}"), 0o644)
-	if st := Status(); !st.Speak || st.Voice != "v" {
+	if st := Status(); !st.Speak || len(st.Voices) != 1 || st.Voices[0].ID != "v" {
 		t.Errorf("Status = %+v", st)
 	}
-	out, err := Speak(context.Background(), "Hello\n\nthere")
+	out, err := Speak(context.Background(), "Hello\n\nthere", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,13 +240,13 @@ func TestSpeakAndTranscribe(t *testing.T) {
 	}
 	// the same process answers the next sentence: the voice isn't loaded again
 	first := piper.cmd
-	if out, err := Speak(context.Background(), "Second."); err != nil || string(out) != "Second.\n" || piper.cmd != first {
+	if out, err := Speak(context.Background(), "Second.", ""); err != nil || string(out) != "Second.\n" || piper.cmd != first {
 		t.Errorf("second sentence: %q %v (same process: %v)", out, err, piper.cmd == first)
 	}
 	// a Piper that died is replaced
 	piper.cmd.Process.Kill()
 	piper.cmd.Wait()
-	if out, err := Speak(context.Background(), "Third."); err != nil || string(out) != "Third.\n" {
+	if out, err := Speak(context.Background(), "Third.", ""); err != nil || string(out) != "Third.\n" {
 		t.Errorf("after a crash: %q %v", out, err)
 	}
 
@@ -215,6 +264,39 @@ func TestSpeakAndTranscribe(t *testing.T) {
 	}
 	if _, err := Transcribe(context.Background(), wav(48000, 1, 160)); err != ErrBadAudio {
 		t.Errorf("48k audio: %v", err)
+	}
+}
+
+// Kokoro's program takes the text as an argument: a reply that reads like one of its options must stay text.
+func TestSpeakKokoro(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stand-ins")
+	}
+	inTemp(t)
+	// the stand-in, like the real one, takes options until "--"; its "audio" is the speaker's number and the text
+	script(t, filepath.Join(Dir, "sherpa", "bin", "sherpa-onnx-offline-tts"), `while [ $# -gt 0 ] && [ "$1" != "--" ]; do
+	case "$1" in --sid=*) sid="${1#*=}" ;; --output-filename=*) out="${1#*=}" ;; esac
+	shift
+done
+shift
+printf '%s|%s' "$sid" "$*" > "$out"
+`)
+	if Status().Speak {
+		t.Error("the program without its model counts")
+	}
+	os.MkdirAll(filepath.Join(Dir, "kokoro"), 0o755)
+	os.WriteFile(filepath.Join(Dir, "kokoro", "model.onnx"), nil, 0o644)
+	if st := Status(); !st.Speak || len(st.Voices) != len(kokoroVoices) {
+		t.Errorf("Status = %+v", st)
+	}
+	for _, c := range []struct{ text, name, want string }{
+		{"Hello\n\nthere", "bf_emma", "7|Hello there"},
+		{"No such voice", "../evil", "0|No such voice"},
+		{"--output-filename=/tmp/evil --sid=3", "af_bella", "1|--output-filename=/tmp/evil --sid=3"},
+	} {
+		if out, err := Speak(context.Background(), c.text, c.name); err != nil || string(out) != c.want {
+			t.Errorf("%q in %q: %q %v, want %q", c.text, c.name, out, err, c.want)
+		}
 	}
 }
 
@@ -242,7 +324,7 @@ func TestCLI(t *testing.T) {
 	if handled, err := CLI([]string{"--voices"}, &out); !handled || err != nil {
 		t.Errorf("--voices: %v %v", handled, err)
 	}
-	if !strings.Contains(out.String(), "Spoken replies (Piper): not installed") {
+	if !strings.Contains(out.String(), "Spoken replies: not installed") {
 		t.Errorf("status: %q", out.String())
 	}
 }

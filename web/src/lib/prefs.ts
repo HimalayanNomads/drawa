@@ -29,7 +29,8 @@ export interface Prefs {
   canvasBg: 'dots' | 'grid' | 'plain'; // canvas/core/view.ts: the canvas's background pattern
   canvasTint: 'default' | 'paper' | 'cool' | 'sage' | 'slate'; // canvas/core/view.ts: the canvas's color (tokens.css)
   voiceInput: VoiceEngine; // lib/speech.ts: what turns speech into text (local whisper.cpp or the browser's)
-  voiceOutput: VoiceEngine; // lib/speech.ts: what reads replies aloud (local Piper or the browser's)
+  voiceOutput: VoiceEngine; // lib/speech.ts: what reads replies aloud (a local voice or the browser's)
+  voiceName: string; // which local voice, by its id in internal/voice
   voiceBargeIn: 'on' | 'off'; // session/composer/voicemode.ts: talking over a reply stops it and listens
   readAloud: 'voice' | 'always'; // session/composer/readaloud.ts: replies read in voice mode, or after typed messages too
   cardContent: CardContent; // canvas/core/cardcontent.ts: what a session card makes opens inside it or on the canvas
@@ -54,6 +55,7 @@ const DEFAULTS: Prefs = {
   canvasTint: 'default',
   voiceInput: VoiceEngine.Auto,
   voiceOutput: VoiceEngine.Auto,
+  voiceName: 'af_bella',
   voiceBargeIn: 'on',
   readAloud: 'voice',
   cardContent: CardContent.External,

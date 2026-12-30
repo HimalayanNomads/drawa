@@ -47,9 +47,9 @@ func voiceOp(w http.ResponseWriter, r *http.Request, body map[string]any) {
 	sendJSON(w, voice.Status(), 200)
 }
 
-// speak is POST /api/speak {text}: a WAV of Piper reading it.
+// speak is POST /api/speak {text, voice}: a WAV of it read aloud, which the page plays.
 func speak(w http.ResponseWriter, r *http.Request, body map[string]any) {
-	wav, err := voice.Speak(r.Context(), str(body["text"]))
+	wav, err := voice.Speak(r.Context(), str(body["text"]), str(body["voice"]))
 	if err != nil {
 		sendJSON(w, map[string]any{"error": err.Error()}, voiceStatus(err))
 		return

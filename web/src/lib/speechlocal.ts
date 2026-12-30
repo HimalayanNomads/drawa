@@ -4,6 +4,7 @@
 import { VoiceState } from '../types/voice';
 import { toast } from './dom';
 import type { Hearing, HearOptions } from './speech';
+import { TalkOver, talkDetector } from './talkover';
 
 const RATE = 16000; // what whisper.cpp takes (internal/voice validWav)
 const MAX_SECONDS = 115; // under the server's two minutes
@@ -66,59 +67,92 @@ async function transcribe(samples: Float32Array): Promise<string> {
   return answer.text ?? '';
 }
 
-/** Start recording for whisper.cpp; null when the microphone can't be used (said why). */
-export async function localHear(options: HearOptions): Promise<Hearing | null> {
-  let stream: MediaStream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
-    });
-  } catch (e) {
-    const name = (e as DOMException).name;
-    toast(
-      name === 'NotAllowedError'
-        ? "Drawa can't use the microphone: allow it in the browser's site settings"
-        : name === 'NotFoundError'
-          ? 'No microphone was found'
-          : `Couldn't open the microphone: ${(e as Error).message}`,
-    );
-    return null;
-  }
-  const audio = new AudioContext();
+let loudest = 0;
+/** How loud the microphone has been since this was last asked (RMS, 0 to 1), whatever has it open; 0 when nothing
+ *  does. For the voice deck, the only one that asks. */
+export function micLevel() {
+  const level = loudest;
+  loudest = 0;
+  return level;
+}
+/** Words arrived from a recognizer whose sound we can't measure: show that something was heard. */
+export const heardWords = () => {
+  loudest = Math.max(loudest, 0.1);
+};
+
+interface Mic {
+  rate: number;
+  onBlock: (block: Float32Array, level: number) => void; // who gets its sound now
+  close(): void;
+}
+/** What you'd already said when you talked over a reply: the microphone, still open, and its last blocks. Listening
+ *  carries on from it (HearOptions.from), so the words that stopped the reply aren't lost. */
+export interface Overheard {
+  mic: Mic;
+  blocks: Float32Array[];
+}
+/** Open the microphone and hand over its sound block by block, with how loud each is; throws when it can't. */
+async function openMic(onBlock: Mic['onBlock'], autoGainControl = true): Promise<Mic> {
+  const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl },
+    }),
+    audio = new AudioContext();
+  let close = () => {
+    stream.getTracks().forEach(track => track.stop());
+    audio.close();
+  };
   workletUrl ??= URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
   try {
     await audio.audioWorklet.addModule(workletUrl);
   } catch (e) {
-    stream.getTracks().forEach(track => track.stop());
-    audio.close();
-    toast(`Couldn't record: ${(e as Error).message}`);
-    return null;
+    close();
+    throw e;
   }
   const source = audio.createMediaStreamSource(stream),
-    recorder = new AudioWorkletNode(audio, 'drawa-recorder');
+    recorder = new AudioWorkletNode(audio, 'drawa-recorder'),
+    release = close;
   source.connect(recorder);
   recorder.connect(audio.destination); // a node nothing pulls from isn't run; it outputs silence
-  const blocks: Float32Array[] = [];
-  let length = 0,
-    floor = 0.01, // the room's noise level, learned as it goes
-    voiceAt = -1, // the block where speech was first heard
-    lastLoud = 0,
+  recorder.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
+    let energy = 0;
+    for (const sample of data) energy += sample * sample;
+    const level = Math.sqrt(energy / data.length);
+    loudest = Math.max(loudest, level);
+    mic.onBlock(data, level);
+  };
+  close = () => {
+    if (!recorder.port.onmessage) return;
+    recorder.port.onmessage = null;
+    source.disconnect();
+    recorder.disconnect();
+    release();
+  };
+  const mic: Mic = { rate: audio.sampleRate, onBlock, close: () => close() };
+  return mic;
+}
+
+/** Only measure the microphone, while the browser's own recognizer listens to it; null when it can't. */
+export const meterMic = () => openMic(() => {}).catch(() => null);
+
+/** Start recording for whisper.cpp; null when the microphone can't be used (said why). */
+export async function localHear(options: HearOptions): Promise<Hearing | null> {
+  const { from } = options,
+    blocks: Float32Array[] = from?.blocks ?? [];
+  let length = blocks.reduce((sum, block) => sum + block.length, 0),
+    floor = from ? 0.002 : 0.01, // the room's noise level, learned as it goes
+    voiceAt = from ? 0 : -1, // the block where speech was first heard
+    lastLoud = performance.now(),
     done = false;
-  const maxSamples = MAX_SECONDS * audio.sampleRate;
 
   /** Stop recording; `keep` sends what was said to be transcribed, otherwise it's thrown away. */
   const finish = async (keep: boolean) => {
     if (done) return;
     done = true;
-    recorder.port.onmessage = null;
-    source.disconnect();
-    recorder.disconnect();
-    stream.getTracks().forEach(track => track.stop());
-    audio.close();
+    mic.close();
     if (!keep || voiceAt < 0) return options.onEnd();
     // from a little before the first loud block to the end
     let skip = 0;
-    for (let index = 0, lead = voiceAt - Math.ceil((LEAD_SECONDS * audio.sampleRate) / 128); index < lead; index++)
+    for (let index = 0, lead = voiceAt - Math.ceil((LEAD_SECONDS * mic.rate) / 128); index < lead; index++)
       skip += blocks[index]?.length ?? 0;
     const all = new Float32Array(length - skip);
     let at = 0,
@@ -133,93 +167,78 @@ export async function localHear(options: HearOptions): Promise<Hearing | null> {
     }
     options.onState?.(VoiceState.Transcribing);
     try {
-      options.onWords(await transcribe(downsample(all, audio.sampleRate)), '');
+      options.onWords(await transcribe(downsample(all, mic.rate)), '');
       options.onEnd();
     } catch (e) {
       options.onEnd(`Couldn't turn the recording into text: ${(e as Error).message}`);
     }
   };
 
-  recorder.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
+  const take = (data: Float32Array, level: number) => {
     blocks.push(data);
     length += data.length;
-    let energy = 0;
-    for (const sample of data) energy += sample * sample;
-    const level = Math.sqrt(energy / data.length),
-      now = performance.now();
-    if (level > Math.max(0.015, floor * 3)) {
+    const now = performance.now();
+    if (level > Math.max(from ? 0.008 : 0.015, floor * 3)) {
       if (voiceAt < 0) voiceAt = blocks.length - 1;
       lastLoud = now;
     } else floor = floor * 0.95 + level * 0.05; // quiet blocks teach the noise level
-    if (length >= maxSamples) void finish(true);
+    if (length >= MAX_SECONDS * mic.rate) void finish(true);
     else if (options.untilPause && voiceAt >= 0 && now - lastLoud > PAUSE_MS) void finish(true);
   };
+  let mic: Mic;
+  try {
+    mic = from?.mic ?? (await openMic(take));
+    mic.onBlock = take;
+  } catch (e) {
+    const name = (e as DOMException).name;
+    toast(
+      name === 'NotAllowedError'
+        ? "Drawa can't use the microphone: allow it in the browser's site settings"
+        : name === 'NotFoundError'
+          ? 'No microphone was found'
+          : `Couldn't open the microphone: ${(e as Error).message}`,
+    );
+    return null;
+  }
   options.onState?.(VoiceState.Listening);
   return { stop: () => void finish(true), abort: () => void finish(false) };
 }
 
-const BARGE_MS = 350; // this long of talking over a reply stops it
+const KEEP_SECONDS = 1.2; // how much of what the microphone heard is kept for `Overheard`: the hint, the check and a little before
 
-/** Listen for you starting to talk while a reply is read aloud, and call `onVoice` once when you do; returns what
- *  stops listening, or null when the microphone can't be used. The browser's echo cancellation takes out most of the
- *  reply, and the level that counts as talking keeps rising with what's left of it, so its own voice doesn't stop it.
+/** What watchForVoice() asks for while a reply is read aloud. */
+export interface TalkingOver {
+  hold(on: boolean): void; // that may be you: hold the reply, and let it carry on if it wasn't
+  stop(said: Overheard): void; // it's you. Its microphone is yours now: listen with it, or close it
+}
+/** Listen for you starting to talk while a reply is read aloud (talkover.ts says how it tells); returns what stops
+ *  listening, or null when the microphone can't be used. The browser's echo cancellation takes out most of the reply.
+ *  Its gain control is off: it would turn what's left of the reply up between your words. So a quiet voice stays quiet.
  *  ponytail: on speakers in a loud room it can still miss you or hear itself; headphones are the sure way, and
  *  Settings › Voice turns it off. */
-export async function watchForVoice(onVoice: () => void): Promise<(() => void) | null> {
-  let stream: MediaStream;
+export async function watchForVoice(over: TalkingOver): Promise<(() => void) | null> {
+  const blocks: Float32Array[] = [];
+  let talking: ReturnType<typeof talkDetector> | undefined,
+    held = false;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false },
-    });
-  } catch {
-    return null;
-  }
-  const audio = new AudioContext();
-  workletUrl ??= URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
-  try {
-    await audio.audioWorklet.addModule(workletUrl);
-  } catch {
-    stream.getTracks().forEach(track => track.stop());
-    audio.close();
-    return null;
-  }
-  const source = audio.createMediaStreamSource(stream),
-    recorder = new AudioWorkletNode(audio, 'drawa-recorder');
-  source.connect(recorder);
-  recorder.connect(audio.destination);
-  let floor = 0.02,
-    loudSince = 0,
-    stopped = false;
-  const armed = performance.now() + 700; // first it learns how loud the reply's echo is
-  const stop = () => {
-    if (stopped) return;
-    stopped = true;
-    recorder.port.onmessage = null;
-    source.disconnect();
-    recorder.disconnect();
-    stream.getTracks().forEach(track => track.stop());
-    audio.close();
-  };
-  recorder.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
-    let energy = 0;
-    for (const sample of data) energy += sample * sample;
-    const level = Math.sqrt(energy / data.length),
-      now = performance.now();
-    if (now < armed) {
-      floor = Math.max(floor * 0.9 + level * 0.1, 0.01);
-      return;
-    }
-    if (level > Math.max(0.04, floor * 3)) {
-      loudSince ||= now;
-      if (now - loudSince >= BARGE_MS) {
-        stop();
-        onVoice();
+    const mic = await openMic(block => {
+      blocks.push(block);
+      if (blocks.length * block.length > KEEP_SECONDS * mic.rate) blocks.shift();
+      talking ??= talkDetector(mic.rate);
+      const now = talking(block);
+      if (now === undefined) return;
+      if (now === TalkOver.Stop) {
+        mic.onBlock = () => {};
+        return over.stop({ mic, blocks });
       }
-      floor = floor * 0.998 + level * 0.002; // what's left of the reply's echo slowly raises the bar
-    } else {
-      loudSince = 0;
-      floor = floor * 0.98 + level * 0.02;
-    }
-  };
-  return stop;
+      held = now === TalkOver.Hold;
+      over.hold(held);
+    }, false);
+    return () => {
+      mic.close();
+      if (held) over.hold(false);
+    };
+  } catch {
+    return null;
+  }
 }

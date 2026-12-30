@@ -41,17 +41,25 @@ export function typer(ta: HTMLTextAreaElement) {
 
 // a closed or cleared card's dictation is thrown away, not typed into a box that's gone or a conversation that ended
 onConversationGone(S => {
-  if (active?.S !== S) return;
-  const { hearing, button } = active;
+  if (active?.S === S) drop();
+});
+
+/** Stop dictating and throw away what isn't in the box yet. */
+function drop() {
+  if (!active) return;
+  const { S, hearing, button } = active;
   active.sent = true; // a hear() still waiting (a permission or language pack prompt) aborts when it returns
   active = undefined;
   hearing?.abort();
   pressed(button, false);
-});
+  showVoice(S);
+}
 
-/** Stop dictating, wherever it is; what was said so far still arrives. */
+/** Stop dictating, wherever it is; what was said so far still arrives. Not listening yet (the speech pack is still
+ *  downloading): it's called off. */
 export function stopDictation() {
-  active?.hearing?.stop();
+  if (active?.hearing) active.hearing.stop();
+  else drop();
 }
 
 const AGAIN_MS = 700; // a second press this long after the first sends what's there (sooner is a held or doubled key)
@@ -77,13 +85,7 @@ export function finishSpeech(S: Session) {
 /** The box was just sent or emptied: stop listening for it, or the words heard so far would be typed right back in. */
 export function boxSent(S: Session) {
   sentByHand(S);
-  if (active?.S !== S) return;
-  const { hearing, button } = active;
-  active.sent = true;
-  active = undefined;
-  hearing?.abort();
-  pressed(button, false);
-  showVoice(S);
+  if (active?.S === S) drop();
 }
 
 async function start(S: Session, button: HTMLButtonElement) {
@@ -97,6 +99,7 @@ async function start(S: Session, button: HTMLButtonElement) {
     untilPause: false,
     onWords: (heard, interim) => !mine.sent && type(`${heard} ${interim}`.trim()),
     onState: state => !mine.sent && showVoice(S, state),
+    wanted: () => !mine.sent,
     onEnd: error => {
       if (mine.sent) return;
       if (error) toast(error);
@@ -110,8 +113,7 @@ async function start(S: Session, button: HTMLButtonElement) {
   });
   if (mine.sent) return hearing?.abort();
   if (!hearing) {
-    if (active === mine) active = undefined;
-    pressed(button, false);
+    if (active === mine) drop();
     return;
   }
   mine.hearing = hearing;
@@ -147,6 +149,6 @@ command({
   group: 'Message box',
   keys: ['Escape'],
   anywhere: true,
-  when: () => !!active,
+  when: () => !!active && !document.querySelector('dialog[open]'), // a prompt first asks something: Esc closes that
   key: () => stopDictation(),
 });
