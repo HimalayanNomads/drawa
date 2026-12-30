@@ -48,10 +48,19 @@ func port() int {
 // Repo is this module's root: where main.go and web/ live. runtime.Caller embeds the build-time source path,
 // so this resolves correctly whether launched via `go run` or a built binary, as long as the source tree hasn't
 // moved since the binary was built (true here: the restart-on-change loop always rebuilds before re-exec'ing).
-var Repo = repoRoot()
+var Repo = repoRoot(sourceFile())
 
-func repoRoot() string {
-	_, thisFile, _, _ := runtime.Caller(0) // .../internal/config/config.go
+func sourceFile() string {
+	_, file, _, _ := runtime.Caller(0) // .../internal/config/config.go
+	return file
+}
+
+func repoRoot(thisFile string) string {
+	// Release builds (-trimpath) have no source tree. Their relative path would resolve against the current folder
+	// and pick up any drawa checkout there; nothing exists under the null device.
+	if !filepath.IsAbs(thisFile) {
+		return os.DevNull
+	}
 	dir, err := filepath.Abs(filepath.Join(filepath.Dir(thisFile), "..", ".."))
 	if err != nil {
 		dir = "."
