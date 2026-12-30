@@ -7,6 +7,7 @@
 import { api, post } from './api';
 import { dropBlob, getBlob, putBlob } from './blobs';
 import { button, confirmBox, ICON, iconButton, notice, project, toast } from './dom';
+import { only } from './only';
 import { markStale, onOwner, saving } from './tabs';
 
 interface Part {
@@ -188,7 +189,7 @@ let current = '',
   problem: HTMLElement | undefined;
 /** The saved layout (all of it, or a slice: `whole`) didn't load: say so once, and offer the last one that did. */
 function fail(raw: string, whole = false) {
-  if (problem) return;
+  if (problem || only) return; // (the canvas tab says so, and can act on it)
   held = whole;
   const fresh = button('Start fresh', '', () => {
     held = false;
@@ -247,6 +248,7 @@ async function saved() {
   // newer here: a save the disk didn't get, or a pan or zoom kept here, over the disk's copy as it still is
   const newerHere = here !== null && (unsynced === disk.rev || localStorage.getItem(VIEW()) === disk.rev);
   if (disk.layout === null || newerHere) return here ?? '{}';
+  if (only) return disk.layout; // a window's own tab only reads: this browser's copy is the canvas tab's to sort out
   if (here === null || here === disk.layout) return disk.layout;
   // this browser's copy is one the disk never got: from before disk saving (never synced), or saves that didn't
   // land (the tab closed with one still queued, a save failed, another device saved first)
@@ -335,8 +337,9 @@ async function useCanvas(layout: string, done?: () => Promise<unknown>) {
   location.reload();
 }
 
-/** Load every slice that was saved, phase by phase (a slice's loader may be async: the next one waits for it). */
-export async function restore() {
+/** Load every slice that was saved, phase by phase (a slice's loader may be async: the next one waits for it). `part`
+ *  picks what to load (a window's own tab). */
+export async function restore(part?: (all: Record<string, any>) => Record<string, any>) {
   let all: Record<string, any> = {};
   const raw = await saved();
   try {
@@ -345,6 +348,7 @@ export async function restore() {
     console.error('restoring the canvas:', e);
     fail(raw, true);
   }
+  if (part) all = part(all);
   restoring = true;
   try {
     for (const [k, v] of Object.entries(all)) if (!parts.has(k)) cache.set(k, JSON.stringify(v)); // no owner here (another version's): keep it
@@ -367,6 +371,7 @@ export async function restore() {
     restoring = false;
     ready = true;
   }
+  if (only) return all;
   if (!problem) backUp(raw).catch(() => {});
   save();
   offerAsides().catch(() => {});

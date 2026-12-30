@@ -2,13 +2,15 @@
 // arrows to items their agent made or edited), removable as part of a selection, and referable (dropped on another
 // card's message box, a conversation goes along as context). Imported by session.ts for these registrations.
 import { ownCardContent, setCardContent } from '../../canvas/core/cardcontent';
-import { byIds, type Rect, savedRect } from '../../canvas/core/items';
-import { fit } from '../../canvas/core/placement';
+import { byIds, onCanvas, type Rect, savedRect } from '../../canvas/core/items';
+import { openedAlone } from '../../canvas/core/owntab';
+import { centerOn, fit } from '../../canvas/core/placement';
 import { referable } from '../../canvas/core/refs';
 import { removable } from '../../canvas/core/select';
 import { itemLinks, link } from '../../canvas/graph/graph';
 import { who } from '../../lib/agents';
 import { api } from '../../lib/api';
+import { phone } from '../../lib/dom';
 import { each, persist } from '../../lib/store';
 import type { Session } from '../../types/session';
 import type { CardContent } from '../../types/windows';
@@ -44,7 +46,16 @@ persist(
   'cards',
   () =>
     cards
-      .filter(S => S.sid || S.pending || S.fallback || S.switching || S.segments?.length || hasDraft(S))
+      .filter(
+        S =>
+          S.sid ||
+          S.pending ||
+          S.fallback ||
+          S.switching ||
+          S.segments?.length ||
+          hasDraft(S) ||
+          openedAlone.has(S.cid),
+      )
       .map(
         (S): SavedCard => ({
           id: S.sid ?? undefined,
@@ -117,7 +128,9 @@ persist(
     loadSessions();
     const f = cards.find(S => S.cid === all.focus || S.sid === all.focus);
     if (f) focus(f);
-    if (!all.view) fit(false);
+    const last = f ?? cards.at(-1);
+    if (phone.matches && last && onCanvas(last.card)) centerOn(last.card, false);
+    else if (!all.view) fit(false);
     if (bad) throw bad;
   },
 );

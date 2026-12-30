@@ -35,6 +35,9 @@ export const creatable = (kind: string, c: Creatable) => {
   makers.set(kind, c);
 };
 
+/** How to set this kind's text from outside, if it can be. */
+export const updaterOf = (kind: string) => makers.get(kind)?.update;
+
 /** A call relayed from the server: run it, answer with an MCP tool result. */
 export async function canvasCall(S: Session, m: { id: string; tool: string; args?: Args }) {
   let result: object;

@@ -2,7 +2,9 @@
 // soon as it's complete, not after the whole reply. Voice mode starts a reading for each turn (beginReply); with
 // Settings › Voice › Read replies aloud on "always", the focused card's replies are read after typed messages too.
 // Text that streams while a reading is quiet (you talked over it, or pressed Esc) is passed over, not saved for later.
+import { seenInOwnTab } from '../../canvas/core/onlywindow';
 import { command } from '../../lib/keys';
+import { only } from '../../lib/only';
 import { prefs } from '../../lib/prefs';
 import { lastSentenceEnd, speakable } from '../../lib/speakable';
 import { hush, type Speaker, speaker, speaking } from '../../lib/speech';
@@ -64,8 +66,10 @@ export function finishReply(S: Session): Promise<void> {
 /** Did this reply say anything aloud yet? */
 export const spokeReply = (S: Session) => !!readings.get(S)?.voice;
 
-/** A reply read aloud without voice mode: the focused card's, when you've asked for that in Settings. */
-const readsTyped = (S: Session) => prefs().readAloud === 'always' && S === cur && !voiceModeOf(S);
+/** A reply read aloud without voice mode: the focused card's, when you've asked for that in Settings. A card open in
+ *  a browser tab of its own is read by the tab you're at, not by both. */
+const readsTyped = (S: Session) =>
+  prefs().readAloud === 'always' && S === cur && !voiceModeOf(S) && (only ? document.hasFocus() : !seenInOwnTab(S.cid));
 
 onReplyText((S, block, markdown, done, live) => {
   const reading = readings.get(S) ?? (readsTyped(S) ? beginReply(S) : undefined);

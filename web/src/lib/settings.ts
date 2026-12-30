@@ -63,6 +63,7 @@ addEventListener('pointerdown', e => {
 command({
   label: 'Close Settings',
   group: 'Canvas',
+  alone: true,
   keys: ['Escape'],
   when: () => !panel.hidden,
   key: () => {

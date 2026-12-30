@@ -5,7 +5,7 @@
 import { swallowNext } from '../../canvas/core/drag';
 import { bringToFront, items, onCanvas, type Rect } from '../../canvas/core/items';
 import { W } from '../../canvas/core/placegeom';
-import { centerOn, spotAt, spotBeside } from '../../canvas/core/placement';
+import { BARS, centerOn, spotAt, spotBeside } from '../../canvas/core/placement';
 import { viewCenter } from '../../canvas/core/view';
 import { expand, makeWindow, RENAME_TIP, toggleCollapse } from '../../canvas/core/window';
 import { moveAllOut, reveal } from '../../canvas/core/windows';
@@ -23,6 +23,7 @@ import {
   iconButton,
   make,
   perFrame,
+  phone,
   ping,
   project,
   toast,
@@ -106,7 +107,7 @@ function emptyState(S: Session) {
  *  (the card a reload makes when none was saved) takes the free spot without panning: the reload must leave the view
  *  where you saved it, or every reload of a canvas without a card would shift it and save the shift. */
 export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; here?: boolean } = {}) {
-  const r = opts.rect ?? (opts.here ? spotInView(W.L, 608) : spotBeside(null, W.L, 608)); // W.L: clamped to a phone's screen
+  const r = opts.rect ?? (opts.here ? spotInView(W.L, cardHeight()) : spotBeside(null, W.L, cardHeight())); // W.L: clamped to a phone's screen
   const close = iconButton(ICON.x, 'Close session', () => askClose(S), 'closebtn');
   // Claude Code's own resume list hides -p sessions, so this is how you open a card's session in a terminal
   const sidBtn = copyButton(() => S.sid ?? '', 'Copy session ID');
@@ -272,7 +273,7 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
   focus(S);
   renderCard(S);
   if (!opts.rect) {
-    if (!opts.here) centerOn(card);
+    if (!opts.here || phone.matches) centerOn(card, !opts.here);
     S.ta.focus({ preventScroll: true });
   }
   return S;
@@ -404,6 +405,9 @@ export async function clearSession(S: Session) {
 }
 
 onSendKey(() => cards.forEach(renderCard)); // the placeholder names the send key
+
+/** A new card's height: on a phone, what fits between its toolbars. */
+const cardHeight = () => (phone.matches ? Math.max(300, Math.min(608, innerHeight - 2 * BARS)) : 608);
 
 /** The free spot nearest the middle of the view, without moving the view. */
 function spotInView(width: number, height: number) {

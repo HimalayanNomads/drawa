@@ -3,6 +3,7 @@
 // apply to that window (or the selection it's in); the empty canvas gets the ones that need no window.
 import { keepOnScreen, make } from '../../lib/dom';
 import { keysOf } from '../../lib/keys';
+import { only } from '../../lib/only';
 import { drawing } from '../ink/ink';
 import { selected } from './select';
 import { stage, world } from './view';
@@ -122,13 +123,23 @@ function keys(e: KeyboardEvent) {
   e.stopPropagation(); // the menu has the keyboard: these aren't canvas shortcuts
 }
 
+/** What a window's menu acts on: the window, or the selection it's in. */
+const selectionWith = (el: HTMLElement) => (selected().includes(el) ? selected() : [el]);
+// a tab's own menu button, on touch screens (canvas/core/window.ts)
+document.addEventListener('windowmenu', e => {
+  const button = (e as CustomEvent<HTMLElement>).detail,
+    at = button.getBoundingClientRect();
+  openMenu(selectionWith(e.target as HTMLElement), at.left, at.bottom + 4, undefined, button);
+});
+
 document.addEventListener('contextmenu', e => {
+  if (only) return; // its rows act on the canvas
   const t = e.target as Element;
   const tab = t.closest('.win-h'),
     el = tab?.parentElement;
   if (el?.classList.contains('item')) {
     e.preventDefault();
-    return openMenu(selected().includes(el) ? selected() : [el], e.clientX, e.clientY); // a selected window brings the selection along
+    return openMenu(selectionWith(el), e.clientX, e.clientY);
   }
   // the empty canvas (not a window's body, which keeps the browser's menu for copying text)
   if (drawing || !stage.contains(t) || (t !== stage && t !== world && t.closest('.item'))) return;

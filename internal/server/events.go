@@ -42,10 +42,10 @@ func gapLine(to int) string { return `{"type":"_gap","to":` + strconv.Itoa(to) +
 // streamEvents is a page's one stream of all its cards' output, as NDJSON lines tagged with the card ("_c").
 // `c` = cid:from:gen,... (from = the card's next line, -1 = only new ones; gen = the process that offset belongs
 // to). A card whose process starts later, or restarts, is read from its first line. `page` names the page for
-// canvas tool calls.
+// canvas tool calls; with `only=1` (a browser tab showing one window) it has no canvas, so it never gets any.
 func streamEvents(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	page := q.Get("page")
+	page, only := q.Get("page"), q.Get("only") != ""
 	if !pageRe.MatchString(page) {
 		http.Error(w, "", 400)
 		return
@@ -136,7 +136,9 @@ func streamEvents(w http.ResponseWriter, r *http.Request) {
 				if h != nil {
 					h.lv.Detach(page)
 				}
-				lv.AddReader(page)
+				if !only {
+					lv.AddReader(page)
+				}
 				h = &heldStream{lv: lv, pos: n}
 				heldMap[cid] = h
 				b, _ := json.Marshal(map[string]any{"type": "attach", "from": n, "gen": lv.Gen, "backend": lv.Kind, "reader": page, "end": snap.End, "busy": snap.Busy, "queued": snap.Queued, "picked": snap.Picked})

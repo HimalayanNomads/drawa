@@ -12,10 +12,11 @@ import './lib/voicesettings'; // Settings › Voice: the engines for voice typin
 import './lib/tooltip'; // the app's own tooltips for every title="…"
 import './lib/update'; // checks GitHub for a newer release and offers to install it
 import { api } from './lib/api';
-import { $, LUCIDE, project, typing, pressed } from './lib/dom';
+import { $, LUCIDE, phone, project, typing, pressed } from './lib/dom';
 import { command } from './lib/keys';
 import { showHelp, showTip } from './lib/help';
 import { persist, restore, saveSoon } from './lib/store';
+import { only } from './lib/only';
 import { onReconnect } from './lib/connection';
 import { apply, zoomAt, onChange, stage, TINTS, view as camera } from './canvas/core/view';
 import { fit } from './canvas/core/placement';
@@ -35,11 +36,12 @@ import './items/diagram';
 import './items/plan/plan';
 import './items/snippet/snippet';
 import './items/image/image';
-import './items/agent';
+import { showAgent } from './items/agent';
 import './items/group/group'; // Ctrl+G groups the selected windows into a frame
 import './items/preview/preview'; // Ctrl+K opens project files in windows
 import { newTerminal } from './items/terminal/terminal'; // Ctrl+` opens a shell in a window
 import { openFinder } from './canvas/core/find';
+import { onlyPart, serveOwnTabs, showOnly } from './canvas/core/onlywindow'; // a window in a browser tab of its own
 import { menuSection, openMenu } from './canvas/core/menu'; // the right-click menu: a window's tab, the empty canvas; the ☰ menu
 import './canvas/core/winkeys'; // W steps through windows, M collapses, Shift+F full view...
 import './canvas/core/layers'; // bring forward / send back: the tab's right-click menu, the selection bar, ] / [
@@ -141,11 +143,15 @@ for (const tab of document.querySelectorAll('.seg [data-r]')) pressed(tab, tab.c
 for (const b of document.querySelectorAll<HTMLElement>('[data-r]'))
   b.onclick = () => showTab(b.dataset.r as 'changes' | 'viewer');
 
+// a phone shares the layout but not the view: the computer's would open it on an empty part of the canvas, and saving
+// its own would move the computer's. It opens on the session you were in (session/card/saved.ts).
+let computerView: typeof camera | undefined;
 persist(
   'view',
-  () => ({ ...camera }),
+  () => (phone.matches ? computerView : { ...camera }),
   v => {
-    Object.assign(camera, v);
+    if (phone.matches) computerView = v;
+    else Object.assign(camera, v);
   },
   0,
 );
@@ -270,6 +276,7 @@ for (const c of [
     label: 'Settings',
     keys: [SETTINGS_KEYS],
     anywhere: true,
+    alone: true,
     when: noDialog,
     run: () => setSettingsOpen(true),
     tip: '`Ctrl+,` opens Settings',
@@ -403,10 +410,14 @@ api<typeof meta>('meta')
 
 await agentsReady; // which agents there are: cards restore with theirs, and the New session menu lists them
 newSessionMenu();
-await restore();
+await restore(only ? onlyPart : undefined);
 apply();
-if (nothingToWorkIn()) newSession({ here: items().length > 0 }); // a canvas with windows on it: stay where you were looking
-startHostRuns($('#bar-end')); // shown only once a host is configured
+if (only) {
+  if (only.startsWith('a:')) showAgent(only.slice(2), false); // a finished agent's window is off the canvas until asked for
+  showOnly();
+} else serveOwnTabs();
+if (!only && nothingToWorkIn()) newSession({ here: items().length > 0 }); // a canvas with windows on it: stay where you were looking
+if (!only) startHostRuns($('#bar-end')); // shown only once a host is configured
 document.fonts.ready.then(redraw); // card text reflow can shift edge anchors
 onChange(saveSoon);
 // server back after an outage (or a restart): pick the live streams and lists up again
@@ -418,7 +429,9 @@ onReconnect(() => {
 loadTree();
 loadSessions();
 cur?.ta.focus({ preventScroll: true });
-if (firstLaunch && tourDue()) {
+if (only) {
+  // the tour, the hint and the tips are about the canvas
+} else if (firstLaunch && tourDue()) {
   // the tour covers what the hint and the launch tip would say, so neither shows under it
   localStorage.setItem(HINT_KEY, '1');
   hint.remove();

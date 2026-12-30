@@ -52,7 +52,7 @@
 /* its strip (stick, pin, full view) stays out of it: only copy, in line */
 .card .wpane>.win.win>.win-h>.win-x:has(.copybtn){position:static;display:flex;padding:0}
 .card .wpane>.win>.win-h .win-x>span{background:none}
-.card .wpane>.win>.win-h :is(.floatbtn,.pinbtn,.fullbtn,.pullbtn){display:none!important}
+.card .wpane>.win>.win-h :is(.floatbtn,.pinbtn,.fullbtn,.ownbtn,.pullbtn){display:none!important}
 .win-h>:is(.backbtn,.outbtn){display:none}
 .card .wpane>.win>.win-h>.outbtn{display:inline-grid;font-size:12px}
 .card .wpane>.win>.win-h>.backbtn{display:inline-flex;align-items:center;flex:none;height:24px;margin-right:4px;padding:0 8px;border-radius:var(--r-ctl);font-size:12px;color:var(--muted)}
@@ -82,6 +82,49 @@
 /* the label sits beside the ring: crammed inside a 16px hole it read off-centre */
 .card .gensel .status .ring::before{content:'';position:absolute;inset:3px;border-radius:50%;background:var(--rail)}
 .card .gensel .status .pct{font:11px var(--mono);color:var(--muted)}
+.card .setting{display:contents}
+.card :is(.setting-name,.gloss,.act){display:none}
+.card .fallbackpicker .effortnote::before{content:" \B7  "}
+.card .compose .more{display:none;position:relative}
+.card .compose .more svg{width:20px;height:20px;stroke-width:3.2}
+/* the context is filling up: the meter's own color, on the button that has it */
+.card .compose .more:is([data-level=mid],[data-level=high])::after{content:"";position:absolute;top:10px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--run)}
+.card .compose .more[data-level=high]::after{background:var(--danger)}
+
+/* a phone's session settings, from the bottom of the screen: a name and its value per line */
+.sheet{position:fixed;inset:auto 0 0;width:100%;max-width:none;max-height:85dvh;margin:0;padding:0 0 max(8px,env(safe-area-inset-bottom));border-width:1px 0 0;border-radius:0;overflow:auto;overscroll-behavior:contain;cursor:auto}
+dialog.sheet[open]{animation:sheet-in .22s var(--ease)}
+@keyframes sheet-in{from{transform:translateY(100%)}}
+.sheet-h{position:sticky;top:0;z-index:var(--z-sticky);display:flex;align-items:center;justify-content:space-between;height:52px;padding:0 4px 0 16px;background:var(--bg);border-bottom:1px solid var(--line);touch-action:none}
+.sheet-h h2{flex:1;margin:0;font-size:15px;font-weight:600}
+.sheet-h .icon{width:44px;height:44px}
+.sheet .asking{display:none;height:44px;padding:0 12px;border:0;background:none;font-size:14px;font-weight:600;color:var(--run)}
+.card[data-state=asking] .sheet .asking{display:flex}
+.card .sheet .gensel{display:block;margin:0}
+.card .sheet .status{display:block;margin:8px 0 0;border-top:1px solid var(--line-2);font:inherit} /* what's used, apart from what you pick */
+.card .sheet .setting{display:flex;align-items:center;min-height:48px;margin:0 16px;border-bottom:1px solid var(--line)}
+.card .sheet :is(.status .setting:last-child,.setting:has(+.status)){border-bottom:0}
+.card .sheet .setting:has(>:is(span,button)[hidden],>.stext:empty){display:none}
+.card .sheet .setting-name{display:flex;flex:none;flex-direction:column;justify-content:center;min-height:48px;font-size:14px;color:var(--ink-2)}
+.card .sheet .locked{display:none;font-size:12px;color:var(--muted)}
+.card .sheet .setting:has(.xsel:disabled:not([data-loading])) .locked{display:block}
+.card .sheet .setting>:not(.setting-name){margin-left:auto}
+.card .sheet .setting>.stext{flex:0 1 auto;margin-left:auto;padding-left:16px;text-align:right}
+.card .sheet .setting>span:has(>.xsel){flex:1;display:flex;flex-wrap:wrap;justify-content:flex-end;min-width:0}
+.card .sheet .gensel .xsel{flex:1;justify-content:flex-end;min-width:0;height:48px;margin-right:-4px;font-size:14px;color:var(--ink)}
+.card .sheet .gensel .xsel-label{max-width:none}
+.card .sheet .gensel .xsel:is(:hover,[aria-expanded=true]){border-color:transparent;background:none}
+.card .sheet .gensel .xsel:disabled{opacity:1;color:var(--muted)}
+.card .sheet .gensel .xsel:disabled:not([data-loading]) svg{display:none}
+.card .sheet .fallbackpicker .effortnote{flex-basis:100%;padding-bottom:12px;text-align:right}
+.card .sheet .fallbackpicker .effortnote::before{content:none}
+.card .sheet .xsel-item{min-height:44px;font-size:14px}
+.card .sheet .gensel .status :is(.stext,.pct,.gloss){display:inline;font:13px var(--sans);font-variant-numeric:tabular-nums;color:var(--ink)}
+.card .sheet .gensel .status .gloss{margin-left:6px;color:var(--muted)}
+.card .sheet .unit{display:none}
+.card .sheet .ctx{height:48px;margin-right:0;padding:0;overflow:visible;background:none;font:13px var(--sans);font-variant-numeric:tabular-nums;color:var(--ink)}
+.card .sheet .ctx[data-level=mid]{color:var(--run)}.card .sheet .ctx[data-level=high]{color:var(--danger)}
+.card .sheet .ctx .act{display:inline;margin-left:14px;font-weight:500;color:var(--accent-text)}
 .card .compose{display:flex;align-items:flex-end;gap:8px;margin:0;padding:6px 6px 6px 10px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);cursor:text;transition:border-color .15s,box-shadow .15s}
 .card .compose::before{content:"\203A";content:"\203A" / "";align-self:flex-start;flex:none;padding-top:3px;color:var(--muted);font:16px/1.35 var(--mono)}
 .card .compose:hover{border-color:color-mix(in oklab,var(--ink) 30%,var(--field-edge))}
@@ -110,8 +153,20 @@
 .card .compose[data-voice=speaking]{border-color:var(--read-hue)}
 .card .compose[data-voice=downloading] .voice.on svg{display:none}
 .card .compose[data-voice=downloading] .voice.on::after{content:"";width:14px;height:14px;border:1.5px solid var(--line-2);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
-/* on a phone the buttons leave the text about 50px, so it gets a row of its own above them */
-@media (max-width:480px){.card .compose{flex-wrap:wrap}.card .compose textarea{flex-basis:calc(100% - 24px)}.card .compose .voice[aria-label^='Voice typing']{margin-left:auto}}
+/* a phone: the text gets a row of its own above the buttons (they'd leave it about 50px), which are thumb-sized */
+@media (max-width:480px){
+  .card .log{padding:14px 14px 20px}
+  .card .dock{padding:8px 10px 10px}
+  .card .compose{flex-wrap:wrap;gap:4px;padding:6px 4px 4px 10px}
+  .card .compose::before{margin-right:6px}
+  .card .compose textarea{flex-basis:calc(100% - 24px)}
+  .card .compose :is(.voice,.send){order:2;width:44px;height:44px}
+  .card .compose .voice svg{width:20px;height:20px}
+  .card .compose .more{display:grid;order:1;width:36px;height:44px;margin-left:-6px}
+  /* takes what's left, cutting its label short, so a long mode and a Stop button never push Send to a third row */
+  .card .compose .xsel{order:1;flex:1 1 0;min-width:0;height:44px;padding:0 4px;justify-content:flex-start;font-size:13px}
+  .card .dock>.gensel{display:none} /* behind the \22EE button (session/composer/sheet.ts) */
+}
 
 /* Claude's task list, pinned above the message box */
 .card .tasks{margin:0 0 8px}
@@ -175,7 +230,8 @@
 .me:not(.queued)>.unsend{display:none}
 .me:has(>.rewind){position:relative}.me:not(.queued):has(>.rewind){padding-right:32px}.me>.rewind{position:absolute;right:4px;top:2px;width:24px;height:24px;opacity:0}
 .me:hover>.rewind,.me>.rewind:focus-visible,.me[data-state=rewinding]>.rewind{opacity:1}.me:is(.queued,.failed)>.rewind{display:none}
-@media (hover:none){.me>.rewind{opacity:1}} /* touch: no hover to reveal it, and a see-through button still takes taps */
+/* touch: no hover to reveal it, and a see-through button still takes taps; and a finger needs more to aim at */
+@media (hover:none){.me>.rewind{top:0;right:0;width:40px;height:36px;opacity:1}.me:not(.queued):has(>.rewind){padding-right:44px}}
 .me>.refdump{grid-column:2;margin-top:6px;font-weight:400;white-space:normal}
 .me>.refdump>summary{height:26px;padding:0 6px;font-size:12px}
 .me>.refdump pre{margin:4px 0 0;padding:8px 10px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-box);background:var(--code);white-space:pre-wrap;font-size:12px;color:var(--ink-2)}
@@ -278,7 +334,16 @@ summary .jump:hover{background:var(--sel)}
 .ask.perm.done .chg{display:none}
 .ask .keys{margin-right:auto;font-size:11.5px;color:var(--muted)}
 .ask.perm .row .btn{height:28px;padding:0 11px;font-size:12.5px}
+@media (hover:none){html:not([data-keys]) .ask .keys{display:none}} /* keys, on a screen without any */
+@media (max-width:480px){.ask .row .btn,.ask.perm .row .btn{flex:1;justify-content:center;height:44px;font-size:14px}}
 .ask.perm.done{display:flex;align-items:baseline;gap:8px;padding:4px 8px;border:0}
+/* closed without your answer: the tool and why on one line, what it wanted to run under them */
+.ask.perm.done:not(.yes,.no){flex-wrap:wrap;gap:2px 8px}
+.ask.perm.done :is(.top,.row){margin:0}
+.ask.perm.done :is(.need,p){display:none}
+.ask.perm.done:not(.yes,.no)>.row{flex:1}
+.ask.perm.done:not(.yes,.no) .answered{flex:0 1 auto}
+.ask.perm.done:not(.yes,.no)>code{flex-basis:100%;order:1}
 .ask.perm.done .answered{flex:none;font-size:12px}
 .ask.perm.done.yes .answered{color:var(--add)}.ask.perm.done.no .answered{color:var(--danger)}
 .ask.perm.done code{flex:1;min-width:0;padding:0;border:0;background:none;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:none}

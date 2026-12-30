@@ -6,8 +6,9 @@ import { stage } from './view';
 
 export type Mode = 'select' | 'hand';
 // phones and tablets without a mouse: one finger has to pan
-let mode: Mode =
-  matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches ? 'hand' : 'select';
+const touchOnly = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+let mode: Mode = touchOnly ? 'hand' : 'select';
+let saved: Mode | undefined; // the computer's mode, in the same layout: a phone neither takes it nor changes it
 let space = false;
 const buttons = { select: $('#mode-select'), hand: $('#mode-hand') };
 
@@ -29,9 +30,11 @@ export function setMode(m: Mode) {
 }
 persist(
   'mode',
-  () => mode,
-  (m: Mode) => {
-    if (m === 'select' || m === 'hand') setMode(m);
+  () => (touchOnly ? saved : mode),
+  (m: Mode | undefined) => {
+    if (m !== 'select' && m !== 'hand') return;
+    if (touchOnly) saved = m;
+    else setMode(m);
   },
   0,
 );

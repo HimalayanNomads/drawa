@@ -7,6 +7,7 @@
 // (cardtabs.ts), the Sessions list, the tab's count and Tidy all read and act through here.
 import { defineAction, recordActions } from '../../lib/actions';
 import { make, perFrame, ping } from '../../lib/dom';
+import { only } from '../../lib/only';
 import { loading } from '../../lib/store';
 import { ItemActionType, type WindowsHomeMove } from '../../types/canvas';
 import { type AgentReport, AgentState, CardContent } from '../../types/windows';
@@ -28,6 +29,7 @@ import {
   unhide,
   unholder,
 } from './items';
+import { openInOwnTab } from './owntab';
 import { laneSlot } from './placegeom';
 import { anchor, centerOn } from './placement';
 import { changed, onChange, world } from './view';
@@ -142,7 +144,10 @@ function scrollsIn(list: HTMLElement[]) {
  *  makes. From the sidebar, the screen or full view, each comes straight in. Returns the ones that moved (not a
  *  card's, already inside or gone: left out). */
 function moveAllIn(list: HTMLElement[], show: (el: HTMLElement) => boolean = () => false) {
-  const movable = list.filter(el => recordOf.has(el) && !inside(el) && el.isConnected);
+  // (the one window a tab of its own shows stays put)
+  const movable = list.filter(
+    el => recordOf.has(el) && !inside(el) && el.isConnected && !(only && el.dataset.id === only),
+  );
   if (!movable.length) return movable;
   const scrolled = scrollsIn(movable);
   for (const el of movable) {
@@ -272,6 +277,8 @@ function uncover(el: HTMLElement) {
 /** Show a window wherever it lives: its tab selected inside its card (the card brought into view), else panned to on
  *  the canvas, or scrolled to in the sidebar; then flashed. */
 export function reveal(el: HTMLElement) {
+  // a tab showing one window: another one gets a tab too, when you asked for it (a click)
+  if (only && el.dataset.id !== only) return void (navigator.userActivation?.isActive && openInOwnTab(el));
   uncover(el);
   expand(el);
   const card = inside(el) ? recordOf.get(el)!.card : undefined;

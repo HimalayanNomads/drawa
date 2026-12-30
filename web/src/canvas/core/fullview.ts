@@ -2,13 +2,14 @@
 // streaming and takes typing. Esc or the same button puts it back exactly where it was (canvas or sidebar).
 
 import type { PanzoomObject } from '@panzoom/panzoom';
-import { $, focusedIn, make } from '../../lib/dom';
+import { $, focusedIn, make, phone } from '../../lib/dom';
 import { command } from '../../lib/keys';
+import { only } from '../../lib/only';
 import { redraw } from '../graph/graph';
 import { drawing } from '../ink/ink';
 import { setToggle } from './dock';
 import { holder } from './items';
-import { changed, onChange, stage } from './view';
+import { changed, onChange, stage, view } from './view';
 import { collapse, expand, focusInput, titleOf } from './window';
 
 // inside the stage, just under the pen's capture layer: Draw mode works on a window in full view too
@@ -49,10 +50,25 @@ export function toggleFull(el: HTMLElement) {
   open = { el, spot, min };
   sync(el);
   if (had) had.focus({ preventScroll: true });
-  else focusInput(el);
+  else if (!phone.matches) focusInput(el); // (there it would bring up the keyboard over what you came to read)
   redraw();
   zoomable(el);
 }
+
+// On a phone, windows wide enough for a computer are drawn too small to read or press: a tap on one, wherever it
+// lands, opens it in full view.
+const READABLE = 0.6;
+stage.addEventListener(
+  'click',
+  e => {
+    const el = (e.target as Element).closest<HTMLElement>('#world .item.win');
+    if (!el || !phone.matches || drawing || view.k >= READABLE) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleFull(el);
+  },
+  true,
+);
 
 // A picture in full view (image, diagram, a previewed picture: anything drawn in a fitted inkBox) zooms with
 // the wheel or a pinch and pans by dragging. The transform is on the ink box itself, so its strokes zoom with it and
@@ -110,6 +126,7 @@ const ZOOM: Record<string, (z: PanzoomObject) => unknown> = {
 command({
   label: 'Zoom the picture in full view in, out, back',
   group: 'Windows',
+  alone: true,
   keys: ['[Shift]++', '=', '-', '0'],
   when: pictureZoomed,
   key: e => void ZOOM[e.key]?.(pz!),
@@ -117,7 +134,7 @@ command({
 
 /** `keys`: left from the keyboard, so focus goes back to ⤢ (a mouse exit leaves focus alone, or the tab's buttons stay shown) */
 export function exitFull(keys = false) {
-  if (!open) return;
+  if (!open || (only && open.el.isConnected)) return; // a tab showing one window has nowhere to put it back
   const { el, spot, min } = open;
   open = undefined;
   unzoom();

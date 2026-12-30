@@ -1,10 +1,14 @@
 // Where things go and where to look: a new window's spot (its source's lane, or the middle of the view, then the
 // nearest free spot on the grid), windows made at a spot, and bringing an item (or everything) into view.
+import { phone } from '../../lib/dom';
 import { loading } from '../../lib/store';
 import { inkRoom } from '../ink/inksel';
 import { bulking, claim, occupied, onCanvas, overlaps, placed, type Rect, rect, savedRect } from './items';
 import { GRID, laneSlot, snap } from './placegeom';
 import { apply, clampZoom, FIT_MIN, view, viewCenter } from './view';
+
+/** What a phone's toolbars take of the screen, at the top and at the bottom (styles/chrome.css). */
+export const BARS = 60;
 
 /** How many grid steps out `nearestFree` looks. */
 const REACH = 90;
@@ -45,7 +49,7 @@ export const spawnIn = (f: typeof spawnHook) => {
 /** Where a new window goes. Made by an item (a card, the window it came from): the next slot in that item's lane, a
  *  column to its right (placegeom.ts), or inside its group (spawnIn). Made from nothing: the middle of the view. Then
  *  the nearest free spot, on the grid, and (outside bulk work and restore) the view moves to show it if you were
- *  looking at its source. `w`: one of W's widths, clamped to a phone's screen. A window that comes back to a kept
+ *  looking at its source (not on a phone: there it would push the chat you're typing in off the screen). `w`: one of W's widths, clamped to a phone's screen. A window that comes back to a kept
  *  spot asks `comeBack()` instead. */
 export function spotBeside(
   from: HTMLElement | null | undefined,
@@ -60,7 +64,8 @@ export function spotBeside(
     from && src
       ? ((joins && spawnHook(joins, w, h)) ?? nearestFree(laneSlot(src, [...occupied(), ...inkRoom(src)], w, h), src))
       : nearestFree({ x: center.x - w / 2, y: center.y - h / 2, w, h });
-  if (!bulking() && !loading() && (!from || !src || !onCanvas(from) || inView(src))) revealRect(spot);
+  if (!bulking() && !loading() && (!from || !src || !onCanvas(from) || (inView(src) && !phone.matches)))
+    revealRect(spot);
   return spot;
 }
 
@@ -145,14 +150,15 @@ export function showRect(r: Rect) {
   else revealRect(r);
 }
 /** Pan (no zoom) just enough to show `r`'s top-left part, clear of the toolbar; nothing when it's already in view. */
-export function revealRect(r: Rect, pad = 32, top = 64) {
+export function revealRect(r: Rect) {
+  const [pad, top, foot] = phone.matches ? [16, BARS, BARS] : [32, 64, 32];
   const left = r.x * view.k + view.x,
     topEdge = r.y * view.k + view.y;
   // too big to show whole: its top-left part
   const right = Math.min(left + r.w * view.k, left + innerWidth - 2 * pad),
-    bottom = Math.min(topEdge + r.h * view.k, topEdge + innerHeight - top - pad);
+    bottom = Math.min(topEdge + r.h * view.k, topEdge + innerHeight - top - foot);
   const dx = left < pad ? pad - left : right > innerWidth - pad ? innerWidth - pad - right : 0;
-  const dy = topEdge < top ? top - topEdge : bottom > innerHeight - pad ? innerHeight - pad - bottom : 0;
+  const dy = topEdge < top ? top - topEdge : bottom > innerHeight - foot ? innerHeight - foot - bottom : 0;
   if (!dx && !dy) return;
   view.x += dx;
   view.y += dy;
@@ -163,7 +169,9 @@ export function revealRect(r: Rect, pad = 32, top = 64) {
  *  50%) or wouldn't fit: then it zooms to fit the window, never past 100%. */
 export function centerOn(el: HTMLElement, glide = true) {
   const r = rect(el);
-  const fits = Math.min((innerWidth - 32) / r.w, (innerHeight - 96) / r.h);
+  const fits = phone.matches
+    ? Math.min((innerWidth - 16) / r.w, (innerHeight - 2 * BARS) / r.h)
+    : Math.min((innerWidth - 32) / r.w, (innerHeight - 96) / r.h);
   if (view.k < 0.5 || view.k > fits) view.k = clampZoom(Math.min(1, fits));
   view.x = innerWidth / 2 - (r.x + r.w / 2) * view.k;
   view.y = innerHeight / 2 - (r.y + r.h / 2) * view.k;
@@ -177,16 +185,16 @@ export function fit(glide = true, rs = placed().map(rect)) {
     y0 = Math.min(...rs.map(r => r.y));
   const x1 = Math.max(...rs.map(r => r.x + r.w)),
     y1 = Math.max(...rs.map(r => r.y + r.h));
-  const pad = 80,
-    top = 64; // keep clear of the toolbar
+  const [pad, top, foot] = phone.matches ? [16, BARS, BARS] : [80, 64, 0]; // keep clear of the toolbars
   const step = 16 * devicePixelRatio; // a crisp zoom (view.ts crispZoom), rounded down so everything still fits
   const k = Math.max(
     FIT_MIN,
-    Math.floor(Math.min((innerWidth - pad * 2) / (x1 - x0), (innerHeight - top - pad * 2) / (y1 - y0), 1) * step) /
-      step,
+    Math.floor(
+      Math.min((innerWidth - pad * 2) / (x1 - x0), (innerHeight - top - foot - pad * 2) / (y1 - y0), 1) * step,
+    ) / step,
   );
   view.k = k;
   view.x = (innerWidth - (x1 - x0) * k) / 2 - x0 * k;
-  view.y = top + (innerHeight - top - (y1 - y0) * k) / 2 - y0 * k;
+  view.y = top + (innerHeight - top - foot - (y1 - y0) * k) / 2 - y0 * k;
   apply(glide);
 }

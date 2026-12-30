@@ -51,7 +51,8 @@ export function enhance(select: HTMLSelectElement, rich?: Rich): void {
     label.textContent = select.selectedOptions[0]?.textContent ?? '';
     if (pre) pre.textContent = rich!.prefix!();
     for (const a of ['title', 'aria-label', 'aria-describedby']) {
-      const v = select.getAttribute(a);
+      let v = select.getAttribute(a);
+      if (v && a === 'aria-label') v += `: ${label.textContent}`; // a name of its own hides the button's text, which is the pick
       if (v == null) trigger.removeAttribute(a);
       else trigger.setAttribute(a, v);
     }
@@ -183,7 +184,9 @@ export function enhance(select: HTMLSelectElement, rich?: Rich): void {
   /** Position the open menu under (or above) its button, kept on screen. */
   // Below the trigger; flip above when it doesn't fit and there is more room up there.
   function place() {
-    const r = trigger.getBoundingClientRect(),
+    // in a phone's settings sheet the menu is as wide as the trigger's whole line (elsewhere that has no box of its own)
+    const line = trigger.closest<HTMLElement>('.setting'),
+      r = (line?.offsetWidth ? line : trigger).getBoundingClientRect(),
       m = menu!;
     m.style.minWidth = `${r.width}px`;
     const below = innerHeight - r.bottom,
@@ -221,7 +224,7 @@ export function enhance(select: HTMLSelectElement, rich?: Rich): void {
       if (menu && !menu.contains(e.relatedTarget as Node) && e.relatedTarget !== trigger) close();
     });
     active = select.selectedIndex;
-    document.body.append(menu);
+    (trigger.closest('dialog') ?? document.body).append(menu); // a modal dialog is over everything outside it
     render();
     place();
     if (box) menu.style.width = `${menu.offsetWidth}px`; // filtering hides rows: the menu keeps its width rather than jumping

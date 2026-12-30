@@ -248,3 +248,37 @@ body.has-voice .fullview{padding-bottom:140px}
   .needs span{display:none} /* the number alone; its label says the rest */
   #tools .newagent .xsel{height:32px}
 }
+/* a phone, held in one hand: 44px buttons, one row of them along the bottom with Fit at its end. Two fingers zoom, so
+   the zoom buttons go: over the bottom right corner they covered a card's Send. canvas/core/placement.ts keeps windows
+   it brings into view clear of both rows (BARS) */
+@media (max-width:480px){
+  .island,#nav{padding:0;gap:0}
+  .island .btn,#nav .icon,#tools .newagent .xsel{height:44px}
+  .island .btn,#nav .icon{width:44px}
+  :is(.island .btn,#nav .icon) svg{width:20px;height:20px}
+  .island .btn:has(.needs:not(:empty)){width:44px;padding:0;gap:3px}
+  #bar{max-width:calc(100vw - 158px)}
+  #tools{left:8px;right:60px;transform:none}
+  #tools>.btn,#modes,#modes .btn{flex:1 1 0;min-width:0;width:auto}
+  #modes{flex-grow:2;gap:0}
+  #tools .sep{margin:0 2px}
+  #tools .newagent{margin:0}
+  #tools .newagent .xsel{width:26px}
+  #nav{bottom:8px}
+  #minimap,.zoom>:not(#z-fit){display:none}
+  /* messages come down from the top: at the bottom they'd cover the box you're typing in */
+  #conn{top:var(--below-bar);bottom:auto}
+  .notices{top:var(--below-bar);bottom:auto}
+  #conn:not([hidden])~.notices{top:calc(var(--below-bar) + 44px)}
+  .has-voice .notices{top:calc(var(--below-bar) + 176px)}
+  /* drawing: its tools take the bottom, eight to a row (Done is how you leave), instead of running off both sides */
+  .drawing :is(#tools,#nav){display:none}
+  #inkbar{top:auto;bottom:8px;left:8px;right:8px;transform:none;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));justify-items:center;gap:0;padding:0}
+  #inkbar .sep{display:none}
+  #inkbar :is(.icon,.sz){width:100%;height:44px}
+  #inkbar .icon svg{width:20px;height:20px}
+  #inkbar .sw{position:relative;margin:9px 0}
+  #inkbar .sw::after{content:"";position:absolute;inset:-11px} /* the whole cell presses it */
+  #inkbar .btn{grid-column:span 2;justify-content:center;width:100%;height:44px;border-width:1px 0 0 1px;border-radius:0}
+  #inkbar .btn.primary{grid-column:span 3}
+}

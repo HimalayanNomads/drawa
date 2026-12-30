@@ -129,7 +129,7 @@ Opening a GitHub URL, or a folder inside its clone, asks on each launch whether 
 
 `--clean` keeps any clone with uncommitted, unpushed, stashed or ignored files. Don't run it while a Drawa is open on that clone. A GitHub folder link (`/tree/main/docs`) opens the repo on its default branch.
 
-In the message box, `/` opens skills and slash commands and `@` references files or canvas items. The toolbar picks the model and permission mode.
+In the message box, `/` opens skills and slash commands and `@` references files or canvas items. The message bar picks the permission mode, and the row under it the model and effort (on a phone, behind its **⋮**).
 
 By default Drawa only answers on localhost. Pass `--net` (in any position) and, like a Vite or Next.js dev server, it also listens on the machine's network address and prints both:
 
@@ -186,11 +186,12 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 - **Picks up where you left off.** Resume past sessions from history. The whole layout survives a reload, and a reload re-attaches to sessions that are still running.
 - **All your sessions in one list.** The **Sessions** button (`Alt+W`) lists every session: the ones that need you first, then working, done and idle, each with where it left off. Click one to go to it. **Put away** hides a session with the windows it made and leaves a chip on the canvas; click the chip to bring them back where they were.
 - **Find finished work.** Settings → Notifications has separate choices for **When a turn ends** (defaults to **Show alerts**: a three-second toast with **Show** to focus and center the session while you're in Drawa, or a browser notification while you're away) and **Needs you** (questions, approvals and plans: a message that stays until you answer, go to the session or dismiss it, and a browser notification while you're away), plus a per-browser **Browser notifications** switch showing the current browser permission state. Toasts skip a card already visible and focused. **Do nothing** turns those alerts off; the unread tab count and screen-reader announcements stay on.
-- **Works on your phone.** Start with `--net` and open the printed link or QR code: the same canvas, starting in Hand mode so a drag pans.
+- **A tab of its own.** Any window (a session, Git, GitHub, a plan, a terminal, a file, a scratchpad) opens in its own browser tab from its tab's button, the right-click menu (**⋮** on a touch screen) or `Shift+O`, with the whole page to itself. It stays live on the canvas too: answer in either, edits are saved.
+- **Works on your phone.** Start with `--tailscale` (or `--net` on the same Wi-Fi, without the microphone) and scan the QR code. It's the same canvas, laid out for a thumb: it opens on your last session, and one finger pans while two zoom. The **⤢** on a window's tab fills the screen with it, a tap does the same for one too small to read, and the **⋮** in the message bar opens the session's settings (model, effort, context and usage limits). Your computer's own view of the canvas stays where you left it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/phone-dark.png">
-  <img src="docs/readme/phone-light.png" width="300" alt="Drawa at phone width: a session card and its commands window">
+  <img src="docs/readme/phone-light.png" width="300" alt="Drawa on a phone: a session between a row of buttons at the top and one at the bottom">
 </picture>
 
 - **Themes.** Light and dark, with Rosé Pine, Catppuccin, Tokyo Night, Gruvbox, Nord, Kanagawa, Everforest, Solarized and GitHub color schemes.
@@ -293,7 +294,7 @@ Shortcuts follow Excalidraw's where the tool exists, and don't fire while you're
 |---|---|
 | **Canvas** | `V`/`1` select · `H` hand (hold `Space` to pan) · `Shift+1` fit all · `Shift+2` zoom to selection · `Shift+0` zoom 100% · `F` fit · `+`/`-` zoom in/out · arrows pan (`Shift`: bigger steps; with a selection they nudge it instead) |
 | **Items** | `N` new session · `C`/`Shift+C` next/previous session (`Enter` to type) · `Alt+W` all sessions · `Alt+J` next session that needs you · `T` sticky note · `S` scratchpad · `9` insert picture · `G` Git (again to close it) · `Shift+G` GitHub · `Ctrl/Cmd+Shift+H` history (search past sessions, or continue one by its ID) · `Ctrl/Cmd+Shift+E` files (search by name or code symbol) · `Ctrl+K` find a window, file, code symbol or command · `Ctrl/Cmd+,` settings · `?` all shortcuts |
-| **Windows** | `W`/`Shift+W` next/previous window (selects it, so `Delete`, arrows and `Ctrl+G` act on it) · `M` collapse/expand · `Shift+F` full view · `F2` rename · `Shift+P` pin to the sidebar · `Shift+S` stick to the screen. They act on the selected window, else the one in front |
+| **Windows** | `W`/`Shift+W` next/previous window (selects it, so `Delete`, arrows and `Ctrl+G` act on it) · `M` collapse/expand · `Shift+F` full view · `Shift+O` open in its own browser tab · `F2` rename · `Shift+P` pin to the sidebar · `Shift+S` stick to the screen. They act on the selected window, else the one in front |
 | **Terminal** | ``Ctrl+` `` new terminal · typing in one sends every key to the shell · `Ctrl+\` back to the canvas (normal mode: `j`/`k`, `Ctrl+D`/`Ctrl+U`, `gg`/`G` scroll) · `i`, `a` or `Enter` back to the shell · stuck in fullscreen: hold `Esc` |
 | **File editor** | the pencil on a file window, a double-click on its text, or **Edit** at the top of the file inspector edits it · `Ctrl/Cmd+S` save · the pencil again stops editing (asks first if there are unsaved changes) · with Vim motions on (Settings): `:w` save · `:q` stop · `:q!` drop changes · `:wq` or `:x` save and stop · `gd` / `gD` the name's first use in the function / file (where it's declared), `Ctrl+O` back · `Esc` then `Tab` leaves the editor |
 | **Draw** | `D` toggle Draw mode · `P`/`7` pen · `A`/`5` arrow between items · `E`/`0` eraser · `T`/`8` text · `R`/`2` rectangle · `3` diamond · `O`/`4` ellipse · `L`/`6` line (`Shift` for square, circle, 45°) · after one shape, text or arrow you're back to selecting it, `Q` keeps the tool on · double-click a shape to label it · `Ctrl+Z` undo · `Ctrl+Shift+Z`/`Ctrl+Y` redo · `Esc` stop |

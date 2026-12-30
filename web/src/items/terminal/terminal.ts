@@ -308,6 +308,14 @@ onPrefs(() => {
   }
 });
 
+// a shell shown in two tabs (its own, and the canvas's) has one size: that of the tab you're at
+addEventListener('focus', () => {
+  for (const shell of shells.values()) {
+    shell.size = '';
+    shell.fitNow?.();
+  }
+});
+
 onTheme(() => {
   for (const shell of shells.values()) if (shell.emulator) shell.emulator.term.options.theme = palette();
 });
@@ -333,9 +341,10 @@ command({
 command({
   label: 'Terminal: to normal mode (canvas keys work again)',
   group: 'Windows',
+  alone: true,
   keys: ['Control+Backslash'],
 });
-command({ label: 'Terminal: back to terminal mode', group: 'Windows', keys: ['i'] });
+command({ label: 'Terminal: back to terminal mode', group: 'Windows', alone: true, keys: ['i'] });
 
 persist(
   'terminals',

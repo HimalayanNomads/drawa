@@ -1,0 +1,25 @@
+// "Open in its own tab": a window also shown on its own in another browser tab, live, with the whole tab to itself. It
+// stays on the canvas too. The other end, in that tab, is onlywindow.ts.
+import { save } from '../../lib/store';
+import { ownerOf } from '../graph/graph';
+
+export const OWN_TAB = 'Open in its own tab';
+/** Kinds built from their card's conversation: that tab has to load the card to have the window. */
+const FROM_CARD = ['agent', 'plan', 'files', 'run'];
+
+/** Items opened in their own tab since this page loaded: a session nobody has typed in yet is otherwise not worth saving
+ *  (session/card/saved.ts), and that tab would find nothing to show. */
+export const openedAlone = new Set<string>();
+
+/** Show `el` in a browser tab of its own (the one it already has, if it's open). Call it from a click or a key: browsers
+ *  block a page opening tabs by itself. */
+export function openInOwnTab(el: HTMLElement) {
+  openedAlone.add(el.dataset.id!);
+  save(); // that tab reads the saved layout: what you just did here is in it
+  const id = el.dataset.id!,
+    kind = el.dataset.kind!,
+    card = kind === 'session' ? el : FROM_CARD.includes(kind) ? ownerOf(el) : undefined;
+  const query = new URLSearchParams({ only: id });
+  if (card) query.set('card', card.dataset.id!);
+  window.open(`/?${query}`, `drawa:${id}`);
+}

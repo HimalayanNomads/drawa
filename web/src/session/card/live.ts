@@ -21,6 +21,7 @@ import { reload } from './history';
 import { canUnsend, who } from '../../lib/agents';
 import { rewindButton } from './rewind';
 import { onOwner, ownsServer } from '../../lib/tabs';
+import { only } from '../../lib/only';
 import { addHandoverContext, canSendWithFallback, handoverAfterLimit } from './handover';
 import { save } from '../../lib/store';
 import { canSendLocally } from './remote';
@@ -265,6 +266,7 @@ async function readStream(ctrl: AbortController) {
   let res: Response;
   try {
     const more = parts.map(part => part.query()).filter(Boolean);
+    if (only) more.push('only=1'); // no canvas here: tool calls that draw on it go to the canvas tab
     res = await fetch(`/api/events?page=${page}&c=${c}${more.map(query => `&${query}`).join('')}`, {
       signal: ctrl.signal,
     });
@@ -403,12 +405,19 @@ function line(S: Session, m: Msg | undefined, raw: string) {
     handleMessage(S, m);
     if (m.type === 'result' && !m.parent_tool_use_id) {
       if (attempt) routedPrompts.delete(S);
-      if (m.usage_limit === true && S.fallback) void quotaReached(S, m.resets_at, attempt);
+      if (m.usage_limit === true && S.fallback) {
+        if (only) appendToLog(S, make('p', 'note', MOVED_ON));
+        else void quotaReached(S, m.resets_at, attempt);
+      }
     }
   } catch (x) {
     console.error(x, raw);
   }
 }
+
+/** The canvas tab hands a session over at its usage limit (and saves that): two tabs doing it would do it twice. */
+const MOVED_ON =
+  'Usage limit reached. The canvas tab moves this session to its next agent: reload this tab to follow it.';
 
 function usedTool(message: Msg) {
   return (

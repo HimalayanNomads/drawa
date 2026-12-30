@@ -7,6 +7,7 @@ import { docked, floating, toggleDock, toggleFloat } from './dock';
 import { anyFull, exitFull, isFull, toggleFull } from './fullview';
 import { bringToFront, hidden, items, onCanvas } from './items';
 import { menuSection } from './menu';
+import { OWN_TAB, openInOwnTab } from './owntab';
 import { centerOn } from './placement';
 import { selected, selectOnly } from './select';
 import { rename, toggleCollapse } from './window';
@@ -61,6 +62,11 @@ const fullActive = () => {
   const el = activeWin();
   if (el) toggleFull(el);
 };
+/** Shift+O: the window in full view, else the active one, in a browser tab of its own. */
+const openActive = () => {
+  const el = items().find(isFull) ?? activeWin();
+  if (el) openInOwnTab(el);
+};
 /** F2: rename the active window. */
 const renameActive = () => {
   const el = activeWin();
@@ -105,6 +111,14 @@ command({
   run: fullActive,
   tip: '`Shift+F` puts the active window in full view; `Esc` puts it back',
 });
+command({
+  label: `${OWN_TAB} (the window)`,
+  group: 'Windows',
+  keys: ['Shift+o'],
+  when: () => !drawing,
+  run: openActive,
+  tip: '`Shift+O` opens the active window in a browser tab of its own',
+});
 command({ label: 'Rename the window', group: 'Windows', keys: ['F2'], when: free, run: renameActive });
 command({ label: 'Pin the window to the sidebar', group: 'Windows', keys: ['Shift+p'], when: free, run: pinActive });
 command({ label: 'Stick the window to the screen', group: 'Windows', keys: ['Shift+s'], when: free, run: floatActive });
@@ -127,6 +141,7 @@ menuSection('Window', els => {
       keys: 'Shift+F',
       run: () => toggleFull(el),
     },
+    { label: OWN_TAB, icon: ICON.ownTab, keys: 'Shift+O', run: () => openInOwnTab(el) },
     { label: 'Rename', icon: ICON.pencil, keys: 'F2', run: () => rename(el) },
     {
       label: docked(el) ? 'Unpin from the sidebar' : 'Pin to the sidebar',

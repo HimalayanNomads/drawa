@@ -38,4 +38,4 @@ How the frontend looks and why. `PRODUCT.md` at the repo root is the design brie
 - **Input fields must look like input fields:** a visible border, a text cursor, and a clear focus state.
 - **No native-looking controls:** `<select>` goes through `enhance()` from `lib/select.ts`.
 - **Every animation has a `prefers-reduced-motion` fallback.** CSS ones live at the end of `index.css`; animations started from script check `reducedMotion()` from `lib/dom.ts`.
-- **Layouts must work from phone width up.** Check at 390px.
+- **Layouts must work from phone width up.** Check at 390px. On a phone (480px and under) what you press is 44px tall, and a window in its own browser tab is the page: edge to edge, its folder tab a plain title bar. Full view looks the same there. On its canvas the toolbars are one row at the top and one at the bottom, windows brought into view land between them (`BARS` in `canvas/core/placement.ts`), and messages come from the top: nothing covers a message box.

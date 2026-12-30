@@ -4,7 +4,7 @@
 // (resuming the conversation) once it's idle (live.Start).
 
 import { agentMeta, getPref, metaNow, noEffort, setPref, title } from '../../lib/agents';
-import { make } from '../../lib/dom';
+import { make, toast } from '../../lib/dom';
 import { saveSoon } from '../../lib/store';
 import type { Session } from '../../types/session';
 import { refreshFallbackPicker } from './backendpicker';
@@ -33,7 +33,7 @@ function fillModel(S: Session, sel: HTMLSelectElement) {
       const name = S.backend === 'claude' ? claudeName(o.value, models) : o.displayName;
       const opt = make('option', '', o.value === 'default' ? 'Default model' : name); // beside the effort picker's "Default effort"
       opt.value = o.value === 'default' ? '' : o.value;
-      opt.title = o.description;
+      opt.title = o.description ?? '';
       return opt;
     }),
   );
@@ -180,7 +180,7 @@ function fillEffort(S: Session, sel: HTMLSelectElement) {
   if (noEffort(S.backend)) {
     // shown, but off: the agent can't take one (effortNote says why)
     S.effort = '';
-    sel.replaceChildren(Object.assign(make('option', '', 'Effort: disabled'), { value: '' }));
+    sel.replaceChildren(Object.assign(make('option', '', 'No effort setting'), { value: '' }));
     sel.disabled = true;
     sel.title = `${title(S.backend)} can't change effort from Drawa`;
     return;
@@ -212,9 +212,23 @@ function ringWrap(label: string) {
     el = make('span', 'ring'),
     pct = make('span', 'pct');
   el.dataset.label = label;
-  wrap.append(el, pct);
+  wrap.append(el, pct, make('span', 'gloss'));
   return { wrap, el, pct };
 }
+
+/** Controls under their name. The name shows only in a phone's sheet (session/composer/sheet.ts), where each has a line.
+ *  `locked`: said under the name while its control can't be changed. */
+export function setting(name: string, controls: HTMLElement[], locked = '') {
+  const row = make('div', 'setting'),
+    label = make('span', 'setting-name', name);
+  if (locked) label.append(make('small', 'locked', locked));
+  label.onclick = () => row.querySelector<HTMLElement>('.xsel')?.click(); // the whole line opens its list
+  row.append(label, ...controls);
+  return row;
+}
+
+/** How full the card's context window is, in percent. */
+export const contextUsed = (S: Session) => (S.ctx.max ? Math.min(100, Math.round((S.ctx.used / S.ctx.max) * 100)) : 0);
 
 /** "N tools loaded · M/T MCP servers · P% context" plus the two usage rings, all in one row: it shares the
  *  model/effort row, right-aligned, and wraps below them only when the card is too narrow. */
@@ -226,12 +240,21 @@ export function infoBadge(S: Session) {
   ctx.type = 'button';
   ctx.hidden = true;
   ctx.onclick = () => {
+    ctx.closest('dialog')?.close();
+    if ((S.ta.value.trim() && !S.ta.value.startsWith('/compact')) || S.refs.length || S.images.length)
+      return toast('Your message is not sent yet. Send it or clear it, then compact.');
     S.ta.value = '/compact ';
+    S.ta.dispatchEvent(new Event('input')); // its height, and the saved draft
     S.ta.focus();
   };
   const r5 = ringWrap('5h'),
     r7 = ringWrap('7d');
-  el.append(text, ctx, r5.wrap, r7.wrap);
+  el.append(
+    setting('Tools', [text]),
+    setting('Context', [ctx]),
+    setting('5-hour limit', [r5.wrap]),
+    setting('Weekly limit', [r7.wrap]),
+  );
   el.hidden = true;
   Object.assign(S, { infoEl: el, infoText: text, ring5h: r5.el, ring5hPct: r5.pct, ring7d: r7.el, ring7dPct: r7.pct });
   return el;
@@ -273,7 +296,8 @@ function drawRing(
   if (wrap) wrap.hidden = false;
   const pct = Math.round(util * 100);
   el.style.setProperty('--p', String(pct));
-  pctEl.textContent = `${el.dataset.label} ${pct}%`;
+  pctEl.replaceChildren(make('span', 'unit', `${el.dataset.label} `), `${pct}%`);
+  if (wrap) wrap.querySelector('.gloss')!.textContent = `resets in ${countdown(resetAt)}`;
   const title = `${label}: ${pct}% used, resets in ${countdown(resetAt)} (${clockTime(resetAt)}).`;
   el.title = pctEl.title = title;
 }
@@ -327,6 +351,25 @@ export function renderInfo(S: Session) {
     : '';
   drawRing(S.ring5h, S.ring5hPct, S.usageUtil, S.usageResetAt, '5-hour usage limit');
   drawRing(S.ring7d, S.ring7dPct, S.weeklyUtil, S.weeklyResetAt, 'Weekly usage limit');
+  flagSettings(S);
+}
+
+/** A phone has these behind its ⋮ button: a dot on it, and its name, say when one of them is running out. */
+function flagSettings(S: Session) {
+  const more = S.card.querySelector<HTMLElement>('.compose .more');
+  if (!more) return;
+  const context = contextUsed(S),
+    // the limits refill by themselves, so they're news later than the context, which only fills
+    low = [
+      { name: 'context', pct: context, mid: 60, high: 80 },
+      { name: '5-hour limit', pct: Math.round((S.usageUtil ?? 0) * 100), mid: 80, high: 95 },
+      { name: 'weekly limit', pct: Math.round((S.weeklyUtil ?? 0) * 100), mid: 80, high: 95 },
+    ].filter(meter => meter.pct >= meter.mid);
+  more.dataset.level = low.some(meter => meter.pct >= meter.high) ? 'high' : low.length ? 'mid' : '';
+  more.setAttribute(
+    'aria-label',
+    ['Session settings', ...low.map(meter => `${meter.name} ${meter.pct}% used`)].join(', '),
+  );
 }
 
 // the countdowns go stale between turns: nudge them back into shape once a minute, for any card showing one

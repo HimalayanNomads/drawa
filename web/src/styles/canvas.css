@@ -160,7 +160,7 @@ body.erasing #ink path:hover{opacity:.45}
 #ink .ink-sel,#ink .ink-sel *{stroke:var(--accent);stroke-width:2px;paint-order:stroke;vector-effect:non-scaling-stroke}
 
 /* the right-click menu (canvas/menu.ts): titled sections of icon, label and key caps; looks like the dropdowns */
-.xsel-menu.ctx-menu{min-width:216px;max-width:min(320px,calc(100vw - 16px));max-height:calc(100vh - 16px);padding:3px 4px 4px} /* tall enough for every section: no scrolling a menu */
+.xsel-menu.ctx-menu{min-width:216px;max-width:min(320px,calc(100vw - 16px));max-height:calc(100dvh - 16px);padding:3px 4px 4px} /* tall enough for every section: no scrolling a menu */
 .ctx-group+.ctx-group{margin-top:3px;padding-top:3px;border-top:1px solid var(--line)}
 .ctx-head{padding:5px 8px 2px;font-size:11px;color:var(--muted);user-select:none}
 .xsel-item.ctx-item{width:100%;grid-template-columns:15px minmax(0,1fr) auto;column-gap:9px;padding:5px 8px;border:0;background:none;text-align:left;font:inherit;color:inherit}
@@ -172,6 +172,8 @@ body.erasing #ink path:hover{opacity:.45}
 /* a canvas color's swatch (canvas/core/view.ts tintSwatch): its edge keeps a color close to --bg visible */
 .tint-swatch{display:block;width:14px;height:14px;border-radius:var(--r-tag);border:1px solid var(--line-2)}
 .ctx-item:hover .ctx-icon,.ctx-item:focus-visible .ctx-icon{color:var(--ink)}
+@media (hover:none){html:not([data-keys]) .ctx-keys{display:none!important}} /* keys, on a screen without any */
+@media (max-width:480px){.xsel-item.ctx-item{min-height:44px;font-size:14px}}
 .ctx-keys{grid-column:3;grid-row:1;display:flex;gap:3px;padding-left:12px}
 .ctx-note{font-size:12px;color:var(--muted)}
 .ctx-keys kbd{min-width:18px;padding:1px 5px;border:0;border-radius:var(--r-tag);background:var(--code);color:var(--muted);text-align:center;line-height:16px}
