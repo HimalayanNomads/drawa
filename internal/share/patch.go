@@ -148,7 +148,7 @@ func parseHunks(diff string) ([]hunk, error) {
 	headers := 0
 	for _, line := range strings.Split(strings.TrimRight(diff, "\n"), "\n") {
 		inCount := current != nil && (oldLeft > 0 || newLeft > 0)
-		if m := hunkRe.FindStringSubmatch(line); m != nil && !inCount {
+		if m := hunkRe.FindStringSubmatch(line); m != nil { // even when the last header promised more lines: a hunk's own never start with @@
 			start, _ := strconv.Atoi(m[1])
 			oldLeft, newLeft = 1, 1
 			if m[2] != "" {

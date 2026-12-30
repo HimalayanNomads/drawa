@@ -28,6 +28,11 @@ var CardDir func(cid string) string
 // ShareCard reports whether a card works on a host's project (multiplayer's guest side sets it; nil: never).
 var ShareCard func(cid string) bool
 
+// Elsewhere: the card works on another person's project or a copy of one, not on this one.
+func Elsewhere(cid string) bool {
+	return (CardDir != nil && CardDir(cid) != "") || (ShareCard != nil && ShareCard(cid))
+}
+
 // Answer is the page's reply to an ask (a tool approval or questions), normalized from /api/respond.
 type Answer struct {
 	Allow, Always bool

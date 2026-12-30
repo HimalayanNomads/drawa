@@ -70,6 +70,10 @@ export interface ShareEdit {
   reviewNote?: string;
 }
 
+/** One line of the share feed: its type, and what that type carries. */
+// biome-ignore lint/suspicious/noExplicitAny: each type's own fields, read where it's handled
+export type FeedLine = Record<string, any>;
+
 export interface HostState {
   sharing: boolean;
   name?: string;
@@ -81,6 +85,7 @@ export interface HostState {
   checks?: string[];
   sandbox?: string; // '' when named commands can't run here
   tailnet?: string;
+  returned?: FeedLine | null; // a conversation a guest gave back, until you've dealt with it
   reviewer?: boolean; // an agent here can review edits (Auto)
 }
 
@@ -93,6 +98,8 @@ export interface GuestState {
   failures: string[] | null;
   cards: string[];
   holding: boolean;
+  card: string; // the card that took the host's work over
+  pending?: FeedLine | null; // a takeover or release not dealt with yet
 }
 
 export interface ShareState {
@@ -125,7 +132,7 @@ export interface ReplyCode {
 /** One frame on a data channel. A call or an answer longer than a frame goes in several (`part`, `last`). */
 export interface ChannelFrame {
   hello?: string; // guest -> host, first: the token from the invite
-  welcome?: { project: string; role: string };
+  welcome?: { project: string; role: string; token?: string }; // token: replaces the spent invite code
   refused?: string;
   call?: string; // guest -> host: a call id; tool and args in `data` (JSON) across frames
   answer?: string; // host -> guest: the call it answers; chunks in `data` (NDJSON) across frames

@@ -19,6 +19,7 @@ import (
 
 var (
 	errNoSuch  = errors.New("no such file or folder")
+	errNoFile  = errors.New("no such file")
 	errNotDir  = errors.New("not a folder")
 	ErrUnknown = errors.New("not a guest of this session (wrong token, kicked, or sharing stopped)")
 	errExpired = errors.New("this invite code expired before it was used: ask the host for a new one")
@@ -50,7 +51,8 @@ type Guest struct {
 
 	ctx     context.Context // ends when the guest is kicked or sharing stops: its calls still running stop with it
 	cancel  context.CancelFunc
-	running int // its named commands running now (sandbox.go caps them)
+	invited time.Time // when its invite code was made
+	running int       // its named commands running now (sandbox.go caps them)
 	hash    [32]byte
 	bound   bool // the invite code was swapped for the connected agent's own token at its first hello
 	events  []Event
@@ -103,6 +105,7 @@ type Host struct {
 	approvalState // approval.go
 	commandState  // sandbox.go
 	handoffState  // handoff.go
+	returnedState // handoff.go
 	listenState   // tailnet.go
 	sharedState   // shared.go
 }
@@ -232,12 +235,48 @@ func (h *Host) Invite(name, role string) (Guest, string, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	guest := &Guest{
 		ID: "g-" + randomHex(6), Name: name, Role: role, Joined: time.Now().Unix(), Approval: ApproveAsk,
-		hash: sha256.Sum256([]byte(token)), wake: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
+		invited: time.Now(), hash: sha256.Sum256([]byte(token)), wake: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
 	}
 	h.guests[guest.ID] = guest
 	h.order = append(h.order, guest.ID)
 	h.changed()
 	return *guest, token, nil
+}
+
+// Reinvite makes a new code for a guest whose connection is gone for good (a reloaded page ends WebRTC): they come
+// back as themselves, with their role, waiting edits, shared windows and the work they hold. Their old token stops.
+func (h *Host) Reinvite(id string) (Guest, string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	guest := h.guests[id]
+	if guest == nil {
+		return Guest{}, "", ErrUnknown
+	}
+	token := randomHex(maxTokenBytes)
+	guest.hash, guest.bound = sha256.Sum256([]byte(token)), false
+	guest.Transport, guest.invited = "", time.Now()
+	guest.events = nil // for the connection that's gone; what still matters is told again (Held)
+	h.changed()
+	return *guest, token, nil
+}
+
+// heldLocked is the takeover to offer a guest again who holds the work and has just come back with a new code, or nil. Callers hold
+// h.mu.
+func (h *Host) heldLocked(guest *Guest) *Event {
+	if h.active != guest.ID || (h.offline && h.taken) {
+		return nil
+	}
+	return &Event{Type: "takeover", Handoff: h.id, Offline: h.offline}
+}
+
+// Held is heldLocked for the page, which passes it on to a WebRTC guest once their channel is up.
+func (h *Host) Held(id string) *Event {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if guest := h.guests[id]; guest != nil {
+		return h.heldLocked(guest)
+	}
+	return nil
 }
 
 // Auth finds the guest a token belongs to, comparing hashes in constant time. Only a connected agent's token
@@ -267,7 +306,7 @@ func (h *Host) lookup(token string, invite bool) (*Guest, error) {
 		return found, nil
 	case !invite:
 		return nil, ErrUnknown
-	case time.Since(time.Unix(found.Joined, 0)) > inviteTTL:
+	case time.Since(found.invited) > inviteTTL:
 		return nil, errExpired
 	}
 	return found, nil
@@ -288,6 +327,9 @@ func (h *Host) Connected(token, transport string) (Guest, string, error) {
 	if !guest.bound {
 		token = randomHex(maxTokenBytes)
 		guest.hash, guest.bound = sha256.Sum256([]byte(token)), true
+		if held := h.heldLocked(guest); held != nil && transport == "tailnet" {
+			h.pushLocked(guest, *held)
+		}
 	}
 	guest.Transport, guest.Seen = transport, time.Now().Unix()
 	snapshot := *guest
@@ -370,7 +412,8 @@ func contains(list []string, s string) bool {
 // changed tells the host's page to fetch the state again. Callers hold h.mu.
 func (h *Host) changed() { h.feed.Push(map[string]any{"type": "state"}) }
 
-// reloadConfig picks up share.json edits. One that doesn't parse keeps the rules already in force.
+// reloadConfig picks up share.json edits. One that doesn't parse, or that disappears (a branch without it, a stash),
+// keeps the rules already in force: the defaults share more than the host's own rules did.
 func (h *Host) reloadConfig() {
 	info, err := os.Stat(filepath.Join(h.Root(), ConfigFile))
 	var stamp time.Time
@@ -384,7 +427,11 @@ func (h *Host) reloadConfig() {
 	if same {
 		return
 	}
-	if cfg, err := LoadConfig(h.Root()); err == nil {
+	cfg, err := LoadConfig(h.Root())
+	if _, gone := os.Stat(filepath.Join(h.Root(), ConfigFile)); gone != nil { // after the read, which takes no file for the defaults
+		err = fmt.Errorf("%s is gone: %w", ConfigFile, gone)
+	}
+	if err == nil {
 		h.guard.SetConfig(cfg)
 	} else {
 		fmt.Fprintf(os.Stderr, "Drawa share: %v (keeping the rules already in force)\n", err)
@@ -485,6 +532,9 @@ func (h *Host) Call(ctx context.Context, token, tool string, args map[string]any
 	bucket, perMinute := guest.ID, role.PerMinute
 	if tool == "shared" {
 		bucket, perMinute, entry.Args = guest.ID+"/shared", sharedPerMinute, nil
+	}
+	if tool == "handoff_snapshot" { // hundreds of parts, one after the other: not the agent's allowance
+		bucket, perMinute = guest.ID+"/snapshot", 2*maxOfflineParts
 	}
 	if tool == "handback_context" || tool == "handoff_snapshot" {
 		entry.Args = nil // conversation text is private; a snapshot part is noise

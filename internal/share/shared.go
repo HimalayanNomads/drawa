@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
@@ -170,7 +171,7 @@ func (h *Host) sharedFrame(who string, f map[string]any) map[string]any {
 			if r := w.members[who]; r != "" {
 				entry := map[string]any{"win": w.ID, "title": w.Title, "owner": w.Owner, "right": r, "n": w.seq}
 				if who == hostName || who == w.Owner { // who may see what: only for the one who sets it
-					entry["members"] = w.members
+					entry["members"] = maps.Clone(w.members) // the answer is encoded after the lock is gone
 				}
 				mine = append(mine, entry)
 			}
@@ -267,7 +268,7 @@ func (h *Host) sharedFrame(who string, f map[string]any) map[string]any {
 			return fail("view only")
 		}
 		data, base := str(f, "data"), intArg(f, "base")
-		if err := checkData(data); err != nil || base < 0 {
+		if err := checkData(data); err != nil || data == "" || base < 0 {
 			return fail("bad update")
 		}
 		if base != w.seq { // a copy that isn't the latest can't commit: tell it what it missed, at once when that's few

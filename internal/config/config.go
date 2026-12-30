@@ -168,7 +168,12 @@ var nonAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
 
 // Sessions is where Claude Code stores this project's transcripts: path mangled to dashes, one char at a time
 // (must match the CLI's own mangling exactly, so `re.sub` semantics: no collapsing runs of separators).
-var Sessions = filepath.Join(sessionsBase(), "projects", nonAlnum.ReplaceAllString(Root, "-"))
+var Sessions = SessionsOf(Root)
+
+// SessionsOf is where Claude Code stores the transcripts of sessions run in dir (resolved, as the CLI sees it).
+func SessionsOf(dir string) string {
+	return filepath.Join(sessionsBase(), "projects", nonAlnum.ReplaceAllString(dir, "-"))
+}
 
 func sessionsBase() string {
 	if v := os.Getenv("CLAUDE_CONFIG_DIR"); v != "" {

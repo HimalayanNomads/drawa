@@ -13,7 +13,7 @@ import { changed } from '../../canvas/core/view';
 import { makeWindow, removeButton, winTitle } from '../../canvas/core/window';
 import { active } from '../../canvas/core/winkeys';
 import { forget } from '../../canvas/graph/graph';
-import { docWindow } from '../../items/doc';
+import { docWindow, MAX } from '../../items/doc';
 import { getBlob } from '../../lib/blobs';
 import type { Editor } from '../../lib/codeedit';
 import { ago, ICON, iconButton, LUCIDE, make, pressed, toast, uuid } from '../../lib/dom';
@@ -32,7 +32,7 @@ import {
 } from '../../types/shared';
 import { openRights } from './shareddialog';
 import type * as SyncModule from './sharedsync';
-import { colorSlot } from './sharedtext';
+import { colorSlot, splitText } from './sharedtext';
 import { hosting, onFeed, onShareChange, shareState } from './state';
 
 type Sync = typeof SyncModule;
@@ -286,13 +286,18 @@ async function shareDoc(doc: HTMLElement) {
   void openRights(el);
 }
 
-/** Stop sharing a window: it's a scratchpad of yours again, with the text it has now. Guests' copies go. */
+/** Stop sharing a window: it's a scratchpad of yours again, with the text it has now (several, when that's more than
+ *  one holds). Guests' copies go. */
 export async function unshare(el: HTMLElement) {
   const id = idOf(el);
-  const saved = { id, title: winTitle(el), text: textOf(el), rect: savedRect(el) };
+  const title = winTitle(el);
+  const rect = savedRect(el);
+  const [text, ...more] = splitText(textOf(el), MAX);
   removeNow(el);
+  docWindow({ id, title, text, rect });
+  more.forEach((part, index) => docWindow({ title: `${title} (${index + 2})`, text: part }));
+  if (more.length) toast(`“${title}” is longer than one scratchpad holds, so it’s in ${more.length + 1}.`);
   await loaded?.removeShared(id);
-  docWindow(saved);
 }
 
 /* ---------- registries ---------- */

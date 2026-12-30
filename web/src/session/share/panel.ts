@@ -6,7 +6,7 @@ import { type ShareGuest, ShareTransport } from '../../types/share';
 import { hostDialog } from '../card/remoteForm';
 import { cur } from '../card/session';
 import { approvalPicker, forgetPickers, prunePickers } from './approval';
-import { invite, join, kick, leave, stopSharing, tryTailnet } from './connect';
+import { type CodeView, invite, join, kick, leave, stopSharing, tryTailnet } from './connect';
 import { editsList, pendingCount } from './edits';
 import { handBack, handOff, hostCard } from './handoff';
 import { hosting, joined, onShareChange, refreshShare, shareState } from './state';
@@ -21,6 +21,7 @@ let toolbarButton: HTMLButtonElement | undefined;
 let toolbarCount: HTMLElement | undefined;
 // the reply code a guest sends back: it must outlive the panel turning from "join" to "joined" while it waits
 let joinFlow: HTMLElement | undefined;
+let inviteFlow: HTMLElement | undefined; // where the host's invite codes show
 
 const TRANSPORT_WORDS: Record<ShareTransport, string> = {
   [ShareTransport.None]: 'invited, not connected',
@@ -135,6 +136,7 @@ function hostForms() {
   for (const each of shareState?.host.roles ?? []) role.append(new Option(each, each));
   role.value = (shareState?.host.roles ?? []).includes('editor') ? 'editor' : role.value;
   const flow = make('div', 'share-flow');
+  inviteFlow = flow;
   const fields = make('div', 'row share-invite');
   fields.append(
     name,
@@ -146,13 +148,14 @@ function hostForms() {
   return [form];
 }
 
-async function makeInvite(name: string, role: string, flow: HTMLElement) {
+/** `guest`: someone already invited, who comes back as themselves. */
+async function makeInvite(name: string, role: string, flow: HTMLElement, guest?: string) {
   if (!name.trim()) return toast('Give the guest a name: it’s how their edits and calls are labelled.');
   const reply = make('textarea', 'share-code');
   reply.rows = 3;
   reply.placeholder = 'Paste their reply code (drawa-reply.…)';
   try {
-    await invite(name, role, {
+    const view: CodeView = {
       show: code => {
         showCode(flow, code, 'Send this to them by any chat. It holds a one-time key: send it only to them.');
         flow.append(reply);
@@ -161,7 +164,8 @@ async function makeInvite(name: string, role: string, flow: HTMLElement) {
         new Promise(resolve => {
           flow.append(button('Connect', 'primary', () => resolve(reply.value)));
         }),
-    });
+    };
+    await invite(name, role, view, guest);
     flow.replaceChildren(
       make('p', 'share-hint', `Reply accepted: ${name} shows as connected below once the link is up.`),
     );
@@ -219,6 +223,15 @@ function guestRow(guest: ShareGuest, index: number, list: ShareGuest[]) {
   tools.append(approvalPicker(guest));
   if (guest.transport && !holds)
     tools.append(button('Hand off', '', () => void handOff(cur && !cur.shared ? cur : undefined, guest)));
+  // gone: a page that reloaded, or a tailnet guest who stopped asking for events (every 25s while there)
+  if (!guest.transport || (guest.transport === ShareTransport.Tailnet && Date.now() / 1000 - guest.seen > 90))
+    tools.append(
+      button('New code', '', () => {
+        if (!inviteFlow) return;
+        void makeInvite(guest.name, guest.role, inviteFlow, guest.id);
+        inviteFlow.scrollIntoView({ block: 'nearest' });
+      }),
+    );
   tools.append(button('Kick', '', () => void kick(guest.id)));
   row.append(about, tools);
   return row;
@@ -232,7 +245,7 @@ function guestLive() {
   facts.textContent = guest.transport
     ? `Joined ${guest.project} as ${guest.role}, over ${TRANSPORT_WORDS[guest.transport]}.`
     : guest.failures?.length
-      ? `Not connected to ${guest.project}. Leave, then join with a new invite code from the host.`
+      ? `Not connected to ${guest.project}. Leave, then join with a new code from the host (New code, on your row in their panel).`
       : `Joining ${guest.project} as ${guest.role}…`;
   const parts: HTMLElement[] = [facts];
   if (guest.failures?.length) {
@@ -285,8 +298,8 @@ function offlineWorks() {
             const gone = deleted?.length ? ` Delete by hand on the host: ${deleted.join(', ')}.` : '';
             toast(
               sent?.length
-                ? `Sent ${sent.length} file${sent.length === 1 ? '' : 's'} to the host for review.${gone}`
-                : `Nothing changed in that copy.${gone}`,
+                ? `Sending ${sent.length} file${sent.length === 1 ? '' : 's'} to the host. You’ll hear about any it doesn’t take.${gone}`
+                : `Nothing new to send from that copy.${gone}`,
             );
           } catch (error) {
             toast((error as Error).message);

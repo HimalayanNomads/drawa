@@ -220,7 +220,7 @@ func TestInviteCodeIsSpentAtHello(t *testing.T) {
 	}
 	guest, old, _ := h.Invite("Ada", "reader")
 	h.mu.Lock()
-	h.guests[guest.ID].Joined = time.Now().Add(-inviteTTL - time.Minute).Unix()
+	h.guests[guest.ID].invited = time.Now().Add(-inviteTTL - time.Minute)
 	h.mu.Unlock()
 	if _, _, err := h.Connected(old, "webrtc"); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("an old invite code: %v", err)

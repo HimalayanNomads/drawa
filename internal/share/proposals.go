@@ -35,17 +35,22 @@ const (
 	maxCheckBytes   = 512 << 20
 	maxKeptDecided  = 200
 	checkOutputTail = 8 << 10
+	maxOpenPerGuest = 100 // a guest's edits waiting at once: each holds its file in memory
+	maxCheckRuns    = 2   // proposals checked at once: each is a copy of the project and a sandboxed run
 )
 
 // proposalState is the Host's open and recent edits.
 type proposalState struct {
 	proposals map[string]*Proposal
 	edits     sync.Mutex // one approval writes at a time
+	checkRuns chan struct{}
 }
 
 func init() {
 	tools["propose_edit"] = func(ctx context.Context, c *call, a map[string]any) error { return c.proposeEdit(ctx, a) }
-	onNewHost = append(onNewHost, func(h *Host) { h.proposals = map[string]*Proposal{} })
+	onNewHost = append(onNewHost, func(h *Host) {
+		h.proposals, h.checkRuns = map[string]*Proposal{}, make(chan struct{}, maxCheckRuns)
+	})
 	onKick = append(onKick, func(h *Host, guest string) {
 		for _, p := range h.proposals {
 			if p.Guest == guest {
@@ -54,6 +59,8 @@ func init() {
 		}
 	})
 }
+
+var errTooManyEdits = fmt.Errorf("%d of your edits are waiting for the host already: wait for some to be decided", maxOpenPerGuest)
 
 // CheckResult is one configured check run on a temp copy of the project with the edit applied.
 type CheckResult struct {
@@ -154,6 +161,16 @@ func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
 	if h.guests[c.guest.ID] != c.guest { // kicked after its token checked out: nothing of it lands in the panel
 		h.mu.Unlock()
 		return ErrUnknown
+	}
+	open := 0
+	for _, other := range h.proposals {
+		if other.Guest == c.guest.ID && (other.State == StatePending || other.State == StateChecking) {
+			open++
+		}
+	}
+	if open >= maxOpenPerGuest {
+		h.mu.Unlock()
+		return errTooManyEdits
 	}
 	p.mode = c.guest.Approval
 	// a guest on WebRTC holds one of the host page's few connections for as long as this call runs (its relay is a
@@ -428,7 +445,15 @@ func (h *Host) Pending() []Proposal {
 // sandbox with the copy mounted where the project is. Then the edit waits for the host.
 // ponytail: the copy is O(project); a copy-on-write clone (reflink, overlayfs) would make big repos cheap.
 func (h *Host) runChecks(p *Proposal, names []string) {
+	select {
+	case h.checkRuns <- struct{}{}:
+	case <-p.done: // decided while it waited: bounced, its guest kicked
+		return
+	case <-h.stopped:
+		return
+	}
 	results := h.checkCopy(p, names)
+	<-h.checkRuns
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if p.State == StateChecking {

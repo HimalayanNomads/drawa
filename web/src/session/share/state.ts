@@ -1,6 +1,6 @@
 import { api } from '../../lib/api';
 import { toast } from '../../lib/dom';
-import type { ShareState } from '../../types/share';
+import type { FeedLine, ShareState } from '../../types/share';
 import { restream, streamWith } from '../card/live';
 
 // Multiplayer's page state: what GET /api/share reports, kept fresh by the share feed's lines on the page's one
@@ -8,10 +8,11 @@ import { restream, streamWith } from '../card/live';
 
 export let shareState: ShareState | null = null;
 let offset = -1; // feed lines read so far; -1: not reading the feed
+let gaps = 0; // in the stream's key, so a gap re-opens it although it still carries the share feed
 let skipping = false; // a gap arrived: drop the stream's remaining lines until it re-opens at the fresh offset
 let loading: Promise<void> | undefined;
+let again = false; // asked for while a read was under way, whose answer may be from before the change
 
-type FeedLine = Record<string, any>;
 type FeedHandler = (line: FeedLine) => void;
 const handlers = new Map<string, FeedHandler[]>();
 const changeListeners: (() => void)[] = [];
@@ -29,9 +30,27 @@ export const joined = () => !!shareState?.guest;
 /** Guests connected to this host right now (invited ones that never connected are left out). */
 export const connectedGuests = () => (shareState?.host.guests ?? []).filter(guest => guest.transport);
 
-/** Re-read the state; lines that arrive meanwhile wait for one read, not one each. */
+/** Re-read the state; lines that arrive meanwhile wait for one more read, not one each. */
 export function refreshShare() {
-  loading ??= api<ShareState>('share')
+  if (loading) {
+    again = true;
+    return loading;
+  }
+  loading = readUntilCurrent().finally(() => {
+    loading = undefined;
+  });
+  return loading;
+}
+
+async function readUntilCurrent() {
+  do {
+    again = false;
+    await readState();
+  } while (again);
+}
+
+function readState() {
+  return api<ShareState>('share')
     .then(state => {
       const wasReading = offset >= 0;
       shareState = state;
@@ -41,15 +60,11 @@ export function refreshShare() {
       if (wasReading !== reading) restream();
       changeListeners.forEach(listener => listener());
     })
-    .catch(error => toast(`Multiplayer: ${(error as Error).message}`))
-    .finally(() => {
-      loading = undefined;
-    });
-  return loading;
+    .catch(error => toast(`Multiplayer: ${(error as Error).message}`));
 }
 
 streamWith({
-  key: () => (offset >= 0 ? 'share' : ''),
+  key: () => (offset >= 0 ? `share${gaps}` : ''),
   query: () => {
     skipping = false;
     return offset >= 0 ? `s=${offset}` : '';
@@ -60,6 +75,7 @@ streamWith({
       // the server restarted or this page fell behind: what was missed can't be replayed safely (a relayed call
       // would run twice), so start again from the state as it is
       skipping = true;
+      gaps++;
       offset = -1;
       void refreshShare();
       return;

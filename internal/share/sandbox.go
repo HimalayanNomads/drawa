@@ -8,9 +8,11 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,7 +38,7 @@ type RunSpec struct {
 	// Hide are paths under Source the command never sees (the denylist): a folder shows empty, a file can't be
 	// opened. A folder's entry ends in "/". Protect are paths under Source that stay read-only even when Write is
 	// set (protected: files that make a tool run code on the host later, steer its agents, or run at install, build
-	// or CI time, and node_modules). Both are slash-separated and relative to Source; masks fills them in.
+	// or CI time, and node_modules). On Linux the folders above both can't be renamed. Both are slash-separated and relative to Source; masks fills them in.
 	Hide, Protect []string
 }
 
@@ -44,6 +46,7 @@ type RunResult struct {
 	Code     int
 	Output   string // stdout and stderr together, the last maxCommandOutput bytes
 	TimedOut bool
+	SetAside []string // what a writable run left where protected files go (setAside)
 }
 
 // Runner runs a command with only the project mounted, no network, and time and memory limits. Name is "" when
@@ -197,10 +200,31 @@ func skipDir(d fs.DirEntry) error {
 	return nil
 }
 
-// removeCreated deletes what a writable command created that protected covers (the sandbox keeps existing ones
-// read-only, but can't mount over a path that doesn't exist yet), and says what it removed.
-func removeCreated(spec RunSpec, before map[string]bool) []string {
-	var removed []string
+// setAsideDir is where setAside moves things: denied to guests, and out of git by its own .gitignore.
+const setAsideDir = ".drawa/set-aside"
+
+// setAside moves away what protected covers and wasn't there before a writable command ran (the sandbox keeps
+// existing ones read-only, but can't mount over a path that doesn't exist yet), and puts back protected links the
+// command replaced or removed (a link can't be mounted read-only, only its target). Moved, not deleted: the project
+// is live, so the host may have made one meanwhile (an npm install, a branch switch). It returns what it moved.
+func setAside(spec RunSpec, before map[string]string) []string {
+	if _, had := before[".drawa"]; !had {
+		os.RemoveAll(filepath.Join(spec.Source, ".drawa")) // a check's copy has none: never move things through one a command made
+	}
+	bin := filepath.Join(spec.Source, filepath.FromSlash(setAsideDir), time.Now().Format("20060102-150405-")+randomHex(3))
+	var moved []string
+	move := func(p, rel string) {
+		dest := filepath.Join(bin, filepath.FromSlash(rel))
+		err := os.MkdirAll(filepath.Dir(dest), 0o700)
+		if err == nil {
+			os.WriteFile(filepath.Join(filepath.Dir(bin), ".gitignore"), []byte("*\n"), 0o600)
+			err = os.Rename(p, dest)
+		}
+		if err != nil {
+			os.RemoveAll(p) // it can't stay: something would run it
+		}
+		moved = append(moved, rel)
+	}
 	filepath.WalkDir(spec.Source, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == spec.Source {
 			return nil
@@ -213,31 +237,56 @@ func removeCreated(spec RunSpec, before map[string]bool) []string {
 		if !protected(rel) {
 			return nil
 		}
-		if !before[rel] {
-			if os.RemoveAll(p) == nil {
-				removed = append(removed, rel)
+		link, had := before[rel]
+		if !had {
+			move(p, rel)
+		} else if link != "" {
+			if now, _ := os.Readlink(p); now != link {
+				move(p, rel)
 			}
-			return skipDir(d)
 		}
 		return skipDir(d) // there before, so mounted read-only: nothing inside it can be new
 	})
-	return removed
+	for rel, link := range before {
+		p := filepath.Join(spec.Source, filepath.FromSlash(rel))
+		if _, err := os.Lstat(p); link != "" && errors.Is(err, os.ErrNotExist) {
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			os.Symlink(link, p)
+		}
+	}
+	return moved
 }
 
-// existing lists the paths under source that protected covers, before a writable command runs.
-func existing(source string) map[string]bool {
-	seen := map[string]bool{}
+// existing lists the paths under source that protected covers, before a writable command runs, each with where it
+// leads if it's a link ("": it isn't one).
+func existing(source string) map[string]string {
+	seen := map[string]string{}
 	filepath.WalkDir(source, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == source {
 			return nil
 		}
 		if rel, err := filepath.Rel(source, p); err == nil && protected(filepath.ToSlash(rel)) {
-			seen[filepath.ToSlash(rel)] = true
+			link, _ := os.Readlink(p)
+			seen[filepath.ToSlash(rel)] = link
 			return skipDir(d)
 		}
 		return nil
 	})
 	return seen
+}
+
+// ancestors are the folders above paths (Hide and Protect), outermost first, without source itself.
+func ancestors(paths ...string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, rel := range paths {
+		for dir := path.Dir(strings.TrimSuffix(rel, "/")); dir != "." && !seen[dir]; dir = path.Dir(dir) {
+			seen[dir] = true
+			out = append(out, dir)
+		}
+	}
+	sort.Strings(out) // a folder sorts before what's inside it
+	return out
 }
 
 func detectRunner() Runner {
@@ -295,6 +344,14 @@ func BwrapArgv(bin string, spec RunSpec) []string {
 		mount = "--bind"
 	}
 	argv = append(argv, mount, spec.Source, spec.Root)
+	if spec.Write {
+		// a mount pins only itself: its folder could still be renamed and made again with another package.json in it,
+		// or carry a denied file to a name the denylist doesn't know. A folder that is a mount can't be renamed either
+		for _, rel := range ancestors(append(append([]string{}, spec.Protect...), spec.Hide...)...) {
+			name := filepath.FromSlash(rel)
+			argv = append(argv, "--bind", filepath.Join(spec.Source, name), filepath.Join(spec.Root, name))
+		}
+	}
 	// protected paths first, hidden ones after: a read-only bind of .github/ mounted later would show a denied file
 	// inside it again
 	for _, rel := range spec.Protect {
@@ -394,7 +451,7 @@ func SandboxProfile(spec RunSpec, home, tmp string) string {
 }
 
 func (s *sandboxRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error) {
-	var before map[string]bool
+	var before map[string]string
 	if spec.Write {
 		before = existing(spec.Source)
 	}
@@ -438,8 +495,8 @@ func (s *sandboxRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error
 	err := cmd.Run()
 	result := RunResult{Output: out.String(), TimedOut: ctx.Err() == context.DeadlineExceeded}
 	if spec.Write {
-		if removed := removeCreated(spec, before); len(removed) > 0 {
-			result.Output += "\n(removed what the command created that would run code on the host later: " + strings.Join(removed, ", ") + ")\n"
+		if result.SetAside = setAside(spec, before); len(result.SetAside) > 0 {
+			result.Output += "\n(moved aside what appeared during the run and would run code on the host later: " + strings.Join(result.SetAside, ", ") + ")\n"
 		}
 	}
 	if cmd.ProcessState != nil {
@@ -523,6 +580,10 @@ func (c *call) runNamed(ctx context.Context, args map[string]any) error {
 	result, err := c.host.runner.Run(ctx, spec)
 	if err != nil {
 		return err
+	}
+	if len(result.SetAside) > 0 { // the host may have made one of them: say where they went
+		h.guard.Record(AuditEntry{Guest: c.guest.ID, Name: c.guest.Name, Tool: "set_aside", Args: map[string]any{"command": name, "paths": strings.Join(result.SetAside, ", ")}, Result: "ok"})
+		h.feed.Push(map[string]any{"type": "set-aside", "command": name, "paths": result.SetAside, "dir": setAsideDir})
 	}
 	status := fmt.Sprintf("%s: exit code %d", name, result.Code)
 	if result.TimedOut {

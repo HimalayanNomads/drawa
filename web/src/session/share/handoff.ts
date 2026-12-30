@@ -3,14 +3,15 @@ import { type Agent, installed, lastAgent, who } from '../../lib/agents';
 import { api, post, q } from '../../lib/api';
 import { button, iconButton, LUCIDE, make, notice, saveFile, toast } from '../../lib/dom';
 import { enhance } from '../../lib/select';
+import { ownsServer } from '../../lib/tabs';
 import type { Session } from '../../types/session';
-import type { ShareGuest } from '../../types/share';
+import type { FeedLine, ShareGuest } from '../../types/share';
 import { refreshFallbackPicker } from '../card/backendpicker';
 import { getResetTime } from '../card/handoverPolicy';
 import { onUsageLimit, send } from '../card/live';
 import { hostDialog } from '../card/remoteForm';
 import { renderCard } from '../card/render';
-import { addSessionHeaderAction, cards, focus, newSession } from '../card/session';
+import { addSessionHeaderAction, cards, closeSession, focus, newSession } from '../card/session';
 import { HANDOFF_BYTES, handoffDocument, handoffSize, takeoverHeading } from './handoffDocument';
 import { connectedGuests, hosting, onFeed, onShareChange, refreshShare, shareState } from './state';
 
@@ -26,6 +27,7 @@ let offer: HTMLElement | undefined;
 let incoming: string | undefined;
 let incomingOffer: HTMLElement | undefined;
 let holding: Session | undefined;
+let fetching: HTMLElement | undefined; // "stay online", until the guest has the offline copy
 const predicted = new Set<string>();
 const actions = new WeakMap<Session, HTMLButtonElement>();
 
@@ -130,13 +132,28 @@ export async function handOff(session?: Session, guest?: ShareGuest, until = 0) 
         offline: offline.checked,
       });
       limited = { id, session, until: until || session?.limitedUntil || session?.usageResetAt || 0 };
-      toast(`Handoff sent to ${select.selectedOptions[0]?.textContent || 'the guest'}.`);
+      const name = select.selectedOptions[0]?.textContent || 'the guest';
+      fetching?.remove();
+      if (offline.checked)
+        fetching = notice(
+          `Stay online: ${name} has to accept the handoff and fetch the copy. Drawa tells you when they have it.`,
+          button('OK', '', () => fetching?.remove()),
+        );
+      else toast(`Handoff sent to ${name}.`);
       await refreshShare();
     },
     fields,
   );
   enhance(select);
 }
+
+onFeed('snapshot-taken', line => {
+  fetching?.remove();
+  fetching = notice(
+    `${line.guest} has the copy: you can go offline now.`,
+    button('OK', '', () => fetching?.remove()),
+  );
+});
 
 export async function handBack() {
   dismiss();
@@ -237,6 +254,7 @@ async function takeOver(id: string, offline = false) {
     const session = await hostCard();
     if (incoming !== id) return;
     holding = session;
+    handled(id, session.cid);
     const prompt = `${takeoverHeading}
 
 Pick up the work described below. Use drawa_host for files, searches, edits, and commands on the host’s live project. Check the current files and pending changes before continuing.
@@ -245,8 +263,17 @@ ${markdown}`;
     if (!(await send(session, prompt))) session.ta.value = prompt;
   } catch (error) {
     toast(`Couldn’t open the handoff: ${(error as Error).message}`);
+    if (incoming !== id) return;
+    // still on offer: asked again (never taken on its own a second time)
+    incoming = undefined;
+    failedOnce.add(id);
+    await refreshShare();
   }
 }
+const failedOnce = new Set<string>();
+
+/** Tell this Drawa's server a takeover or release is dealt with, so a reloaded page doesn't ask about it again. */
+const handled = (id: string, cid = '') => void post('share', { op: 'handled', id, cid }).catch(() => {});
 
 /** The host is going offline: unpack its snapshot on this machine and start a card that works in that copy. */
 async function takeOffline(id: string, brief: string) {
@@ -254,7 +281,11 @@ async function takeOffline(id: string, brief: string) {
   const session = newSession({ backend: agentFor(agent => agent.ownDir, 'Claude Code') });
   session.offline = true;
   refreshFallbackPicker(session);
-  const { dir, skipped } = await post('share', { op: 'handoff-offline', id, cid: session.cid });
+  const { dir, skipped } = await post('share', { op: 'handoff-offline', id, cid: session.cid }).catch(error => {
+    closeSession(session); // without the copy, there's nowhere for it to work
+    throw error;
+  });
+  handled(id);
   session.title = `${project} (offline copy)`;
   session.log
     .querySelector('.empty > p')
@@ -273,13 +304,13 @@ ${brief}`;
   if (!(await send(session, prompt))) session.ta.value = prompt;
 }
 
-onFeed('takeover', line => {
-  incomingOffer?.remove();
+function offerTakeover(line: FeedLine) {
   const id = String(line.id ?? '');
   if (!id || incoming === id) return;
+  incomingOffer?.remove();
   incoming = id;
   const offline = line.offline === true;
-  if (line.auto && !offline) return void takeOver(id);
+  if (line.auto && !offline && !failedOnce.has(id)) return void takeOver(id);
   const asking = notice(
     offline
       ? `${line.project || 'The host'} is going offline and handed you their work, with a copy of the files you can read.`
@@ -288,18 +319,28 @@ onFeed('takeover', line => {
       asking.remove();
       void takeOver(id, offline);
     }),
-    button('Decline', '', () => asking.remove()),
+    button('Decline', '', () => {
+      asking.remove();
+      handled(id);
+    }),
   );
   incomingOffer = asking;
-});
+}
+onFeed('takeover', offerTakeover);
 
-onFeed('release', line => {
+let released = '';
+function offerRelease(line: FeedLine) {
+  if (line.id && released === line.id) return;
+  released = String(line.id ?? '');
   incoming = undefined;
   incomingOffer?.remove();
-  const session = holding;
+  const session = holding ?? cards.find(card => card.cid === shareState?.guest?.card); // (this page may have reloaded)
   holding = undefined;
   if (session?.pending || session?.bg) session.stopBtn.click();
-  if (!session || !line.id) return toast(line.reason || 'The host took the work back.');
+  if (!session || !line.id) {
+    if (line.id) handled(line.id);
+    return toast(line.reason || 'The host took the work back.');
+  }
   const asking = notice(
     'The host is ready to take the work back.',
     button('Share progress', 'primary', async () => {
@@ -312,13 +353,18 @@ onFeed('release', line => {
         async edited => {
           await post('share', { op: 'handback-context', id: line.id, brief: edited, transcript });
           asking.remove();
+          handled(line.id);
           toast('Progress sent to the host.');
         },
       );
     }),
-    button('Dismiss', '', () => asking.remove()),
+    button('Dismiss', '', () => {
+      asking.remove();
+      handled(line.id);
+    }),
   );
-});
+}
+onFeed('release', offerRelease);
 
 /** The guest's whole conversation, to read before your agent may: it's text someone else wrote, so that's off until you
  *  tick it, and stays off when it can't be shown whole. */
@@ -342,7 +388,11 @@ async function returnedConversation(path: string) {
   return { field, shown: true, allowed: () => allow.checked };
 }
 
-onFeed('handback', line => {
+let returned = '';
+function offerReturn(line: FeedLine) {
+  if (returned === line.id) return;
+  returned = String(line.id);
+  const done = () => void post('share', { op: 'returned-handled', id: line.id }).catch(() => {});
   const session = limited?.id === line.id ? limited?.session : undefined;
   const asking = notice(
     `${line.guest} shared their progress.`,
@@ -369,14 +419,51 @@ ${markdown}`,
           )
             throw new Error('The agent could not take this message. Try sending it again.');
           asking.remove();
+          done();
           if (limited?.id === line.id) limited = undefined;
         },
         share?.field,
       );
     }),
-    button('Dismiss', '', () => asking.remove()),
+    button('Dismiss', '', () => {
+      asking.remove();
+      done();
+    }),
+  );
+}
+onFeed('handback', offerReturn);
+
+// what came while no page was looking (a reload, a closed tab) is in the state until it's dealt with
+onShareChange(() => {
+  if (!ownsServer()) return; // one tab asks: the one the feed reaches
+  const pending = shareState?.guest?.pending;
+  if (pending?.type === 'takeover') offerTakeover(pending);
+  if (pending?.type === 'release') offerRelease(pending);
+  if (shareState?.host.returned) offerReturn(shareState.host.returned);
+});
+
+// offline work sent back: each file's outcome comes on its own, so the refused ones are gathered into one notice
+let refused: string[] = [];
+let refusedNotice: HTMLElement | undefined;
+onFeed('offline-return', line => {
+  if (!line.failed) return;
+  refused.push(`${line.path} (${line.text})`);
+  refusedNotice?.remove();
+  const more = refused.length > 8 ? ` and ${refused.length - 8} more` : '';
+  refusedNotice = notice(
+    `Not written on the host: ${refused.slice(0, 8).join('; ')}${more}.`,
+    button('OK', '', () => {
+      refusedNotice?.remove();
+      refused = [];
+    }),
   );
 });
+
+onFeed('set-aside', line =>
+  toast(
+    `Moved to ${line.dir} while a guest’s “${line.command}” ran: ${(line.paths as string[]).slice(0, 5).join(', ')}. Move back what’s yours.`,
+  ),
+);
 
 onFeed('kicked', line => {
   incoming = undefined;

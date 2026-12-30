@@ -7,6 +7,8 @@ Status: **phase 1 is built** (one shared scratchpad: live text, view or edit rig
 - The host's server keeps windows in memory, not under `.drawa/shared/`: the host's page keeps the content (IndexedDB) and makes them again when sharing starts. Rights are given again after a restart. No snapshots or compaction yet (phase 3).
 - An update must be made on the latest number (`base` equal to it). A refused one isn't lost: the page applies what it missed and sends it again, so two people typing at once both get through. A copy turns read-only only after it has stayed behind, or cut off, for 2 seconds.
 - Presence is shown while your pointer is over the window or you're editing it: your name in its strip, and your cursor and selection in the text. Pointer cursors over the window come with frames (phase 2).
+- A change too big for one update (128 KB) goes up in parts. An update that isn't valid Yjs is passed over by every page, so one bad update can't stop a window.
+- Stop sharing turns the window back into a scratchpad, or several when its text is longer than one holds.
 - Updates aren't summarised in the audit log; creating, removing, rights changes and every refusal are.
 - The role ceiling is fixed: a role that can't write files can only view. There's no `shared` key in `share.json` yet.
 

@@ -7,6 +7,7 @@ import {
   EDITING_NOW_MS,
   editingWarning,
   editorsWithin,
+  splitText,
   textDiff,
 } from './sharedtext';
 
@@ -43,6 +44,18 @@ eq(editorsWithin(marks, now, EDITING_NOW_MS), ['Now'], 'editing now');
 eq(textDiff('hello world', 'hello brave world'), { at: 6, remove: 0, insert: 'brave ' }, 'insert');
 eq(textDiff('abcabc', 'abc'), { at: 3, remove: 3, insert: '' }, 'delete at the end');
 eq(textDiff('same', 'same'), { at: 4, remove: 0, insert: '' }, 'unchanged');
+
+// a long text in parts: nothing lost, none too long, cut after lines, never inside a character
+eq(splitText('short', 10), ['short'], 'fits');
+eq(splitText('ab\ncd\nefgh', 6), ['ab\ncd\n', 'efgh'], 'after a line');
+eq(splitText('aaa😀b', 4), ['aaa', '😀b'], 'not inside a character');
+const long = `${'line of text\n'.repeat(4000)}${'x'.repeat(30_000)}`;
+eq(splitText(long, 20_000).join('') === long, true, 'nothing lost');
+eq(
+  splitText(long, 20_000).every(part => part.length <= 20_000),
+  true,
+  'none too long',
+);
 
 // convergence: two copies fed the same updates in different orders hash equal
 const updates: Uint8Array[] = [];

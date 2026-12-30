@@ -104,7 +104,7 @@ func TestGuestOverWebRTCRelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	link.UseWebRTC()
+	link.UseWebRTC("")
 	// the guest's page reads relay lines from its feed and answers them with what the host's server streamed
 	go func() {
 		offset := 0
@@ -160,7 +160,7 @@ func TestReloadedPageDropsWebRTC(t *testing.T) {
 	}
 	defer link.Leave()
 	h.Connected(token, "webrtc")
-	link.UseWebRTC()
+	link.UseWebRTC("")
 	link.Failed("webrtc", "this page reloaded")
 	started := time.Now()
 	text, failed := link.Call(context.Background(), "read_file", map[string]any{"path": "a.txt"})

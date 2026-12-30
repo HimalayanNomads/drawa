@@ -58,6 +58,19 @@ export function textDiff(from: string, to: string) {
   return { at: start, remove: from.length - start - end, insert: to.slice(start, to.length - end) };
 }
 
+/** Text in parts of at most `most` characters, cut after a line where there is one, never inside a character. */
+export function splitText(text: string, most: number) {
+  const parts: string[] = [];
+  let rest = text;
+  while (rest.length > most) {
+    let cut = rest.lastIndexOf('\n', most - 1) + 1;
+    if (!cut) cut = /[\uD800-\uDBFF]/.test(rest[most - 1]) ? most - 1 : most;
+    parts.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  return [...parts, rest];
+}
+
 /** One of the eight presence colours for a member, the same on every page. */
 export function colorSlot(name: string) {
   let hash = 0;

@@ -424,7 +424,7 @@ func (claudeHistory) Search(query string) []sessions.Info { return sessions.Sear
 
 func (claudeHistory) Load(sid, agent string) ([]map[string]any, bool) {
 	// the CLI writes it once the first message is queued; until then the page reads the live process instead
-	if _, err := os.Stat(filepath.Join(config.Sessions, sid+".jsonl")); err != nil {
+	if _, err := os.Stat(filepath.Join(sessions.Dir(sid), sid+".jsonl")); err != nil {
 		return nil, false
 	}
 	return sessions.Load(sid, agent), true

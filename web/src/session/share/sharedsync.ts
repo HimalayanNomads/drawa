@@ -21,6 +21,7 @@ import {
   EDITING_NOW_MS,
   editingWarning,
   editorsWithin,
+  splitText,
   textDiff,
 } from './sharedtext';
 import { windowHooks } from './sharedwin';
@@ -39,6 +40,8 @@ const STALE_MS = 2_000;
 const HASH_MS = 1_000;
 const SAVE_MS = 1_000;
 const MAX_PRESENCE = 1_000;
+const MAX_UPDATE = 96 << 10; // bytes that go up in one update: the host's server takes 128 KB
+const PIECE = 20_000; // characters inserted at once when a bigger change is made again in parts
 
 const REMOTE = Symbol('remote'); // another member's update, applied here
 const AGENT = Symbol('agent'); // an agent's edit through canvas_update
@@ -61,6 +64,8 @@ export interface Copy {
   pendingVia: SharedVia;
   inflight: Uint8Array | null; // sent, not answered yet
   created: boolean; // the host's own: the host's server has it
+  refusedCreate: boolean; // ...and won't take it: asking again won't change that
+  resend: { at: number; text: string } | null; // a change too big for one update: made again once the log is read to `at`
   fetching: boolean;
   needFetch: boolean;
   catchUp: Uint8Array[] | null; // the host's own, reloaded: what the server had, to send it what only this copy has
@@ -126,6 +131,8 @@ export function openCopy(o: {
     pendingVia: SharedVia.Hand,
     inflight: null,
     created: false,
+    refusedCreate: false,
+    resend: null,
     fetching: false,
     needFetch: o.side === SharedSide.Guest,
     catchUp: null,
@@ -176,7 +183,7 @@ export function closeCopy(id: string) {
 
 /** The host's own copies keep their content on this machine (IndexedDB), a second after the last change. */
 function save(copy: Copy) {
-  if (copy.side !== SharedSide.Host) return;
+  if (copy.side !== SharedSide.Host || copy.resend) return; // (half read: the copy saved before is whole)
   clearTimeout(saveTimers.get(copy.id));
   saveTimers.set(
     copy.id,
@@ -209,11 +216,46 @@ export function agentWrite(id: string, next: string) {
   if (copy.right !== SharedRight.Edit) throw new Error('You can only view this shared window, not change it.');
   if (copy.state === SharedState.Stale)
     throw new Error('This shared window is catching up with the host: try again in a moment.');
+  write(copy, next, AGENT);
+}
+
+/** Turn a copy's text into `next`, in transactions small enough that each one's update can go up. */
+function write(copy: Copy, next: string, origin?: symbol) {
   const diff = textDiff(copy.text.toString(), next);
-  copy.doc.transact(() => {
-    if (diff.remove) copy.text.delete(diff.at, diff.remove);
-    if (diff.insert) copy.text.insert(diff.at, diff.insert);
-  }, AGENT);
+  let { at } = diff;
+  splitText(diff.insert, PIECE).forEach((piece, index) => {
+    copy.doc.transact(() => {
+      if (!index && diff.remove) copy.text.delete(at, diff.remove);
+      if (piece) copy.text.insert(at, piece);
+    }, origin);
+    at += piece.length;
+  });
+}
+
+/** One change here is too big for an update (a long paste, a whole window after the host's server restarted): start
+ *  the copy again and make the same change in parts, on the same version of the text it was made on, so what others
+ *  wrote since still merges with it. */
+function resplit(copy: Copy) {
+  const fresh = openAgain(copy);
+  fresh.resend = { at: copy.seq, text: copy.text.toString() };
+  if (fresh.resend.at === 0) remake(fresh);
+  else fresh.needFetch = true;
+  windowHooks.reset(fresh.id);
+  schedule(fresh.side);
+}
+
+function remake(copy: Copy) {
+  const text = copy.resend?.text;
+  copy.resend = null;
+  if (text !== undefined) write(copy, text);
+  save(copy);
+}
+
+/** An empty copy in this one's place. */
+function openAgain(copy: Copy) {
+  const { id, side, title, owner, right, created, resend } = copy;
+  closeCopy(id);
+  return Object.assign(openCopy({ id, side, title, owner, right }), { created, resend });
 }
 
 /* ---------- who is here, who is editing ---------- */
@@ -257,6 +299,7 @@ export function shareNew(id: string, title: string, text: string) {
 export function hostChanged() {
   for (const copy of copies.values()) {
     if (copy.side !== SharedSide.Host) continue;
+    copy.refusedCreate = false;
     if (!hosting()) Object.assign(copy, { created: false, seq: 0, latest: 0, inflight: null, pending: [] });
     settle(copy);
   }
@@ -368,11 +411,13 @@ function take(copy: Copy, update: SharedUpdate) {
 function apply(copy: Copy, update: SharedUpdate, live: boolean) {
   try {
     Y.applyUpdate(copy.doc, fromBase64(update.data), REMOTE);
+    copy.catchUp?.push(fromBase64(update.data));
   } catch {
-    return reset(copy); // not a Yjs update: start again from the host's log
+    // not a Yjs update: every page fails on it the same way, so all pass over it. Reading the log again would only
+    // meet it again
   }
-  copy.catchUp?.push(fromBase64(update.data));
   copy.seq = update.n;
+  if (copy.resend?.at === copy.seq) remake(copy);
   if (update.by) {
     const via = update.via === SharedVia.Agent ? SharedVia.Agent : SharedVia.Hand;
     if (live) copy.edits.set(update.by, Date.now());
@@ -438,15 +483,18 @@ async function compareHash(copy: Copy, n: number, hash: string) {
   }
   if (n !== copy.seq || copy.pending.length || copy.inflight) return; // ours has changes theirs can't have yet
   const mine = await contentHash(copy.doc.toJSON());
-  if (mine !== hash && n === copy.seq && !copy.pending.length && !copy.inflight) reset(copy);
+  if (mine === hash || n !== copy.seq || copy.pending.length || copy.inflight) return;
+  if (restarted.get(copy.id) === n) return; // read again at this number already: it's the other copy that's wrong
+  restarted.set(copy.id, n);
+  reset(copy);
 }
+const restarted = new Map<string, number>(); // window -> the number a hash last made its copy start again at
 
 /** This copy is broken (another editor's hash differs at the same number): start again from the host's log. */
 function reset(copy: Copy) {
   if (!copies.has(copy.id)) return;
-  closeCopy(copy.id);
-  const fresh = openCopy({ id: copy.id, side: copy.side, title: copy.title, owner: copy.owner, right: copy.right });
-  Object.assign(fresh, { created: copy.created, needFetch: true });
+  const fresh = openAgain(copy);
+  fresh.needFetch = true;
   windowHooks.reset(fresh.id);
 }
 
@@ -507,7 +555,7 @@ async function flush(side: SharedSide) {
   let failed = false;
   try {
     await prepareHashes(side);
-    for (const copy of copies.values()) if (copy.side === side) framesFor(copy, frames, handlers);
+    for (const copy of [...copies.values()]) if (copy.side === side) framesFor(copy, frames, handlers);
     if (!frames.length) return;
     const replies = await send(side, frames);
     handlers.forEach((handler, index) => handler(replies[index] ?? null));
@@ -526,7 +574,7 @@ async function flush(side: SharedSide) {
 }
 
 const wants = (copy: Copy) =>
-  (copy.side === SharedSide.Host && !copy.created) ||
+  (copy.side === SharedSide.Host && !copy.created && !copy.refusedCreate) ||
   copy.needFetch ||
   (copy.pending.length > 0 && copy.right === SharedRight.Edit) ||
   copy.presenceDue ||
@@ -551,21 +599,29 @@ function framesFor(copy: Copy, frames: SharedFrame[], handlers: Handler[]) {
     handlers.push(handler);
   };
   if (copy.side === SharedSide.Host && !copy.created) {
-    if (copy.inflight) return;
+    if (copy.inflight || copy.refusedCreate) return;
     const whole = Y.encodeStateAsUpdate(copy.doc);
     copy.inflight = whole;
     copy.pending = []; // in `whole`; what's typed while it goes up queues behind it
-    add({ op: SharedOp.Create, title: copy.title, data: toBase64(whole) }, reply => created(copy, reply));
+    const big = whole.length > MAX_UPDATE; // made empty then, and filled in parts (unless the server has it already)
+    add({ op: SharedOp.Create, title: copy.title, data: big ? '' : toBase64(whole) }, reply =>
+      created(copy, reply, big),
+    );
     return;
   }
   if (copy.needFetch && !copy.fetching && !copy.inflight) {
     copy.fetching = true;
     add({ op: SharedOp.Fetch, after: copy.seq }, reply => fetched(copy, reply));
   } else if (copy.pending.length && !copy.inflight && !copy.fetching && copy.right === SharedRight.Edit) {
-    const merged = Y.mergeUpdates(copy.pending);
+    let count = 0;
+    for (let size = 0; count < copy.pending.length; count++) {
+      size += copy.pending[count].length;
+      if (size > MAX_UPDATE) break;
+    }
+    if (!count) return resplit(copy);
+    const merged = Y.mergeUpdates(copy.pending.splice(0, count));
     const via = copy.pendingVia;
-    copy.pending = [];
-    copy.pendingVia = SharedVia.Hand;
+    if (!copy.pending.length) copy.pendingVia = SharedVia.Hand;
     copy.inflight = merged;
     add({ op: SharedOp.Update, base: copy.seq, data: toBase64(merged), via }, reply => updated(copy, reply, via));
   }
@@ -585,10 +641,14 @@ function framesFor(copy: Copy, frames: SharedFrame[], handlers: Handler[]) {
   }
 }
 
-function created(copy: Copy, reply: SharedReply | null) {
+function created(copy: Copy, reply: SharedReply | null, big: boolean) {
+  if (copies.get(copy.id) !== copy) return;
   copy.inflight = null;
   if (!reply || reply.error) {
-    if (reply?.error) toast(`Couldn’t share “${copy.title}”: ${reply.error}`);
+    if (reply?.error && reply.error !== 'sharing has stopped') {
+      copy.refusedCreate = true;
+      toast(`Couldn’t share “${copy.title}”: ${reply.error}`);
+    }
     return;
   }
   copy.created = true;
@@ -596,6 +656,7 @@ function created(copy: Copy, reply: SharedReply | null) {
     // the host's server already had it (this page reloaded): read what it has, then send what only this copy holds
     Object.assign(copy, { seq: 0, needFetch: true, catchUp: [] });
   } else copy.seq = copy.latest = reply.n ?? 0;
+  if (big && !reply.exists) return resplit(copy);
   settle(copy);
 }
 

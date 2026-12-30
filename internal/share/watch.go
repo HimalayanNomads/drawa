@@ -1,6 +1,8 @@
 package share
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -93,12 +95,15 @@ func (h *Host) fileChanged(rel string) {
 		return // leads out of the project
 	}
 	realAbs := filepath.Join(h.Root(), filepath.FromSlash(realRel))
-	if info, err := os.Stat(realAbs); err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(realAbs); err == nil && info.Size() > maxSharedFile {
+		return // read_file refuses it, so no guest works from it; hashing a dump as it grows would keep the disk busy
+	} else if err != nil || !info.Mode().IsRegular() {
 		// deleted (announced with no hash), a folder, or something opening would block on (a FIFO a command made)
 	} else if f, err := os.Open(realAbs); err == nil {
 		if opened, err := openedPath(f); err != nil || h.isInside(opened) {
-			if data, err := io.ReadAll(f); err == nil {
-				hash = HashBytes(data)
+			sum := sha256.New()
+			if _, err := io.Copy(sum, io.LimitReader(f, maxSharedFile)); err == nil {
+				hash = hex.EncodeToString(sum.Sum(nil))
 			}
 		}
 		f.Close()

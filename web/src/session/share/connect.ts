@@ -32,9 +32,10 @@ export interface CodeView {
   ask: () => Promise<string>; // the code pasted back (rejects when the person gives up)
 }
 
-/** Host: invite one guest. Resolves once the guest's reply is in; the channel opens on its own after that. */
-export async function invite(name: string, role: string, view: CodeView) {
-  const made = await post('share', { op: 'invite', name, role });
+/** Host: invite one guest, or (`guest`) one already invited whose connection is gone. Resolves once the guest's reply
+ *  is in; the channel opens on its own after that. */
+export async function invite(name: string, role: string, view: CodeView, guest?: string) {
+  const made = await post('share', { op: 'invite', name, role, guest });
   const sdp = await offerFor(made.guest, made.token, {
     ready: () => void refreshShare(),
     gone: () => void dropped(made.guest),
@@ -66,9 +67,9 @@ export async function join(pasted: string, show: (code: string) => void) {
   tried = { webrtc: false, tailnet: false };
   const failed = (why: string) => void webrtcFailed(why);
   const sdp = await answerInvite(code.sdp, code.token, {
-    welcomed: () => {
+    welcomed: token => {
       clearTimeout(waiting);
-      void post('share', { op: 'webrtc' }).then(refreshShare, failed);
+      void post('share', { op: 'webrtc', token }).then(refreshShare, failed);
     },
     failed,
   });

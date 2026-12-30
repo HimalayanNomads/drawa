@@ -157,7 +157,7 @@ export async function offerFor(guest: string, token: string, events: PeerEvents)
     }
     if (frame.hello !== undefined) {
       // the guest proves it holds this invite's code; the server says whether it's (still) a guest and swaps the
-      // code for a token only this page holds, so the code is spent
+      // code for a token only this page and that guest hold, so the code is spent
       const fresh = frame.hello === peer.token && !peer.ready;
       const answer = fresh ? await post('share', { op: 'hello', token: frame.hello }).catch(() => null) : null;
       if (!answer || typeof answer.token !== 'string') {
@@ -167,7 +167,8 @@ export async function offerFor(guest: string, token: string, events: PeerEvents)
       }
       peer.token = answer.token;
       peer.ready = true;
-      sendFrame(channel, { welcome: { project: answer.project, role: answer.role } });
+      sendFrame(channel, { welcome: { project: answer.project, role: answer.role, token: answer.token } });
+      if (answer.takeover) deliver(guest, answer.takeover); // back with a new code while holding the work
       events.ready();
       return;
     }
@@ -301,7 +302,7 @@ export function dropAllPeers() {
 let guestPeer: { pc: RTCPeerConnection; channel?: RTCDataChannel } | undefined;
 
 export interface GuestCallbacks {
-  welcomed: () => void; // the host accepted the token: calls can go
+  welcomed: (token: string) => void; // the host took the invite code and gave this token for it: calls can go
   failed: (why: string) => void; // ICE failed, the host refused, or the channel closed
 }
 
@@ -326,7 +327,7 @@ export async function answerInvite(offer: string, token: string, callbacks: Gues
       }
       if (frame.welcome) {
         welcomed = true;
-        callbacks.welcomed();
+        callbacks.welcomed(frame.welcome.token ?? '');
       } else if (frame.refused) callbacks.failed(frame.refused);
       else if (frame.event) {
         void post('share', { op: 'event', event: frame.event }).catch(() => {});

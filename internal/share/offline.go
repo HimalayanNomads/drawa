@@ -49,6 +49,8 @@ type OfflineWork struct {
 	Brief   string   `json:"brief"`
 	Skipped []string `json:"skipped,omitempty"`
 	Created int64    `json:"created"`
+
+	Sent map[string][]string `json:"sent,omitempty"` // by path: the hashes of the versions already sent back
 }
 
 var offlineMu sync.Mutex
@@ -183,6 +185,8 @@ func gitIn(dir string, args ...string) (string, error) { return gitEnv(dir, nil,
 
 func gitEnv(dir string, env []string, args ...string) (string, error) {
 	argv := append([]string{"git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.quotepath=off",
+		// the guest's own line-end settings would change what is stored, and so every hash the host checks
+		"-c", "core.autocrlf=false", "-c", "core.attributesFile=/dev/null",
 		"-c", "user.name=Drawa", "-c", "user.email=drawa@localhost"}, args...)
 	result, err := procx.RunLimitIn(dir, gitTimeout*4, 64<<20, "", env, argv...)
 	if err != nil {
@@ -218,7 +222,11 @@ func commitSnapshot(dir string, info SnapshotInfo) (string, error) {
 
 func saveOffline(work *OfflineWork) error {
 	raw, _ := json.MarshalIndent(work, "", "  ")
-	return os.WriteFile(filepath.Join(filepath.Dir(work.Dir), "meta.json"), raw, 0o600)
+	meta := filepath.Join(filepath.Dir(work.Dir), "meta.json")
+	if err := os.WriteFile(meta+".new", raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(meta+".new", meta) // a card starting meanwhile reads which folder it works in from it
 }
 
 // OfflineWorks lists this machine's offline handoffs, newest first.
@@ -321,11 +329,113 @@ func (work *OfflineWork) Changes() ([]OfflineChange, error) {
 	return changes, nil
 }
 
-// ReturnOffline sends an offline handoff's changes to the host as proposals, one per file, and returns at once:
-// each proposal waits for the host's decision in the background, and its outcome reaches the page as a guest event.
-func (l *Link) ReturnOffline(work *OfflineWork) (sent []string, deleted []string, err error) {
+var sha256Re = regexp.MustCompile(`sha256:? ([0-9a-f]{64})`)
+
+// hostHash asks the host for a file's hash now ("": it has no such file, or the guest may not read it).
+func (l *Link) hostHash(ctx context.Context, rel string) (string, error) {
+	text, failed := l.CallRaw(ctx, "read_file", map[string]any{"path": rel, "limit": 1.0})
+	if m := sha256Re.FindStringSubmatch(text); m != nil {
+		return m[1], nil
+	}
+	if failed && text != errNoFile.Error() && text != ErrDenied.Error() && text != ErrNotAllowed.Error() {
+		return "", fmt.Errorf("couldn't ask the host about %s: %s", rel, text)
+	}
+	return "", nil
+}
+
+// sentFile is where a returned version of a file is kept, by its hash.
+func (work *OfflineWork) sentFile(hash string) string {
+	return filepath.Join(filepath.Dir(work.Dir), "sent", hash)
+}
+
+// sinceSent is Changes with every file the host already took from an earlier return diffed against that version
+// instead of the snapshot's: what the host has now is what this guest sent, so the next change builds on it.
+func (l *Link) sinceSent(ctx context.Context, work *OfflineWork) ([]OfflineChange, error) {
 	changes, err := work.Changes()
+	if err != nil || len(work.Sent) == 0 {
+		return changes, err
+	}
+	var out []OfflineChange
+	for _, change := range changes {
+		if len(work.Sent[change.Path]) == 0 {
+			out = append(out, change)
+		}
+	}
+	paths := make([]string, 0, len(work.Sent))
+	for rel := range work.Sent {
+		paths = append(paths, rel)
+	}
+	sortStrings(paths)
+	for _, rel := range paths {
+		hash, err := l.hostHash(ctx, rel)
+		if err != nil {
+			return nil, err
+		}
+		var base []byte
+		if contains(work.Sent[rel], hash) {
+			base, err = os.ReadFile(work.sentFile(hash))
+		}
+		if base == nil || err != nil { // not one of ours: rejected, still waiting, or the host changed it since
+			for _, change := range changes {
+				if change.Path == rel {
+					out = append(out, change)
+				}
+			}
+			continue
+		}
+		now, err := os.ReadFile(filepath.Join(work.Dir, filepath.FromSlash(rel)))
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			out = append(out, OfflineChange{Path: rel, Deleted: true})
+		case err != nil:
+			return nil, err
+		case !bytes.Equal(now, base):
+			out = append(out, OfflineChange{Path: rel, BaseHash: hash, Diff: resultDiff(rel, string(base), string(now), true, "")})
+		}
+	}
+	return out, nil
+}
+
+// keepSent remembers the version of each file that is about to go (sinceSent).
+func (work *OfflineWork) keepSent(changes []OfflineChange) error {
+	if err := os.MkdirAll(filepath.Join(filepath.Dir(work.Dir), "sent"), 0o700); err != nil {
+		return err
+	}
+	if work.Sent == nil {
+		work.Sent = map[string][]string{}
+	}
+	for _, change := range changes {
+		if change.Deleted {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(work.Dir, filepath.FromSlash(change.Path)))
+		if err != nil {
+			return err
+		}
+		hash := HashBytes(data)
+		if contains(work.Sent[change.Path], hash) {
+			continue
+		}
+		if err := os.WriteFile(work.sentFile(hash), data, 0o600); err != nil {
+			return err
+		}
+		work.Sent[change.Path] = append(work.Sent[change.Path], hash)
+	}
+	return saveOffline(work)
+}
+
+const returnRetry = 5 * time.Second
+
+// ReturnOffline sends an offline handoff's changes to the host as proposals, one per file, and returns at once:
+// each proposal waits for the host's decision in the background, and its outcome reaches the page as a guest event
+// ("offline-return"). One the host has no room for yet (the rate limit, too many edits waiting) goes again until it
+// has, unless a later send of the same file replaces it.
+func (l *Link) ReturnOffline(ctx context.Context, work *OfflineWork) (sent []string, deleted []string, err error) {
+	changes, err := l.sinceSent(ctx, work)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := work.keepSent(changes); err != nil {
 		return nil, nil, err
 	}
 	for _, change := range changes {
@@ -334,13 +444,33 @@ func (l *Link) ReturnOffline(work *OfflineWork) (sent []string, deleted []string
 			continue
 		}
 		sent = append(sent, change.Path)
+		key := work.ID + "/" + change.Path
+		l.mu.Lock()
+		l.returns[key]++
+		turn := l.returns[key]
+		l.mu.Unlock()
 		go func(change OfflineChange) {
-			ctx, cancel := context.WithTimeout(l.ctx, decisionWait+time.Minute)
-			defer cancel()
-			text, failed := l.CallRaw(ctx, "propose_edit", map[string]any{"path": change.Path, "diff": change.Diff, "baseHash": change.BaseHash})
-			if l.feed != nil {
-				l.feed.Push(map[string]any{"type": "offline-return", "id": work.ID, "path": change.Path, "failed": failed, "text": limitText(text, 500)})
+			var text string
+			var failed bool
+			for {
+				ctx, cancel := context.WithTimeout(l.ctx, decisionWait+time.Minute)
+				text, failed = l.CallRaw(ctx, "propose_edit", map[string]any{"path": change.Path, "diff": change.Diff, "baseHash": change.BaseHash})
+				cancel()
+				if !failed || (text != ErrRateLimited.Error() && text != errTooManyEdits.Error()) {
+					break
+				}
+				select {
+				case <-l.ctx.Done():
+				case <-time.After(returnRetry):
+				}
+				l.mu.Lock()
+				replaced := l.returns[key] != turn
+				l.mu.Unlock()
+				if replaced || l.ctx.Err() != nil {
+					return
+				}
 			}
+			l.feed.Push(map[string]any{"type": "offline-return", "id": work.ID, "path": change.Path, "failed": failed, "text": limitText(text, 500)})
 		}(change)
 	}
 	return sent, deleted, nil

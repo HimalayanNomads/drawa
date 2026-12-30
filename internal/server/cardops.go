@@ -84,6 +84,10 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 			}
 			link.MarkCard(cid)
 		}
+		if truthy(body["offline"]) && live.CardDir(cid) == "" { // it would work in this project instead
+			sendJSON(w, map[string]any{"error": "The offline copy this card works in isn't on this machine: the handoff wasn't fetched, or its folder is gone."}, http.StatusConflict)
+			return
+		}
 		var err error
 		if lv, err = live.Start(cid, kindName, sid, str(body["mode"]), model, effort, truthy(body["handover"])); err != nil {
 			if errors.Is(err, live.ErrBackendConflict) {
@@ -131,7 +135,7 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 			lv.ChangeModel(model)
 			lv.SetModel(model)
 		}
-		if id != "" {
+		if id != "" && !live.Elsewhere(cid) { // elsewhere, only your own edits would change here: not the turn's to undo
 			checkpoint.Start(cid, id) // what the files were before this message: Rewind takes them back to it
 		}
 		if err = lv.Send(content, id); err != nil && id != "" {

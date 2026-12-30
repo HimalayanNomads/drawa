@@ -117,7 +117,7 @@ func relayed(t *testing.T, h *Host, name string) (Guest, *Link) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	link.UseWebRTC()
+	link.UseWebRTC("")
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() {
@@ -205,7 +205,7 @@ func TestOfflineHandoffRoundTrip(t *testing.T) {
 
 	// back online with a new invite: the changes arrive as proposals, the deletion as a note
 	_, link2 := relayed(t, h, "Sam")
-	sent, deleted, err := link2.ReturnOffline(work)
+	sent, deleted, err := link2.ReturnOffline(context.Background(), work)
 	if err != nil || len(sent) != 2 || len(deleted) != 1 || deleted[0] != "old.txt" {
 		t.Fatalf("return: %v %v %v", sent, deleted, err)
 	}

@@ -8,11 +8,13 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"sync"
 
 	"drawa/internal/config"
 	"drawa/internal/live"
+	"drawa/internal/sessions"
 	"drawa/internal/share"
 )
 
@@ -44,6 +46,15 @@ func init() {
 	}
 	// a card bound to an offline handoff works in that handoff's copy of the host's project, not this one
 	live.CardDir = share.OfflineCardDir
+	sessions.Elsewhere = func() []string { // and its transcript is kept under that copy's name
+		var dirs []string
+		for _, work := range share.OfflineWorks() {
+			if dir, err := filepath.EvalSymlinks(work.Dir); err == nil {
+				dirs = append(dirs, config.SessionsOf(dir))
+			}
+		}
+		return dirs
+	}
 	// Auto approval reviews guests' edits with the host's own agent and account, with no tools in an empty folder
 	share.Reviewer, share.CanReview = live.Review, live.CanReview
 }
@@ -172,12 +183,19 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		if !needHost() {
 			return
 		}
-		guest, token, err := host.Invite(body.Name, body.Role)
+		var guest share.Guest
+		var token string
+		var err error
+		if body.Guest != "" { // someone already invited, whose connection is gone
+			guest, token, err = host.Reinvite(body.Guest)
+		} else {
+			guest, token, err = host.Invite(body.Name, body.Role)
+		}
 		if err != nil {
 			fail(400, err)
 			return
 		}
-		okay(map[string]any{"guest": guest.ID, "token": token, "tailnet": host.TailnetAddr(), "project": host.Name})
+		okay(map[string]any{"guest": guest.ID, "token": token, "role": guest.Role, "tailnet": host.TailnetAddr(), "project": host.Name})
 	case "kick":
 		if needHost() {
 			if err := host.Kick(body.Guest); err != nil {
@@ -276,7 +294,7 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			fail(404, errors.New("no such offline handoff on this machine"))
 			return
 		}
-		sent, deleted, err := link.ReturnOffline(work)
+		sent, deleted, err := link.ReturnOffline(r.Context(), work)
 		if err != nil {
 			fail(409, err)
 			return
@@ -288,6 +306,11 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 				fail(409, err)
 				return
 			}
+			okay(nil)
+		}
+	case "returned-handled": // the host sent a returned conversation to their agent, or dismissed it
+		if needHost() {
+			host.HandledReturn(body.ID)
 			okay(nil)
 		}
 	case "dropped": // this page reloaded: the WebRTC guests it carried are gone until they're invited again
@@ -305,7 +328,7 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			return
 		}
 		// token: the page relays this guest's calls with it from now on; the invite code no longer works
-		okay(map[string]any{"guest": guest.ID, "project": host.Name, "role": guest.Role, "token": token})
+		okay(map[string]any{"guest": guest.ID, "project": host.Name, "role": guest.Role, "token": token, "takeover": host.Held(guest.ID)})
 	case "call": // a WebRTC guest's tool call, relayed by this page: the answer streams back as NDJSON chunks
 		if !needHost() {
 			return
@@ -362,7 +385,7 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		}
 	case "webrtc": // the page's data channel is open and the host said hello back
 		if needLink() {
-			link.UseWebRTC()
+			link.UseWebRTC(body.Token)
 			okay(nil)
 		}
 	case "failed":
@@ -377,6 +400,11 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 	case "event":
 		if needLink() {
 			link.Event(body.Event)
+			okay(nil)
+		}
+	case "handled": // the page took over (cid: the card that did), declined, or answered a release
+		if needLink() {
+			link.Handled(body.ID, body.Cid)
 			okay(nil)
 		}
 	case "auto":

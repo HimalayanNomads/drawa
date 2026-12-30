@@ -97,6 +97,7 @@ export async function send(
       backend: S.backend,
       handover: S.switching,
       shared: S.shared || undefined,
+      offline: S.offline || undefined,
       uuid: id,
     });
     if (S.fallback)

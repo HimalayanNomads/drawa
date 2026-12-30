@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -54,8 +55,23 @@ type handoffState struct {
 	transcript  string
 	offline     bool
 	snapshotTar []byte // offline: the tar.gz, built at handoff
+	taken       bool   // offline: the guest has fetched all of it, so the host may go
 	returnTo    string // the guest allowed to send one reply after release
 	deadline    time.Time
+}
+
+// returnedState is the last conversation a guest gave back, until the host has dealt with it: the page may be reloading
+// when it arrives, and the guest can send it only once.
+type returnedState struct{ returned map[string]any }
+
+// HandledReturn forgets a returned conversation the host sent to their agent or dismissed.
+func (h *Host) HandledReturn(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.returned["id"] == id {
+		h.returned = nil
+		h.changed()
+	}
 }
 
 // SnapshotInfo is the manifest at the root of an offline snapshot.
@@ -114,7 +130,16 @@ func init() {
 		parts := (len(snapshot) + snapshotPart - 1) / snapshotPart
 		part := num(args, "part", 1, parts)
 		end := min(part*snapshotPart, len(snapshot))
-		return c.say(fmt.Sprintf("part %d of %d\n%s", part, parts, base64.StdEncoding.EncodeToString(snapshot[(part-1)*snapshotPart:end])))
+		err := c.say(fmt.Sprintf("part %d of %d\n%s", part, parts, base64.StdEncoding.EncodeToString(snapshot[(part-1)*snapshotPart:end])))
+		if err == nil && part == parts {
+			h.mu.Lock()
+			if h.id == str(args, "id") && !h.taken {
+				h.taken = true
+				h.feed.Push(map[string]any{"type": "snapshot-taken", "id": h.id, "guest": c.guest.Name})
+			}
+			h.mu.Unlock()
+		}
+		return err
 	}
 	tools["handback_context"] = func(_ context.Context, c *call, args map[string]any) error {
 		doc := HandoffDoc{Brief: str(args, "brief"), Transcript: str(args, "transcript")}
@@ -138,8 +163,10 @@ func init() {
 			abs := filepath.Join(h.guard.Root(), filepath.FromSlash(rel))
 			if os.MkdirAll(filepath.Dir(abs), 0o700) == nil && os.WriteFile(abs, []byte(doc.Transcript), 0o600) == nil {
 				event["transcript"] = rel
+				os.WriteFile(filepath.Join(filepath.Dir(abs), ".gitignore"), []byte("*\n"), 0o600) // private: never in a commit
 			}
 		}
+		h.returned = maps.Clone(event) // Push writes to the one it's given
 		h.feed.Push(event)
 		return nil
 	}
@@ -225,7 +252,7 @@ func (c *call) changedOnHost() string {
 		return ""
 	}
 	counts := map[string]string{}
-	if out, err := h.git(256<<10, "diff", "--numstat", "HEAD"); err == nil {
+	if out, err := h.git(256<<10, "diff", "--relative", "--numstat", "HEAD"); err == nil {
 		for _, line := range strings.Split(out, "\n") {
 			if fields := strings.SplitN(line, "\t", 3); len(fields) == 3 {
 				counts[fields[2]] = "+" + fields[0] + " -" + fields[1]

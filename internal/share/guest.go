@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -40,6 +41,9 @@ type Link struct {
 	cards      map[string]bool // this Drawa's cards working on the host
 	after      int             // the last event seq read over the tailnet
 	holding    bool            // the host handed the work to this guest
+	card       string          // the card that took it over, once one did
+	pending    map[string]any  // a takeover or release the page hasn't dealt with: a reloaded page asks again
+	returns    map[string]int  // offline work's files on their way back: which send is the latest (offline.go)
 }
 
 // JoinInfo is what an invite code carries for this side's server (the WebRTC offer stays in the page).
@@ -75,7 +79,7 @@ func Join(info JoinInfo, feed *Feed) (*Link, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Link{
 		Project: cleanName(info.Project), Role: cleanName(info.Role), token: info.Token, tailnet: info.Tailnet, feed: feed,
-		ctx: ctx, cancel: cancel, calls: map[string]chan []Chunk{}, cards: map[string]bool{},
+		ctx: ctx, cancel: cancel, calls: map[string]chan []Chunk{}, cards: map[string]bool{}, returns: map[string]int{},
 		http: &http.Client{Transport: &http.Transport{DialContext: tailnet.DialContext}}, // no proxy: see tailnet.Dialer
 	}, nil
 }
@@ -102,7 +106,7 @@ func (l *Link) State() map[string]any {
 	}
 	return map[string]any{
 		"project": l.Project, "role": l.Role, "transport": l.transport, "tailnet": l.tailnet != "",
-		"autoAccept": l.autoAccept, "failures": l.failures, "cards": cards, "holding": l.holding,
+		"autoAccept": l.autoAccept, "failures": l.failures, "cards": cards, "holding": l.holding, "card": l.card, "pending": l.pending,
 	}
 }
 
@@ -131,9 +135,13 @@ func (l *Link) Failed(transport, why string) {
 	l.feed.Push(map[string]any{"type": "guest"})
 }
 
-// UseWebRTC: the page's data channel is open and the host accepted the token.
-func (l *Link) UseWebRTC() {
+// UseWebRTC: the page's data channel is open and the host swapped the invite code for token, which a later fallback to
+// the tailnet needs too ("": a host from before it said so).
+func (l *Link) UseWebRTC(token string) {
 	l.mu.Lock()
+	if tokenRe.MatchString(token) {
+		l.token = token
+	}
 	l.transport = "webrtc"
 	l.mu.Unlock()
 	l.feed.Push(map[string]any{"type": "guest"})
@@ -253,6 +261,7 @@ func (l *Link) Event(event Event) {
 		return
 	}
 	note := ""
+	var line map[string]any // for the page
 	switch event.Type {
 	case "file_changed":
 		note = fmt.Sprintf("%s changed on the host (sha256 %s): re-read it before editing it", event.Path, shortHash(event.Hash))
@@ -265,12 +274,20 @@ func (l *Link) Event(event Event) {
 			note += " (" + event.Reason + ")"
 		}
 	case "takeover":
-		l.holding = true
+		l.holding, l.card = true, ""
+		// an offline handoff copies the host's files onto this machine: the guest always says yes to that themselves
+		l.pending = map[string]any{"type": "takeover", "id": event.Handoff, "auto": l.autoAccept && !event.Offline, "offline": event.Offline, "project": l.Project}
+		line = maps.Clone(l.pending)
 	case "release":
-		l.holding = false
+		l.holding, l.pending = false, nil
+		line = map[string]any{"type": "release", "id": event.Handoff, "reason": cleanItem(event.Reason)}
+		if event.Handoff != "" { // the host wants the conversation back; without one it was only replaced
+			l.pending = maps.Clone(line)
+		}
 	case "kicked":
 		l.transport = ""
-		l.holding = false
+		l.holding, l.pending = false, nil
+		line = map[string]any{"type": "kicked", "reason": cleanItem(event.Reason)}
 	}
 	if note != "" {
 		l.notices = append(l.notices, cleanItem(note))
@@ -278,18 +295,26 @@ func (l *Link) Event(event Event) {
 			l.notices = l.notices[len(l.notices)-maxNotices:]
 		}
 	}
-	auto := l.autoAccept
 	l.mu.Unlock()
-	switch event.Type {
-	case "takeover":
-		// an offline handoff copies the host's files onto this machine: the guest always says yes to that themselves
-		l.feed.Push(map[string]any{"type": "takeover", "id": event.Handoff, "auto": auto && !event.Offline, "offline": event.Offline, "project": l.Project})
-	case "release":
-		l.feed.Push(map[string]any{"type": "release", "id": event.Handoff, "reason": cleanItem(event.Reason)})
-	case "kicked":
-		l.feed.Push(map[string]any{"type": "kicked", "reason": cleanItem(event.Reason)})
+	if line != nil {
+		l.feed.Push(line)
+	}
+	if event.Type == "kicked" {
 		l.cancel()
 	}
+	l.feed.Push(map[string]any{"type": "guest"})
+}
+
+// Handled: the page dealt with the pending takeover or release (id); card is the one that took the work over, if any.
+func (l *Link) Handled(id, card string) {
+	l.mu.Lock()
+	if l.pending["id"] == id {
+		l.pending = nil
+	}
+	if card != "" {
+		l.card = card
+	}
+	l.mu.Unlock()
 	l.feed.Push(map[string]any{"type": "guest"})
 }
 

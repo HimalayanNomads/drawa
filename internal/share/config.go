@@ -56,8 +56,8 @@ const (
 // BuiltinDeny always wins, for reads and writes, whatever share.json says: secrets (keys, credential files),
 // git internals (hooks run code) and Drawa's own folder (including share.json and the audit log).
 var BuiltinDeny = []string{
-	".env*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
-	".netrc", "_netrc", ".git-credentials", ".pgpass", "credentials.json", ".ssh/", ".aws/", "secrets/", ".git/", ".drawa/",
+	".env*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
+	".netrc", "_netrc", ".git-credentials", ".pgpass", ".npmrc", ".pypirc", "credentials.json", ".ssh/", ".aws/", "secrets/", ".git/", ".drawa/",
 }
 
 // BuiltinWriteDeny are files that make a tool run code on the host later (agent hooks, plugins and MCP servers,

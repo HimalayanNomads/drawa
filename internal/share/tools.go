@@ -26,6 +26,7 @@ import (
 
 const (
 	maxReadBytes  = 512 << 10 // a file read whole is at most this; read_file takes a line range for bigger ones
+	maxSharedFile = 64 << 20  // bigger files are never read or hashed for guests
 	maxGrepFile   = 2 << 20   // files bigger than this aren't searched
 	maxGrepLine   = 300       // characters of a matching line shown
 	grepChunk     = 50        // matches per chunk
@@ -111,10 +112,10 @@ func (c *call) readGuarded(p string) (data []byte, rel string, err error) {
 	if !info.Mode().IsRegular() {
 		return nil, rel, errors.New("not a regular file")
 	}
-	if info.Size() > 64<<20 {
+	if info.Size() > maxSharedFile {
 		return nil, rel, errors.New("file too large to share")
 	}
-	data, err = io.ReadAll(io.LimitReader(f, 64<<20))
+	data, err = io.ReadAll(io.LimitReader(f, maxSharedFile))
 	return data, rel, err
 }
 
@@ -128,7 +129,7 @@ func (h *Host) openGuarded(role Role, rel, abs string) (*os.File, error) {
 	}
 	f, err := os.Open(abs)
 	if err != nil {
-		return nil, errors.New("no such file")
+		return nil, errNoFile
 	}
 	refuse := func() (*os.File, error) {
 		f.Close()
@@ -345,11 +346,22 @@ func (h *Host) git(limit int, args ...string) (string, error) {
 type statusEntry struct{ code, path, from string }
 
 func (h *Host) status() ([]statusEntry, error) {
-	out, err := h.git(4<<20, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	out, err := h.git(4<<20, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
 	if err != nil {
 		return nil, err
 	}
-	return parseStatus(out), nil
+	entries := parseStatus(out)
+	// status names paths from the repository's top, which is above the shared folder when that's a subfolder
+	prefix, err := h.git(16<<10, "rev-parse", "--show-prefix")
+	if err != nil {
+		return nil, err
+	}
+	if prefix = strings.TrimSuffix(prefix, "\n"); prefix != "" {
+		for i := range entries {
+			entries[i].path, entries[i].from = strings.TrimPrefix(entries[i].path, prefix), strings.TrimPrefix(entries[i].from, prefix)
+		}
+	}
+	return entries, nil
 }
 
 // parseStatus reads `git status --porcelain=v1 -z`. A rename or copy, staged ("R ") or in the work tree (" R", an
@@ -408,7 +420,7 @@ func (c *call) gitStatus(map[string]any) error {
 // can't pull in files the denylist or the role keep from the guest. Paths go to git as literal pathspecs, so a
 // name can't act as a glob or a flag.
 func (c *call) gitDiff(args map[string]any) error {
-	base := []string{"diff", "--no-ext-diff", "--no-textconv"}
+	base := []string{"diff", "--no-ext-diff", "--no-textconv", "--relative"} // relative: the shared folder may be a repository's subfolder
 	if args["staged"] == true {
 		base = append(base, "--cached")
 	}
