@@ -16,7 +16,7 @@ import { tipText } from '../../lib/tooltip';
 
 import { type ItemCollapse, ItemActionType, type ItemRemove, type ItemRename } from '../../types/canvas';
 
-const RENAME_TIP = 'Double-click or F2 to rename';
+export const RENAME_TIP = 'Double-click or F2 to rename';
 
 interface WindowOpts {
   kind: string; // data-kind: minimap color, saved layout, references

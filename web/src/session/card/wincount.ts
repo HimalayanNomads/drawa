@@ -1,7 +1,7 @@
 // The count on a card's tab: one button holding its windows and its sub-agents (finished ones included), each with
 // the toolbar's icon for it, and a pulsing dot by the agents while one still runs. It opens the card's own menu: the
 // windows inside the card (picking one shows it in place of the chat), its agents with their state (picking one opens
-// its window there too), the Windows & Agents pane and, last, the card's Card Content choice (also on its
+// its window there too), the Sessions list and, last, the card's Card Content choice (also on its
 // right-click menu): whether what it makes from now on opens inside it or on the canvas. It never shrinks away as
 // the tab's model text does, so it shows on a collapsed card too.
 import { cardContentRows } from '../../canvas/core/cardcontent';
@@ -99,7 +99,7 @@ menuSection(
         .slice(0, MAX_ROWS)
         .map(el => ({ label: titleOf(el) || 'Untitled', icon: refIcon(el.dataset.kind ?? ''), run: () => reveal(el) }));
     if (tabs.length > MAX_ROWS)
-      rows.push({ label: `All ${tabs.length} in the pane…`, run: () => openWindowsPane(card) });
+      rows.push({ label: `All ${tabs.length} in the list…`, run: () => openWindowsPane(card) });
     return rows;
   },
   true,
@@ -114,7 +114,7 @@ menuSection(
       run: () => openInCard(card, agent),
     })),
     // always there, so the menu reaches the pane even with no agents
-    { label: 'Windows & Agents pane', icon: LUCIDE.windows, keys: 'Alt+W', run: () => openWindowsPane(card) },
+    { label: 'All sessions', icon: LUCIDE.windows, keys: 'Alt+W', run: () => openWindowsPane(card) },
   ],
   true,
 );

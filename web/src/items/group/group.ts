@@ -403,7 +403,9 @@ onChange(viewOnly => {
     .filter(g => onCanvas(g) && !g.classList.contains('min'))
     .map(g => {
       // pinned windows (sidebar, floating) count too: rect() gives their spot on the canvas, kept for their return
-      const ms = members(g, found).map(el => ({ el, r: onCanvas(el) ? liveRect(el) : rect(el) })); // a collapsed window: just its tab
+      const ms = members(g, found)
+        .filter(el => !el.dataset.hiddenIn) // put away with their card: the frame closes up round the rest
+        .map(el => ({ el, r: onCanvas(el) ? liveRect(el) : rect(el) })); // a collapsed window: just its tab
       const r = frameAround([...ms.map(m => m.r), ...inkRects(g)], PAD, tabH());
       return { g, r, pinned: ms.filter(m => !onCanvas(m.el)) };
     });

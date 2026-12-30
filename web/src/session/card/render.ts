@@ -1,12 +1,21 @@
 // Drawing a card from its state: the header (title, model, context use), status classes and the
 // message box's placeholder; and appending to its log, staying pinned to the bottom while you read there.
+import { notify } from '../../canvas/core/windows';
 import './session'; // entering here still loads the card module first, so sub-agent windows (items/agent.ts) register before cards, as they always have
 import { copySidTip, installed, title, who } from '../../lib/agents';
 import { sendCombo } from '../../lib/sendkey';
+import { saveSoon } from '../../lib/store';
 import type { Session } from '../../types/session';
 import { VoiceState } from '../../types/voice';
 import { refreshFallbackPicker, refreshProviderPicker } from './backendpicker';
 import { modelName, renderInfo } from './gen';
+
+export const atWork = (state?: string) => state === 'busy' || state === 'asking';
+/** Is this line one a reload reads again (no transcript yet, so from the process's first line), of a session saved at
+ *  rest? Its turns had ended by then: the saved state and its time stand. */
+// `n` already counts the line being handled, so the last buffered one is n === backlog
+export const seenBefore = (S: Session) =>
+  S.backlog !== undefined && S.n <= S.backlog && (S.savedState === 'idle' || S.savedState === 'done');
 
 /** Header, status classes and composer placeholder from the session's current state. */
 export function renderCard(S: Session) {
@@ -14,7 +23,19 @@ export function renderCard(S: Session) {
   refreshProviderPicker(S);
   refreshFallbackPicker(S);
   const busy = S.pending > 0 || S.bg > 0;
-  S.card.dataset.state = S.asks.size ? 'asking' : busy ? 'busy' : S.done ? 'done' : 'idle';
+  const state = S.asks.size ? 'asking' : busy ? 'busy' : S.done ? 'done' : 'idle';
+  const was = S.card.dataset.state;
+  if (was !== state) {
+    S.card.dataset.state = state;
+    // since when, for the Sessions pane: not for a look at a finished one, nor for output from before the page attached
+    if ((atWork(state) || (atWork(was) && !seenBefore(S))) && S.n >= (S.backlog ?? -1)) {
+      const back = atWork(state) && atWork(S.savedState); // after a reload, still at it
+      if (!back || !S.card.dataset.at) S.card.dataset.at = String(Date.now());
+      if (!back || state === S.savedState) S.savedState = undefined;
+    }
+    saveSoon();
+    notify(); // the Sessions pane sorts by it
+  }
   const t = S.card.querySelector<HTMLElement>('.t')!;
   if (!t.isContentEditable) t.textContent = S.title; // being renamed: a busy card re-renders often, don't wipe what you type
   const m = S.card.querySelector<HTMLElement>('.win-h .m')!;

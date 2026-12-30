@@ -2,14 +2,14 @@
 // Settings: a toast while you're here, a system notification while away, or neither; attention alerts stay on.
 
 import { watched } from '../../canvas/core/items';
-import { centerOn } from '../../canvas/core/placement';
+import { onWindowsChange, reveal } from '../../canvas/core/windows';
 import { who } from '../../lib/agents';
 import { button, iconButton, LUCIDE, make, notice, project } from '../../lib/dom';
 import { prefs } from '../../lib/prefs';
-import { CompletionMode } from '../../types/prefs';
+import { AttentionMode, CompletionMode } from '../../types/prefs';
 import { type Session, SessionStopReason } from '../../types/session';
 import { browserEnabledFromStorage, type NotifyKind, type PermissionState, shouldBrowserNotify } from './notifypolicy';
-import { cur, focus } from './session';
+import { cur } from './session';
 
 const COMPLETION_NOTICE_TIMEOUT_MS = 3000;
 
@@ -137,6 +137,65 @@ const stopListeners: StopListener[] = [];
  *  plan (voice mode reads the reply aloud, or says what it waits on). */
 export const onStop = (listener: StopListener) => void stopListeners.push(listener);
 
+/** Are you looking at this card right now? */
+export const watching = (session: Session) => !isAway() && cur === session && watched(session.card);
+
+/** "✓ Claude finished  title   Show ×", in the corner stack: Show goes to `session`. */
+function cardNotice(
+  session: Session,
+  icon: string,
+  heading: string,
+  title: string,
+  dismiss: () => void,
+  shown = dismiss,
+) {
+  const showCard = () => {
+    shown();
+    if (session.card.isConnected) reveal(session.card);
+  };
+  const show = button('Show', 'link', showCard);
+  show.setAttribute('aria-label', `Show ${session.title}`);
+  const card = notice('', show, iconButton(LUCIDE.x, 'Dismiss', dismiss, 'close'));
+  card.classList.add('completion');
+  const text = card.firstElementChild as HTMLElement;
+  text.innerHTML = icon;
+  text.append(make('b', '', heading), make('span', 'title', title));
+  text.onclick = showCard;
+  return card;
+}
+
+// sessions that need you and that you haven't gone to or dismissed, each with its heading. One message for them all:
+// it stays up, so one each would pile up over the canvas.
+const waiting = new Map<Session, string>();
+const DIAMOND = '<svg viewBox="0 0 16 16"><path d="M8 1.5 14.5 8 8 14.5 1.5 8Z"/></svg>'; // as in the Sessions list
+let waitingNotice: HTMLElement | undefined,
+  waitingShown = '';
+function showWaiting() {
+  for (const session of waiting.keys())
+    if (!session.asks.size || !session.card.isConnected || watching(session)) waiting.delete(session);
+  const sessions = [...waiting.keys()],
+    [first] = sessions,
+    heading = sessions.length > 1 ? `${sessions.length} sessions need you` : (waiting.get(first) ?? ''),
+    titles = sessions.map(session => session.title).join(', ');
+  if (waitingShown === heading + titles) return; // redrawing would drop focus from its buttons
+  waitingShown = heading + titles;
+  waitingNotice?.remove();
+  waitingNotice = undefined;
+  if (!first) return;
+  const dismiss = () => {
+    waiting.clear();
+    showWaiting();
+  };
+  waitingNotice = cardNotice(first, DIAMOND, heading, titles, dismiss, () => lookedAt(first));
+  waitingNotice.classList.add('waiting');
+  waitingNotice.removeAttribute('role'); // announce() has said it
+}
+/** You went to this card: its message has done its job. */
+export function lookedAt(session: Session) {
+  if (waiting.delete(session)) showWaiting();
+}
+onWindowsChange(showWaiting); // answered, or closed
+
 /** Tell you a card finished or needs you, without changing focus until you choose its alert. */
 export function notify(session: Session, sessionStopReason: SessionStopReason, question = false) {
   for (const listener of stopListeners) listener(session, sessionStopReason, question);
@@ -151,35 +210,21 @@ export function notify(session: Session, sessionStopReason: SessionStopReason, q
   if (sessionStopReason === SessionStopReason.Done) {
     if (prefs().completion === CompletionMode.None) return;
     if (!away) {
-      if (!session.card.isConnected || (cur === session && watched(session.card))) return;
-      const reveal = () => {
-        completion.remove();
-        if (!session.card.isConnected) return;
-        focus(session);
-        centerOn(session.card);
-      };
-      const show = button('Show', 'link', reveal);
-      show.setAttribute('aria-label', `Show ${session.title}`);
-      const close = iconButton(LUCIDE.x, 'Dismiss', () => completion.remove(), 'close');
-      const completion = notice('', show, close);
-      completion.classList.add('completion');
-      const text = completion.firstElementChild as HTMLElement;
-      text.innerHTML = LUCIDE.check;
-      text.append(make('b', '', heading), make('span', 'title', session.title));
-      text.onclick = reveal;
+      if (!session.card.isConnected || watching(session)) return;
+      const completion = cardNotice(session, LUCIDE.check, heading, session.title, () => completion.remove());
       setTimeout(() => completion.remove(), COMPLETION_NOTICE_TIMEOUT_MS);
       return;
     }
+  } else if (prefs().attention !== AttentionMode.None) {
+    waiting.set(session, heading);
+    showWaiting();
   }
   if (!away) return;
   const kind: NotifyKind = sessionStopReason === SessionStopReason.Done ? 'finished' : 'attention';
   browserNotify(kind, heading, session.title, session.cid + sessionStopReason, {
     silent: sessionStopReason === SessionStopReason.Done,
     onClick: () => {
-      if (session.card.isConnected) {
-        focus(session);
-        centerOn(session.card);
-      }
+      if (session.card.isConnected) reveal(session.card);
     },
   });
 }
@@ -190,6 +235,7 @@ const markSeen = () => {
     unread = 0;
     updateTitle();
   }
+  showWaiting(); // you may have come back to the very card
 };
 addEventListener('focus', markSeen);
 document.addEventListener('visibilitychange', markSeen);

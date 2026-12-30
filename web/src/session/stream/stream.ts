@@ -24,14 +24,14 @@ import {
 } from '../../items/agent';
 import { endState, resultState, resumedId } from '../../items/agentstate';
 import { AgentState } from '../../types/windows';
-import { appendToLog, follow, renderCard } from '../card/render';
+import { appendToLog, follow, renderCard, seenBefore } from '../card/render';
 import { promptBubble } from '../card/turns';
 import { rewindButton } from '../card/rewind';
 import { clearSession } from '../card/session';
 import { SessionStopReason, type Session, type ToolRow, type Block } from '../../types/session';
 import { approval, withdrawAsk } from './asks';
 import { thumbnail } from '../composer/images';
-import { notify } from '../card/notify';
+import { notify, watching } from '../card/notify';
 import { replayShell } from '../composer/shell';
 import { setMode, modeRefused } from '../card/mode';
 import { TASK_TOOLS, taskCall, taskResult } from './tasks';
@@ -559,7 +559,7 @@ export function handleMessage(S: Session, m: Msg) {
     }
     const turns = m.num_turns ?? 0;
     S.cost += m.total_cost_usd ?? 0;
-    S.done = !m.is_error;
+    if (!seenBefore(S)) S.done = !m.is_error && !watching(S);
     const foot = appendToLog(
       S,
       make('p', 'foot', `${((m.duration_ms ?? 0) / 1000).toFixed(1)}s · ${turns} turn${turns === 1 ? '' : 's'}`),
@@ -574,7 +574,7 @@ export function handleMessage(S: Session, m: Msg) {
     S.picked = false;
     S.pending = S.queued.length;
     // with a fallback set, quotaReached (live.ts) notifies unless the fallback retries the turn
-    if (!S.pending && !(m.usage_limit === true && S.fallback)) notify(S, SessionStopReason.Done);
+    if (!S.pending && !seenBefore(S) && !(m.usage_limit === true && S.fallback)) notify(S, SessionStopReason.Done);
     if (!S.pending) {
       S.log.querySelectorAll('details.run:not(.bg)').forEach(d => d.classList.remove('run'));
       if (!S.bg) requestEnded(S);

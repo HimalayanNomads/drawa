@@ -42,7 +42,7 @@ interface Agent {
   back?: () => void; // puts its window back where it was, while it's off the canvas
   moved?: boolean; // you dragged it somewhere: you're keeping it around
   t0: number;
-  took?: number; // when it started (0: replayed, unknown) and how long it ran (ms, unset while running or with no start), for the Windows & Agents pane
+  took?: number; // when it started (0: replayed, unknown) and how long it ran (ms, unset while running or with no start), for the Sessions list
 }
 const agents = new Map<string, Agent>(); // Agent call id -> its agent (kept after its window leaves, so the row can reopen it)
 const ids = new Map<string, string>(); // Agent call id -> the agent's own id, which SendMessage addresses
@@ -60,7 +60,7 @@ function setState(a: Agent, s: AgentState) {
   if (s === AgentState.Running || s === AgentState.Background) set.add(a.call);
   else set.delete(a.call);
   renderCard(a.S);
-  // the Windows & Agents pane and the card's count (canvas/core/windows.ts)
+  // the Sessions list and the card's count (canvas/core/windows.ts)
   const finished = s === AgentState.Done || s === AgentState.Failed || s === AgentState.Stopped;
   reportAgent(a.call, {
     card: a.S.card,

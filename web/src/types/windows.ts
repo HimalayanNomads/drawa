@@ -20,6 +20,16 @@ export enum AgentState {
   Failed = 'failed',
 }
 
+/** What a session is doing, in the order the Sessions list shows them. */
+export enum SessionGroup {
+  NeedsYou = 'Needs you',
+  Working = 'Working',
+  /** finished, and not looked at yet */
+  Done = 'Done',
+  Idle = 'Idle',
+  PutAway = 'Put away',
+}
+
 /** One sub-agent, as items/agent.ts reports it to the controller. */
 export type AgentReport = {
   /** the session card that ran it */

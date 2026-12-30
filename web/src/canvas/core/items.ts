@@ -67,12 +67,18 @@ export const items = (kind?: string) =>
       (el): el is HTMLElement => el.classList.contains('item') && (!kind || (el as HTMLElement).dataset.kind === kind),
     );
 /** Only what's laid out on the canvas itself: placement, fit and the minimap ignore pinned windows, and windows
- *  hidden inside a collapsed group (data-hidden-in, items/group/group.ts). */
+ *  hidden in a collapsed group or put away with their session (data-hidden-in: that item's id). */
 export const placed = () =>
   [...world.children].filter((el): el is HTMLElement => el.classList.contains('item') && !hidden(el as HTMLElement));
-/** Inside a collapsed group (items/group/group.ts sets data-hidden-in): out of sight, so placement, arrows, Ctrl+K and the
+/** Inside a collapsed group (items/group/group.ts) or put away with its session (canvas/graph/graph.ts): out of sight, so placement, arrows, Ctrl+K and the
  *  selection leave it alone. */
 export const hidden = (el: HTMLElement) => !!el.dataset.hiddenIn || el.hidden; // el.hidden: turned off by a setting
+/** Put a hidden item back in sight, where it is. */
+export function unhide(el: HTMLElement) {
+  delete el.dataset.hiddenIn;
+  delete el.dataset.over;
+  el.inert = false;
+}
 /** Inside another item (a tab in its card, canvas/core/windows.ts): no arrows of its own, and no canvas spot. */
 export const nested = (el: HTMLElement) => !!el.parentElement?.closest('.item');
 /** Can you see this window now: page visible, not collapsed, on screen. For polling only while it's watched. */
