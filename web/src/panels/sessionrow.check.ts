@@ -27,12 +27,13 @@ for (const min of [false, true]) {
   eq(groupFor(card('asking', min)), SessionGroup.NeedsYou, `asking, put away: ${min}`);
   eq(groupFor(card('busy', min)), SessionGroup.Working, `busy, put away: ${min}`);
   eq(groupFor(card('done', min)), SessionGroup.Done, `done, put away: ${min}`);
+  eq(groupFor(card('failed', min)), SessionGroup.Failed, `failed, put away: ${min}`);
 }
 eq(groupFor(card('idle')), SessionGroup.Idle, 'idle');
 eq(groupFor(card('idle', true)), SessionGroup.PutAway, 'idle and put away');
 eq(
   Object.values(SessionGroup).join(),
-  'Needs you,Working,Done,Idle,Put away',
+  'Needs you,Failed,Working,Done,Idle,Put away',
   'the list shows the groups in this order',
 );
 

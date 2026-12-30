@@ -5,8 +5,16 @@ import type { Pasted } from '../session/composer/images';
 
 export enum SessionStopReason {
   Done = 'done',
+  Failed = 'failed',
   Ask = 'ask',
   Plan = 'plan',
+}
+
+/** How a turn ended: a card's `data-state` until you look at it, and saved with the layout, so never rename the values. */
+export enum TurnEnd {
+  Done = 'done',
+  /** on an error, or its agent's process died; one you stopped is neither */
+  Failed = 'failed',
 }
 
 export type ToolRow = HTMLDetailsElement & { chg?: Change };
@@ -59,8 +67,8 @@ export interface Session {
   weeklyResetAt?: number;
   weeklyUtil?: number;
   cost: number;
-  done: boolean; // finished, and you haven't looked at it since
-  foldedDone?: boolean; // it was `done` when put away: undoing that says so again
+  news?: TurnEnd; // how its last turn ended, until you look at it
+  foldedNews?: TurnEnd; // its `news` when put away: undoing that says so again
   savedState?: string; // its state in the saved layout: coming back to it after a reload isn't a change
   card: HTMLElement;
   log: HTMLDivElement;

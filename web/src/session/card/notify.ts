@@ -127,6 +127,7 @@ const announce = (text: string) => {
 function getHeading(session: Session, sessionStopReason: SessionStopReason, question: boolean) {
   const name = who(session.backend);
   if (sessionStopReason === SessionStopReason.Done) return `${name} finished`;
+  if (sessionStopReason === SessionStopReason.Failed) return `${name} ${FAILED}`;
   if (sessionStopReason === SessionStopReason.Plan) return `${name} has a plan ready for review`;
   return `${name} ${question ? 'has questions' : 'needs your approval'}`;
 }
@@ -158,6 +159,12 @@ function cardNotice(
   return card;
 }
 
+/** What one message says for all of `sessions`: "3 sessions need you" (`one` when it's alone), and their titles. */
+const together = (sessions: Session[], one: string, many: string): [heading: string, titles: string] => [
+  sessions.length > 1 ? `${sessions.length} sessions ${many}` : one,
+  sessions.map(session => session.title).join(', '),
+];
+
 // sessions that need you and that you haven't gone to or dismissed, each with its heading. One message for them all:
 // it stays up, so one each would pile up over the canvas.
 const waiting = new Map<Session, string>();
@@ -169,8 +176,7 @@ function showWaiting() {
     if (!session.asks.size || !session.card.isConnected || watching(session)) waiting.delete(session);
   const sessions = [...waiting.keys()],
     [first] = sessions,
-    heading = sessions.length > 1 ? `${sessions.length} sessions need you` : (waiting.get(first) ?? ''),
-    titles = sessions.map(session => session.title).join(', ');
+    [heading, titles] = together(sessions, waiting.get(first) ?? '', 'need you');
   if (waitingShown === heading + titles) return; // redrawing would drop focus from its buttons
   waitingShown = heading + titles;
   waitingNotice?.remove();
@@ -184,26 +190,54 @@ function showWaiting() {
   waitingNotice.classList.add('waiting');
   waitingNotice.removeAttribute('role'); // announce() has said it
 }
+onWindowsChange(showWaiting); // answered, or closed
+
+// sessions whose turn just failed. One message for those that fail together: a server restart cuts off every session
+// that was working. It goes three seconds after the last of them.
+const failures = new Set<Session>();
+const FAILED = 'hit an error';
+let failuresNotice: HTMLElement | undefined, failuresTimer: ReturnType<typeof setTimeout> | undefined;
+function showFailures() {
+  clearTimeout(failuresTimer);
+  failuresNotice?.remove();
+  const [first] = failures;
+  if (!first) return;
+  const dismiss = () => {
+    failures.clear();
+    showFailures();
+  };
+  failuresTimer = setTimeout(dismiss, COMPLETION_NOTICE_TIMEOUT_MS);
+  if (isAway()) return; // notify() sends a system notification instead
+  const [heading, titles] = together([...failures], `${who(first.backend)} ${FAILED}`, FAILED);
+  failuresNotice = cardNotice(first, LUCIDE.circleX, heading, titles, dismiss, () => lookedAt(first));
+  failuresNotice.classList.add('failed');
+}
+
 /** You went to this card: its message has done its job. */
 export function lookedAt(session: Session) {
   if (waiting.delete(session)) showWaiting();
+  if (failures.delete(session)) showFailures();
 }
-onWindowsChange(showWaiting); // answered, or closed
 
 /** Tell you a card finished or needs you, without changing focus until you choose its alert. */
 export function notify(session: Session, sessionStopReason: SessionStopReason, question = false) {
   const heading = getHeading(session, sessionStopReason, question),
     message = `${heading}: ${session.title}`,
+    failed = sessionStopReason === SessionStopReason.Failed,
+    over = failed || sessionStopReason === SessionStopReason.Done, // else it waits for you
     away = isAway();
-  if (sessionStopReason !== SessionStopReason.Done) announce(message);
+  if (!over) announce(message);
   if (away) {
     unread++;
     updateTitle();
   }
-  if (sessionStopReason === SessionStopReason.Done) {
+  if (over) {
     if (prefs().completion === CompletionMode.None) return;
-    if (!away) {
-      if (!session.card.isConnected || watching(session)) return;
+    if (!away && (!session.card.isConnected || watching(session))) return;
+    if (failed) {
+      failures.add(session);
+      showFailures();
+    } else if (!away) {
       const completion = cardNotice(session, LUCIDE.check, heading, session.title, () => completion.remove());
       setTimeout(() => completion.remove(), COMPLETION_NOTICE_TIMEOUT_MS);
       return;
@@ -213,11 +247,13 @@ export function notify(session: Session, sessionStopReason: SessionStopReason, q
     showWaiting();
   }
   if (!away) return;
-  const kind: NotifyKind = sessionStopReason === SessionStopReason.Done ? 'finished' : 'attention';
-  browserNotify(kind, heading, session.title, session.cid + sessionStopReason, {
-    silent: sessionStopReason === SessionStopReason.Done,
+  const kind: NotifyKind = over ? 'finished' : 'attention',
+    about = failed ? [...failures] : [session],
+    [{ card, cid }] = about; // (the same tag replaces the notification sent for fewer of them)
+  browserNotify(kind, ...together(about, heading, FAILED), cid + sessionStopReason, {
+    silent: over,
     onClick: () => {
-      if (session.card.isConnected) reveal(session.card);
+      if (card.isConnected) reveal(card);
     },
   });
 }
