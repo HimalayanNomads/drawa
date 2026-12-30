@@ -114,17 +114,20 @@ async function sayInBrowser(text: string, stopped: () => boolean) {
   const utterance = new SpeechSynthesisUtterance(text);
   uttering.add(utterance); // Chrome can drop onend for an utterance nothing else refers to (it's garbage collected)
   await new Promise<void>(resolve => {
-    utterance.onboundary = () => (word = performance.now());
+    utterance.onboundary = () => {
+      word = performance.now();
+      spent = 0; // a word was said: it isn't stuck
+    };
     if (voice) utterance.voice = voice;
     utterance.lang = voice?.lang ?? language();
     // in case onend never comes anyway, the sentence is over once the browser has been silent a while, or (Chrome's
-    // online voices can stop partway through a long sentence while still saying they're speaking) after a slow
-    // reading's time
+    // online voices can stop partway through a long sentence while still saying they're speaking) once it has said
+    // no word for a long time
     let quiet = 0,
-      spent = 0; // time spent on it, not counting holds
-    // ponytail: a guessed slow reading (and the time an online voice may take to start), so a very slow voice could be
-    // cut off at the end of a long sentence; onboundary's progress would tell a stall from slow speech
-    const most = SILENT_CHECKS * 500 + 5000 + text.length * 150;
+      spent = 0; // since the last word, not counting holds
+    // ponytail: voices that send no word events get a guessed slowest reading of the whole sentence (250ms a
+    // character, slow enough for Chinese or Japanese, plus the time an online voice may take to start)
+    const most = SILENT_CHECKS * 500 + 5000 + text.length * 250;
     const watch = setInterval(() => {
       quiet = speechSynthesis.speaking || speechSynthesis.pending || hold ? 0 : quiet + 1;
       if (!hold) spent += 500;

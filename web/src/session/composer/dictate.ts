@@ -155,6 +155,7 @@ async function start(S: Session, button: HTMLButtonElement) {
     return;
   }
   mine.hearing = hearing;
+  hush(); // a reply that began being read while it waited to start (a question, a download): it would be typed in
 }
 
 /** Start or stop voice typing in a card's message box. */
