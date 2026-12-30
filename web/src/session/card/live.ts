@@ -477,7 +477,11 @@ async function quotaReached(S: Session, resetsAt: unknown, attempt?: RoutedPromp
  *  never read go back in the box, to send again. */
 function ended(S: Session, why: string) {
   if (S.pending > S.queued.length) {
-    if (!seenBefore(S) && !watching(S)) S.news = TurnEnd.Failed;
+    // (not one you were stopping: some agents' processes go instead of answering that)
+    if (!seenBefore(S) && !S.stopBtn.dataset.state) {
+      if (!watching(S)) S.news = TurnEnd.Failed;
+      notify(S, SessionStopReason.Failed);
+    }
     appendToLog(
       S,
       make(
