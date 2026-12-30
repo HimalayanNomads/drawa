@@ -111,15 +111,29 @@ async function sayInBrowser(text: string, stopped: () => boolean) {
   if (stopped()) return;
   let word = -WORD_MS;
   saying = { text, level: () => HUM + WORD * Math.max(0, 1 - (performance.now() - word) / WORD_MS) };
+  const utterance = new SpeechSynthesisUtterance(text);
+  uttering.add(utterance); // Chrome can drop onend for an utterance nothing else refers to (it's garbage collected)
   await new Promise<void>(resolve => {
-    const utterance = new SpeechSynthesisUtterance(text);
     utterance.onboundary = () => (word = performance.now());
     if (voice) utterance.voice = voice;
     utterance.lang = voice?.lang ?? language();
-    utterance.onend = utterance.onerror = () => resolve();
+    // and in case onend never comes anyway: once the browser has been silent a while, the sentence is over
+    let quiet = 0;
+    const watch = setInterval(() => {
+      quiet = speechSynthesis.speaking || speechSynthesis.pending || hold ? 0 : quiet + 1;
+      if (quiet >= SILENT_CHECKS || stopped()) end();
+    }, 500);
+    const end = () => {
+      clearInterval(watch);
+      resolve();
+    };
+    utterance.onend = utterance.onerror = end;
     speechSynthesis.speak(utterance);
   });
+  uttering.delete(utterance);
 }
+const uttering = new Set<SpeechSynthesisUtterance>();
+const SILENT_CHECKS = 10; // 5s of the browser saying nothing: slow to start a sentence with an online voice, it isn't cut off
 
 /** Does an installed voice read replies, rather than the browser's? */
 export const speaksLocally = async () => prefs().voiceOutput !== VoiceEngine.Browser && (await localVoices()).speak;
@@ -252,8 +266,25 @@ export function speaker(onStart?: () => void, after?: Promise<void>): Speaker {
   const pump = async () => {
     if (running) return;
     running = true;
-    useLocal = await local;
-    await after; // the reading before this one says its last sentences first
+    try {
+      useLocal = await local;
+      await after; // the reading before this one says its last sentences first
+      await say();
+    } catch {
+      // a sentence failed oddly: end the reading (the reply is on screen), or it would never end and voice mode
+      // would never listen again
+      queue.length = 0;
+      ended = true;
+    } finally {
+      running = false;
+      saying = undefined;
+      if (self.stopped || (ended && !queue.length)) {
+        speakers.delete(self);
+        done();
+      }
+    }
+  };
+  const say = async () => {
     while (!self.stopped && queue.length) {
       const text = queue.shift()!,
         made = useLocal ? (next ?? synthesize(text)) : null;
@@ -270,11 +301,6 @@ export function speaker(onStart?: () => void, after?: Promise<void>): Speaker {
       if (wav) await play(text, wav, stop => (silence = stop));
       else await sayInBrowser(text, () => self.stopped);
       saying = undefined;
-    }
-    running = false;
-    if (self.stopped || (ended && !queue.length)) {
-      speakers.delete(self);
-      done();
     }
   };
   return self;

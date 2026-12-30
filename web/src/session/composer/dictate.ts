@@ -14,7 +14,9 @@ import { cur } from '../card/session';
 import { quietReply } from './readaloud';
 import { endVoiceMode, finishVoice, sentByHand, voiceModeOf } from './voicemode';
 
-let active: { S: Session; hearing?: Hearing; button: HTMLButtonElement; sent?: boolean; sentAt?: number } | undefined;
+let active:
+  | { S: Session; hearing?: Hearing; button: HTMLButtonElement; sent?: boolean; sentAt?: number; taken?: boolean }
+  | undefined;
 const buttons = new WeakMap<Session, HTMLButtonElement>();
 
 /** Show a message box's voice state on its form (`data-voice`), which colors its border (session.css). */
@@ -55,6 +57,7 @@ let elsewhere = ''; // the card another tab has voice mode on for
 microphone.onmessage = ({ data }: MessageEvent<{ taken: boolean; voice: string }>) => {
   elsewhere = data.voice;
   if (!data.taken) return;
+  if (active) active.taken = true;
   stopDictation();
   endVoiceMode();
   hush();
@@ -62,6 +65,7 @@ microphone.onmessage = ({ data }: MessageEvent<{ taken: boolean; voice: string }
 /** About to listen in this tab, in voice mode for the card `voice` if there is one: whatever was listening, here or in
  *  another tab, stops, and so does anything read aloud: the microphone would hear it. */
 export function takeMicrophone(voice = '') {
+  if (active) active.taken = true; // its last words still arrive, but the cursor stays where you started the new one
   stopDictation();
   endVoiceMode();
   hush();
@@ -123,7 +127,7 @@ async function start(S: Session, button: HTMLButtonElement) {
       if (active === mine) active = undefined;
       pressed(button, false);
       showVoice(S);
-      S.ta.focus();
+      if (!mine.taken) S.ta.focus();
       // later, since a form ignores a submit from inside its own
       if (mine.sentAt && !error) setTimeout(() => S.ta.form?.requestSubmit());
     },
