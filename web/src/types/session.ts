@@ -59,7 +59,9 @@ export interface Session {
   weeklyResetAt?: number;
   weeklyUtil?: number;
   cost: number;
-  done: boolean;
+  done: boolean; // finished, and you haven't looked at it since
+  foldedDone?: boolean; // it was `done` when put away: undoing that says so again
+  savedState?: string; // its state in the saved layout: coming back to it after a reload isn't a change
   card: HTMLElement;
   log: HTMLDivElement;
   ta: HTMLTextAreaElement;

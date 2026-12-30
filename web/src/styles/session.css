@@ -281,6 +281,14 @@ summary .jump:hover{background:var(--sel)}
 .card .win-h .wcount .live{width:6px;height:6px;margin-left:1px;border-radius:50%;background:var(--accent);animation:agentpulse 1.4s ease-in-out infinite}
 .card .win-h .wcount .caret{width:4px;height:4px;margin:0 1px 2px -2px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg)} /* a drawn chevron: ▾ falls back to a dot in some fonts */
 @keyframes agentpulse{50%{opacity:.25}}
+/* a folded card is a chip: what it's doing and how many windows it holds, in place of the count and the agent */
+.card>.win-h .held{display:none}
+.card.min>.win-h .held{display:inline-flex;flex:none;gap:6px;margin-right:6px;color:var(--ink-2);font:11px/1 var(--sans)}
+.card.min>.win-h :is(.wcount,.m){display:none}
+.card.min>.win-h:not(:active){cursor:pointer}
+.card.min[data-state=busy]>.win-h .held::before{content:"Working"}
+.card.min[data-state=asking]>.win-h .held::before{content:"Needs you"}
+.card.min[data-state=done]>.win-h .held::before{content:"Done"}
 /* agent and model: quiet sans after the count, kept whole; the title gives way first */
 .card>.win-h .m{flex:0 100 auto;min-width:0;max-width:16em;font:11px var(--sans)} /* the model gives way first: the title is what tells cards apart */
 /* text Claude Code added itself (a skill's instructions): a quiet row, its Markdown in a scrollable box when opened */

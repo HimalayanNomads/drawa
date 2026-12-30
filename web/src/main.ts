@@ -49,8 +49,8 @@ import { toggleGit } from './items/git/git';
 import { openGitHub } from './items/github/github';
 import { loadTree, closeInspector, showTab } from './panels/files';
 import { reloadFiles, wordFileFind } from './panels/filefind';
-import { loadWindowsPane } from './panels/windowspane';
-import { cards, cur, newSession, meta, cycleCards, nothingToWorkIn } from './session/card/session';
+import { closeSessions, sessionsOpen, SESSIONS_KEYS, toggleSessions } from './panels/windowspane';
+import { cards, cur, newSession, meta, cycleCards, nextWaiting, nothingToWorkIn } from './session/card/session';
 import { attach } from './session/card/live';
 import { refreshModels, seedInfo } from './session/card/gen';
 import { loadSessions } from './session/card/history';
@@ -63,27 +63,17 @@ import { agentsReady, installed, lastAgent, setLastAgent, title, blurb, chooser 
 const inspector = $('#inspector');
 const HISTORY_KEYS = '$mod+Shift+h',
   FILES_KEYS = '$mod+Shift+e',
-  SETTINGS_KEYS = '$mod+Comma', // the physical key, as editors bind it
-  WINDOWS_KEYS = 'Alt+KeyW'; // the physical key: on a Mac, Alt+W types ∑
+  SETTINGS_KEYS = '$mod+Comma'; // the physical key, as editors bind it
 drawerPane(DrawerPane.History, {
   title: 'History',
-  keys: HISTORY_KEYS,
   search: '#sessfind',
   load: loadSessions,
 });
 drawerPane(DrawerPane.Files, {
   title: 'Files',
-  keys: FILES_KEYS,
   search: '#filefind',
   load: reloadFiles,
   opening: wordFileFind,
-});
-drawerPane(DrawerPane.Windows, {
-  title: 'Windows & Agents',
-  button: '#btn-windows',
-  keys: WINDOWS_KEYS,
-  search: '#winfind',
-  load: loadWindowsPane,
 });
 
 $('#btn-new').onclick = () => newSession();
@@ -239,6 +229,14 @@ for (const c of [
     tip: '`C` steps through your sessions; `Enter` starts typing in one',
   },
   {
+    label: 'Next session that needs you',
+    keys: ['Alt+KeyJ'], // the physical key, as Alt+W
+    anywhere: true,
+    when: noDialog,
+    run: nextWaiting,
+    tip: '`Alt+J` jumps to the next session waiting for your answer',
+  },
+  {
     label: 'Type in the focused session',
     keys: ['Enter'],
     when: () => !!cur && document.activeElement === document.body,
@@ -292,12 +290,12 @@ for (const c of [
     tip: '`Ctrl+Shift+E` opens the project files: search them by name, or code symbols',
   },
   {
-    label: 'Windows & Agents',
-    keys: [WINDOWS_KEYS],
+    label: 'Sessions',
+    keys: [SESSIONS_KEYS],
     anywhere: true, // from a message box too, where the focus usually is (a Mac's ∑ is given up for it)
     when: noDialog,
-    run: () => toggleDrawer(DrawerPane.Windows),
-    tip: "`Alt+W` lists every card's windows and agents: jump to one, pull it into its card or pop it out",
+    run: toggleSessions,
+    tip: '`Alt+W` lists your sessions: jump to one, or put it away with its windows',
   },
 ])
   command({ ...c, group: 'Items' });
@@ -347,9 +345,9 @@ const keyboard = (e: KeyboardEvent) => {
 addEventListener('keydown', keyboard, true);
 // Esc backs out one layer: this registers after everything else's Esc, so anything nearer (Draw mode, full view, the
 // selection, Settings) takes it first, and a field, menu or dialog with focus before any of them
-/** The open side panel or drawer, nearest first, and how to close it. */
+/** The open list, side panel or drawer, nearest first, and how to close it. */
 const closable = (): (() => void) | undefined =>
-  !inspector.hidden ? closeInspector : drawerOpen() ? closeDrawer : undefined;
+  sessionsOpen() ? closeSessions : !inspector.hidden ? closeInspector : drawerOpen() ? closeDrawer : undefined;
 command({
   label: 'Close the menu or side panel',
   group: 'Canvas',

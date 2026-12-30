@@ -146,7 +146,7 @@ func streamEvents(w http.ResponseWriter, r *http.Request) {
 				}
 				if missed && n != 0 {
 					for _, a := range snap.Asks {
-						out = append(out, tag(cid, resent(a)))
+						out = append(out, tag(cid, resent(a+"\n")))
 					}
 				}
 			}

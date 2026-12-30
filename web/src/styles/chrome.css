@@ -27,6 +27,10 @@
 @media (hover:none){html:not([data-keys]) [data-key]::after{display:none}}
 /* New session: the creator you reach for most, its + in the accent (colour only, no fill) */
 #btn-new{color:var(--accent-text)}
+/* sessions waiting on you: said on the Sessions button, which grows to fit */
+.needs:empty{display:none}
+.island .btn:has(.needs:not(:empty)){width:auto;padding:0 10px 0 9px;gap:6px;color:var(--run)}
+.needs{display:flex;gap:.3em;font:600 12px var(--sans);white-space:nowrap}
 #tools .sep{height:20px;margin:0 4px}
 /* the agent chooser (main.ts, more than one agent installed): just its chevron, beside New session */
 #tools .newagent{margin-left:-4px}
@@ -38,6 +42,7 @@
 @media (hover:hover){
   [data-ui=minimal] :is(.island,#nav){opacity:0}
   [data-ui=minimal] :is(.island,#nav):is(:hover,:focus-within,:has([aria-expanded=true],#btn-draw[aria-pressed=true])){opacity:1}
+  [data-ui=minimal] .island:has(.needs:not(:empty)){opacity:1}
   [data-ui=minimal] body:has(#settings:not([hidden]),#drawer:not([hidden])) #bar{opacity:1} /* what its ☰ menu opened */
 }
 .brand{display:flex;align-items:center;gap:8px;flex:0 1 auto;min-width:0;overflow:hidden;padding:0 8px 0 4px}
@@ -129,6 +134,7 @@
 .toast.completion{flex-wrap:nowrap;gap:4px;max-width:100%;padding:4px 4px 4px 12px}
 .toast.completion>span{display:flex;align-items:center;gap:8px;flex:0 1 auto;min-width:0;cursor:pointer}
 .toast.completion>span>svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round;color:var(--add-hue)}
+.toast.waiting>span>svg{fill:currentColor;stroke:none;color:var(--run-hue)}
 .toast.completion>span>b{flex:none;font-weight:600}
 .toast.completion>span>.title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
 .toast.completion>.btn.link{height:26px;margin-left:8px;padding:0 8px;border-color:transparent;background:none;color:var(--accent-text);font-weight:600}
@@ -196,5 +202,6 @@
   .notices{bottom:152px}
   .island .btn,#nav .icon{width:32px;height:32px}
   .zl{height:32px}
+  .needs span{display:none} /* the number alone; its label says the rest */
   #tools .newagent .xsel{height:32px}
 }

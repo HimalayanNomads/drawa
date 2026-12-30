@@ -6,13 +6,13 @@ import { post } from '../../lib/api';
 import { requestEnded } from '../../canvas/graph/graph';
 import { toContent, type Ref } from '../../canvas/core/refs';
 import { cards } from './session';
-import { appendToLog, renderCard } from './render';
+import { appendToLog, atWork, renderCard } from './render';
 import { promptBubble, bubbleText } from './turns';
 import { type Session, SessionStopReason } from '../../types/session';
 import { refChip, putBack } from '../composer/composer';
 import { handleMessage, type Msg } from '../stream/stream';
 import { thumbnail, imageBlock, type Pasted } from '../composer/images';
-import { askPermission, notify } from './notify';
+import { askPermission, notify, watching } from './notify';
 import { canvasCall } from '../../canvas/core/tools';
 import { restoreShell, takeShell } from '../composer/shell';
 import { agentsStopped } from '../../items/agent';
@@ -321,6 +321,17 @@ async function readStream(ctrl: AbortController) {
   }
 }
 
+/** Working when the layout was saved, and not any more: its turn ended while the page was closed, and its result line
+ *  isn't coming. That's news if it finished: the last thing in the transcript is a reply, not a step cut off. */
+// needs both the saved state and what the stream says, which come in either order: called after each
+export function endedWhileClosed(S: Session) {
+  if (!atWork(S.savedState) || S.pending || S.bg || S.asks.size) return;
+  S.savedState = undefined;
+  delete S.card.dataset.at; // when it ended isn't known
+  S.done ||= !!S.log.lastElementChild?.matches('.md') && !watching(S);
+  renderCard(S);
+}
+
 /** One line of a card's output. `m` is undefined for a line that isn't valid JSON: it still counts. */
 function line(S: Session, m: Msg | undefined, raw: string) {
   if (m?.type === 'absent') {
@@ -329,6 +340,7 @@ function line(S: Session, m: Msg | undefined, raw: string) {
     if (S.gen && !S.gone) ended(S, 'the server restarted');
     S.gone = true;
     agentsStopped(S);
+    endedWhileClosed(S);
     return;
   }
   if (m?.type === '_gap') {
@@ -365,6 +377,7 @@ function line(S: Session, m: Msg | undefined, raw: string) {
     if (!S.queued.length && m.queued?.length) requeue(S, m.queued);
     S.picked = !!m.picked;
     S.pending = Math.max(S.pending, S.queued.length + (m.busy && m.picked ? 1 : 0), m.busy ? 1 : 0);
+    if (m.from >= m.end) endedWhileClosed(S); // else its result is among the lines to come
     renderCard(S);
     return;
   }

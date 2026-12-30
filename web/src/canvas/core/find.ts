@@ -10,7 +10,7 @@ import { enhanceMarked } from '../../lib/markdown';
 import { persist } from '../../lib/store';
 import { type CodeSymbol, findSymbols, symbolsOn } from '../../lib/symbols';
 import { floatAt } from './dock';
-import { bringToFront, hidden, items, onCanvas } from './items';
+import { bringToFront, byIds, items, onCanvas } from './items';
 import { centerOn } from './placement';
 import { kindName, refIcon, refStatus } from './refs';
 import { expand, focusInput, removeQuietly, titleOf } from './window';
@@ -70,9 +70,15 @@ let hits: Hit[] = [],
   index: Entry[] = [];
 /** Read every window's title and text once, when the finder opens: typing then only filters this. */
 function build() {
+  // put away with its session: still found (picking it brings the session back); in a collapsed group or turned off: not
+  const found = byIds(),
+    findable = (el: HTMLElement) => {
+      const by = el.dataset.hiddenIn;
+      return !el.hidden && (!by || found.get(by)?.dataset.kind === 'session');
+    };
   // most recently brought to the front first: that's the order you used them in
   index = items()
-    .filter(el => !hidden(el))
+    .filter(findable)
     .sort(
       // a collapsed group's windows: find the group instead
       (a, b) => (Number(b.style.zIndex) || 0) - (Number(a.style.zIndex) || 0),
@@ -355,8 +361,8 @@ export function stickFileAt(path: string, line: number, x: number, y: number) {
 function go(el: HTMLElement) {
   closeFinder(false);
   expand(el);
-  if (inside(el))
-    reveal(el); // a tab inside its card: that tab, selected
+  if (inside(el) || el.dataset.hiddenIn)
+    reveal(el); // a tab inside its card: that tab, selected. Put away: its session comes back first
   else if (!onCanvas(el))
     el.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }); // pinned (or in full view): already on screen
   else {
