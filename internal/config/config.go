@@ -65,6 +65,13 @@ var Dist = filepath.Join(Repo, "web", "dist")
 // network can reach the server too. Off by default, since this endpoint runs Claude Code with your permissions.
 var Net = hasFlag("--net")
 
+// Tailscale is true when --tailscale was passed: devices on your Tailscale network reach the server at this machine's
+// https address there (internal/tailnet).
+var Tailscale = hasFlag("--tailscale")
+
+// Shared reports whether other devices can reach the server at all, and so need the token.
+func Shared() bool { return Net || Tailscale }
+
 func hasFlag(name string) bool {
 	for _, a := range os.Args[1:] {
 		if a == name {
@@ -74,17 +81,17 @@ func hasFlag(name string) bool {
 	return false
 }
 
-// NetToken guards the network address when --net is passed (only loopback clients skip it: see internal/server's
+// NetToken guards the network address when --net or --tailscale is passed (only loopback clients skip it: see internal/server's
 // netAuthorized). 16 random bytes, so guessing it is hopeless; it's typed once from the printed link and then
 // lives in a cookie. Kept in DRAWA_NET_TOKEN so the self-restart (syscall.Exec with os.Environ) keeps it and
-// already-open browsers stay signed in. Empty, and unused, when --net wasn't passed.
+// already-open browsers stay signed in. Empty, and unused, when neither was passed.
 var NetToken = netToken()
 
 // NetTokenEnv holds it across the self-restart; programs Drawa starts for you (terminals) don't get it.
 const NetTokenEnv = "DRAWA_NET_TOKEN"
 
 func netToken() string {
-	if !Net {
+	if !Shared() {
 		return ""
 	}
 	if t := os.Getenv(NetTokenEnv); len(t) >= 22 { // a short hand-set value would undo the point of the length
@@ -228,6 +235,14 @@ func mergeOrigins() map[string]bool {
 		m[k] = true
 	}
 	return m
+}
+
+// AllowName accepts this machine's Tailscale name, at our own port and at https's default one (a `tailscale serve` of
+// your own). Before serving starts: the maps are read without a lock.
+func AllowName(name string) {
+	for _, host := range []string{name, fmt.Sprintf("%s:%d", name, Port)} {
+		Hosts[host], Origins[host] = true, true
+	}
 }
 
 var UUIDRe = regexp.MustCompile(`^[0-9a-f-]{36}$`)

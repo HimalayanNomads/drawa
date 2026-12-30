@@ -5,7 +5,7 @@
 import { make, ICON, iconButton, button, ping, confirmBox } from '../../lib/dom';
 import { post } from '../../lib/api';
 import { imageBlock } from '../../lib/blobs';
-import { persist } from '../../lib/store';
+import { loading, persist } from '../../lib/store';
 import { md, enhance } from '../../lib/markdown';
 import { markChanges } from './plandiff';
 import { W } from '../../canvas/core/placegeom';
@@ -23,6 +23,7 @@ import { send } from '../../session/card/live';
 import { setMode } from '../../session/card/mode';
 import { removable } from '../../canvas/core/select';
 import { who } from '../../lib/agents';
+import { inside, reveal, showTab } from '../../canvas/core/windows'; // last: session/ above has already loaded it
 
 interface Comment {
   excerpt: string;
@@ -168,6 +169,8 @@ function create(S: Session, key: string): Plan {
   el.querySelector('.win-b')!.append(body, foot);
   commentHover(p);
   link(S, el, 'plan');
+  // made inside its card (Card Content Inline): it waits on you, so its tab shows in place of the chat
+  if (inside(el) && !S.replaying && !loading()) showTab(S.card, el);
   all.push(p);
   return p;
 }
@@ -292,7 +295,10 @@ export function planResult(S: Session, approved: boolean) {
 /** Bring a session's current plan into view. */
 export const focusPlan = (S: Session) => {
   const p = current.get(S);
-  if (p) centerOn(p.el);
+  if (!p) return;
+  // a tab inside its card is selected there; on the canvas it's panned to
+  if (inside(p.el)) reveal(p.el);
+  else centerOn(p.el);
 };
 
 /* ---------- comments on any block ---------- */

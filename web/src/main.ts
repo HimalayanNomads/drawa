@@ -8,13 +8,15 @@ import './lib/uimode'; // full or minimal interface, from your settings file (li
 import { setSettingsOpen } from './lib/settings'; // the Settings panel, opened from the ☰ menu
 import { startTour, tourDue } from './lib/tour'; // the guided tour: by itself on a first launch, again from Settings › Help
 import { symbolsOn } from './lib/symbols'; // code symbols for Ctrl+K and diffs; its Settings control asks the server whether ctags is there
+import './lib/voicesettings'; // Settings › Voice: the engines for voice typing and spoken replies, and the local voices
 import './lib/tooltip'; // the app's own tooltips for every title="…"
 import './lib/update'; // checks GitHub for a newer release and offers to install it
 import { api } from './lib/api';
-import { $, LUCIDE, project, typing, pressed } from './lib/dom';
+import { $, LUCIDE, phone, project, typing, pressed } from './lib/dom';
 import { command } from './lib/keys';
 import { showHelp, showTip } from './lib/help';
 import { persist, restore, saveSoon } from './lib/store';
+import { only } from './lib/only';
 import { onReconnect } from './lib/connection';
 import { apply, zoomAt, onChange, stage, TINTS, view as camera } from './canvas/core/view';
 import { fit } from './canvas/core/placement';
@@ -34,11 +36,12 @@ import './items/diagram';
 import './items/plan/plan';
 import './items/snippet/snippet';
 import './items/image/image';
-import './items/agent';
+import { showAgent } from './items/agent';
 import './items/group/group'; // Ctrl+G groups the selected windows into a frame
 import './items/preview/preview'; // Ctrl+K opens project files in windows
 import { newTerminal } from './items/terminal/terminal'; // Ctrl+` opens a shell in a window
 import { openFinder } from './canvas/core/find';
+import { onlyPart, serveOwnTabs, showOnly } from './canvas/core/onlywindow'; // a window in a browser tab of its own
 import { menuSection, openMenu } from './canvas/core/menu'; // the right-click menu: a window's tab, the empty canvas; the ☰ menu
 import './canvas/core/winkeys'; // W steps through windows, M collapses, Shift+F full view...
 import './canvas/core/layers'; // bring forward / send back: the tab's right-click menu, the selection bar, ] / [
@@ -49,12 +52,13 @@ import { toggleGit } from './items/git/git';
 import { openGitHub } from './items/github/github';
 import { loadTree, closeInspector, showTab } from './panels/files';
 import { reloadFiles, wordFileFind } from './panels/filefind';
-import { loadWindowsPane } from './panels/windowspane';
-import { cards, cur, newSession, meta, cycleCards, nothingToWorkIn } from './session/card/session';
+import { closeSessions, sessionsOpen, SESSIONS_KEYS, toggleSessions } from './panels/windowspane';
+import { cards, cur, newSession, meta, cycleCards, nextWaiting, nothingToWorkIn } from './session/card/session';
 import { attach } from './session/card/live';
 import { refreshModels, seedInfo } from './session/card/gen';
 import { loadSessions } from './session/card/history';
 import { startHostRuns } from './session/card/remote';
+import './session/card/notifysettings'; // Settings › Notifications: the browser switch and its status
 import { startHandoff } from './session/share/handoff';
 import { startShare } from './session/share/panel';
 import './session/share/sharedwin'; // shared windows: their kind, menu entries and saved layout
@@ -65,27 +69,17 @@ import { agentsReady, installed, lastAgent, setLastAgent, title, blurb, chooser 
 const inspector = $('#inspector');
 const HISTORY_KEYS = '$mod+Shift+h',
   FILES_KEYS = '$mod+Shift+e',
-  SETTINGS_KEYS = '$mod+Comma', // the physical key, as editors bind it
-  WINDOWS_KEYS = 'Alt+KeyW'; // the physical key: on a Mac, Alt+W types ∑
+  SETTINGS_KEYS = '$mod+Comma'; // the physical key, as editors bind it
 drawerPane(DrawerPane.History, {
   title: 'History',
-  keys: HISTORY_KEYS,
   search: '#sessfind',
   load: loadSessions,
 });
 drawerPane(DrawerPane.Files, {
   title: 'Files',
-  keys: FILES_KEYS,
   search: '#filefind',
   load: reloadFiles,
   opening: wordFileFind,
-});
-drawerPane(DrawerPane.Windows, {
-  title: 'Windows & Agents',
-  button: '#btn-windows',
-  keys: WINDOWS_KEYS,
-  search: '#winfind',
-  load: loadWindowsPane,
 });
 
 $('#btn-new').onclick = () => newSession();
@@ -152,11 +146,17 @@ for (const tab of document.querySelectorAll('.seg [data-r]')) pressed(tab, tab.c
 for (const b of document.querySelectorAll<HTMLElement>('[data-r]'))
   b.onclick = () => showTab(b.dataset.r as 'changes' | 'viewer');
 
+// a phone shares the layout but not the view: the computer's would open it on an empty part of the canvas, and saving
+// its own would move the computer's. It opens on the session you were in (session/card/saved.ts). It's
+// one or the other from load on: a window made narrow later still holds the computer's view, and a turned phone its own.
+const onPhone = phone.matches;
+let computerView: typeof camera | undefined;
 persist(
   'view',
-  () => ({ ...camera }),
+  () => (onPhone ? computerView : { ...camera }),
   v => {
-    Object.assign(camera, v);
+    if (onPhone) computerView = v;
+    else Object.assign(camera, v);
   },
   0,
 );
@@ -241,6 +241,14 @@ for (const c of [
     tip: '`C` steps through your sessions; `Enter` starts typing in one',
   },
   {
+    label: 'Next session that needs you',
+    keys: ['Alt+KeyJ'], // the physical key, as Alt+W
+    anywhere: true,
+    when: noDialog,
+    run: nextWaiting,
+    tip: '`Alt+J` jumps to the next session waiting for your answer',
+  },
+  {
     label: 'Type in the focused session',
     keys: ['Enter'],
     when: () => !!cur && document.activeElement === document.body,
@@ -273,6 +281,7 @@ for (const c of [
     label: 'Settings',
     keys: [SETTINGS_KEYS],
     anywhere: true,
+    alone: true,
     when: noDialog,
     run: () => setSettingsOpen(true),
     tip: '`Ctrl+,` opens Settings',
@@ -294,12 +303,12 @@ for (const c of [
     tip: '`Ctrl+Shift+E` opens the project files: search them by name, or code symbols',
   },
   {
-    label: 'Windows & Agents',
-    keys: [WINDOWS_KEYS],
+    label: 'Sessions',
+    keys: [SESSIONS_KEYS],
     anywhere: true, // from a message box too, where the focus usually is (a Mac's ∑ is given up for it)
     when: noDialog,
-    run: () => toggleDrawer(DrawerPane.Windows),
-    tip: "`Alt+W` lists every card's windows and agents: jump to one, pull it into its card or pop it out",
+    run: toggleSessions,
+    tip: '`Alt+W` lists your sessions: jump to one, or put it away with its windows',
   },
 ])
   command({ ...c, group: 'Items' });
@@ -349,9 +358,9 @@ const keyboard = (e: KeyboardEvent) => {
 addEventListener('keydown', keyboard, true);
 // Esc backs out one layer: this registers after everything else's Esc, so anything nearer (Draw mode, full view, the
 // selection, Settings) takes it first, and a field, menu or dialog with focus before any of them
-/** The open side panel or drawer, nearest first, and how to close it. */
+/** The open list, side panel or drawer, nearest first, and how to close it. */
 const closable = (): (() => void) | undefined =>
-  !inspector.hidden ? closeInspector : drawerOpen() ? closeDrawer : undefined;
+  sessionsOpen() ? closeSessions : !inspector.hidden ? closeInspector : drawerOpen() ? closeDrawer : undefined;
 command({
   label: 'Close the menu or side panel',
   group: 'Canvas',
@@ -407,11 +416,15 @@ api<typeof meta>('meta')
 await agentsReady; // which agents there are: cards restore with theirs, and the New session menu lists them
 newSessionMenu();
 startHandoff();
-await restore();
+await restore(only ? onlyPart : undefined);
 apply();
-if (nothingToWorkIn()) newSession({ here: items().length > 0 }); // a canvas with windows on it: stay where you were looking
-startHostRuns($('#bar-end')); // shown only once a host is configured
-startShare($('#bar-end')); // shown only while sharing or joined (Ctrl+K opens it otherwise)
+if (only) {
+  if (only.startsWith('a:')) showAgent(only.slice(2), false); // a finished agent's window is off the canvas until asked for
+  showOnly();
+} else serveOwnTabs();
+if (!only && nothingToWorkIn()) newSession({ here: items().length > 0 }); // a canvas with windows on it: stay where you were looking
+if (!only) startHostRuns($('#bar-end')); // shown only once a host is configured
+if (!only) startShare($('#bar-end')); // shown only while sharing or joined (Ctrl+K opens it otherwise)
 document.fonts.ready.then(redraw); // card text reflow can shift edge anchors
 onChange(saveSoon);
 // server back after an outage (or a restart): pick the live streams and lists up again
@@ -423,7 +436,9 @@ onReconnect(() => {
 loadTree();
 loadSessions();
 cur?.ta.focus({ preventScroll: true });
-if (firstLaunch && tourDue()) {
+if (only) {
+  // the tour, the hint and the tips are about the canvas
+} else if (firstLaunch && tourDue()) {
   // the tour covers what the hint and the launch tip would say, so neither shows under it
   localStorage.setItem(HINT_KEY, '1');
   hint.remove();

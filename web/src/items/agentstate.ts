@@ -9,10 +9,13 @@ export function endState(status: string) {
   return status === 'failed' ? AgentState.Failed : AgentState.Stopped;
 }
 
+/** The marker the CLI leaves in the conversation when you stop a turn: its own words, though it's sent as yours. */
+export const isInterrupt = (text: string) => /^\[Request interrupted/.test(text.trim());
+
 /** A foreground Agent call's result: an error result that only says the turn was interrupted is a stop. */
 export function resultState(isError: boolean, text: string) {
   if (!isError) return AgentState.Done;
-  return /^\[Request interrupted/.test(text.trim()) ? AgentState.Stopped : AgentState.Failed;
+  return isInterrupt(text) ? AgentState.Stopped : AgentState.Failed;
 }
 
 /** The agent id a SendMessage result says it woke up ("resumedAgentId"), if it did. */

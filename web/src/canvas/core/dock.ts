@@ -4,7 +4,7 @@
 import { $, focusedIn, make } from '../../lib/dom';
 import { persist } from '../../lib/store';
 import { redraw } from '../graph/graph';
-import { edgeGrip, track } from './drag';
+import { edgeGrip, swallowNext, track } from './drag';
 import { exitFull } from './fullview';
 import { bringToFront, byIds, holder, items, onCanvas, place, rect } from './items';
 import { centerOn } from './placement';
@@ -122,6 +122,7 @@ dock.addEventListener('pointerdown', e => {
       if (el.nextElementSibling !== next) dock.insertBefore(el, next);
     },
     ev => {
+      if (el.classList.contains('dragging')) swallowNext('click', 0); // its closing click isn't one on the tab
       el.classList.remove('dragging');
       if (ev.type === 'pointerup' && ev.clientX < dock.getBoundingClientRect().left) {
         const p = toWorld(ev.clientX - grab.x, ev.clientY - grab.y);
@@ -246,15 +247,18 @@ floats.addEventListener('pointerdown', e => {
   if (e.button !== 0 || !t.closest('.win-h') || t.closest('button, [contenteditable="plaintext-only"]')) return;
   const sx = parseFloat(el.style.getPropertyValue('--fx')),
     sy = parseFloat(el.style.getPropertyValue('--fy'));
+  let moved = false;
   el.classList.add('dragging');
   track(
     el.querySelector<HTMLElement>('.win-h')!,
     e as PointerEvent,
     (dx, dy) => {
+      moved = true;
       setFloatPos(el, sx + dx, sy + dy);
       redraw();
     },
     () => {
+      if (moved) swallowNext('click', 0);
       el.classList.remove('dragging');
       changed();
     },

@@ -15,6 +15,7 @@ export interface SessionInfo {
 export interface SavedMessage {
   role: 'user' | 'assistant';
   content: string | ContentBlock[];
+  error?: boolean; // not a reply: the error its turn ended on
 }
 export interface ContentBlock {
   type: string;

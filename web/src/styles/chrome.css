@@ -27,6 +27,10 @@
 @media (hover:none){html:not([data-keys]) [data-key]::after{display:none}}
 /* New session: the creator you reach for most, its + in the accent (colour only, no fill) */
 #btn-new{color:var(--accent-text)}
+/* sessions waiting on you: said on the Sessions button, which grows to fit */
+.needs:empty{display:none}
+.island .btn:has(.needs:not(:empty)){width:auto;padding:0 10px 0 9px;gap:6px;color:var(--run)}
+.needs{display:flex;gap:.3em;font:600 12px var(--sans);white-space:nowrap}
 #tools .sep{height:20px;margin:0 4px}
 /* the agent chooser (main.ts, more than one agent installed): just its chevron, beside New session */
 #tools .newagent{margin-left:-4px}
@@ -38,6 +42,7 @@
 @media (hover:hover){
   [data-ui=minimal] :is(.island,#nav){opacity:0}
   [data-ui=minimal] :is(.island,#nav):is(:hover,:focus-within,:has([aria-expanded=true],#btn-draw[aria-pressed=true])){opacity:1}
+  [data-ui=minimal] .island:has(.needs:not(:empty)){opacity:1}
   [data-ui=minimal] body:has(#settings:not([hidden]),#drawer:not([hidden])) #bar{opacity:1} /* what its ☰ menu opened */
 }
 .brand{display:flex;align-items:center;gap:8px;flex:0 1 auto;min-width:0;overflow:hidden;padding:0 8px 0 4px}
@@ -56,6 +61,41 @@
 #inkbar .sz i{width:var(--d);height:var(--d);border-radius:50%;background:var(--ink)}
 #inkbar .sz.on,#inkbar .sz:hover{background:var(--hover)}
 #inkbar .icon.on{background:var(--sel);color:var(--accent-text)}
+
+/* the voice deck (session/composer/voicedeck.ts): one square-cut panel, low enough to leave a card's message box in
+   view. The tape runs edge to edge along its top; the words under it are its largest text, to be read from a chair */
+#voicedeck{bottom:12px;left:0;right:0;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 20px;width:min(680px,100vw - 24px);padding:0 10px 10px 16px;background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-box);box-shadow:var(--shadow);animation:enter .2s var(--ease)}
+#voicedeck .tape{grid-column:1/-1;width:calc(100% + 26px);height:44px;margin:0 -10px 7px -16px;background:var(--rail);border-bottom:1px solid var(--line)}
+/* whose track is whose, over the tape's old end */
+#voicedeck .track{position:absolute;left:0;height:21px;padding:0 24px 0 16px;background:linear-gradient(90deg,var(--rail) 70%,transparent);font-size:11px;line-height:21px;color:var(--ink-2)}
+#voicedeck .them{top:0}
+#voicedeck .you{top:23px;color:var(--accent-text)}
+#voicedeck .head{display:flex;align-items:center;gap:12px;min-width:0;font-size:12px;line-height:18px}
+#voicedeck .state{display:flex;align-items:center;gap:6px;flex:none;font-weight:600;color:var(--ink)}
+#voicedeck .state svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
+#voicedeck[data-state=listening] .state{color:var(--accent-text)}
+#voicedeck.asks .state{color:var(--warn)}
+#voicedeck .spinner{width:12px;height:12px;border:1.5px solid var(--line-2);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
+#voicedeck .link{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+#voicedeck .link:hover{color:var(--ink);text-decoration:underline;text-underline-offset:2px}
+#voicedeck .natural{flex:none;color:var(--accent-text)}
+/* the end of what's said stays in view when it runs past three lines */
+#voicedeck .words-box{grid-column:1;display:flex;flex-direction:column;justify-content:flex-end;min-height:1.4em;max-height:4.2em;margin:0;overflow:hidden;font-size:17px;line-height:1.4}
+#voicedeck .words{overflow-wrap:anywhere;color:var(--muted)}
+#voicedeck .words[data-whose=agent]{color:var(--ink)}
+#voicedeck .words[data-whose=you]{color:var(--accent-text)}
+#voicedeck .acts{grid-column:2;grid-row:2/4;align-self:center;display:flex;gap:8px}
+body.has-voice :is(#hint,.launch-tip){display:none}
+/* the zoom controls sit in the bottom right corner: below this width the deck goes above them */
+@media (max-width:1130px){#voicedeck{bottom:68px}}
+/* a window in full view ends above it, or it would cover the message box */
+body.has-voice .fullview{padding-bottom:140px}
+/* a phone's bars are at the bottom: the deck goes under the top one, its buttons on a row of their own */
+@media (max-width:560px){
+  #voicedeck{top:var(--below-bar);bottom:auto;width:auto;margin:0 8px;grid-template-columns:minmax(0,1fr)}
+  #voicedeck .acts{grid-column:1;grid-row:auto;justify-content:flex-end}
+  body.has-voice .fullview{padding:calc(var(--below-bar) + 168px) 8px 8px}
+}
 
 /* Settings (lib/settings.ts): a calm panel like the menus. 30px controls on a hairline, labels in one column */
 #settings{z-index:var(--z-panel);top:var(--below-bar);left:12px;width:420px;max-width:calc(100vw - 24px);max-height:calc(100dvh - var(--below-bar) - 12px);overflow:auto;padding:0 16px 10px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-box);box-shadow:var(--shadow-lift);font-size:13px;animation:enter .18s var(--ease)}
@@ -79,6 +119,18 @@
 #settings input{width:100%;height:30px;padding:0 9px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink);font:13px var(--sans);outline:none}
 #settings div>input{margin-top:6px} /* a custom font's name, under its select */
 #settings input:focus{border-color:var(--focus)}
+#settings .voice-progress{grid-column:1/-1;margin:-6px 0 0;font-size:12px;line-height:1.4;color:var(--muted)}
+#settings .voice-progress.err{color:var(--danger)}
+#settings progress{grid-column:1/-1;width:100%;height:6px;min-height:0;margin-top:-8px;accent-color:var(--accent)}
+#settings .voice-command{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;margin:0;font-size:12px;color:var(--muted)}
+#settings .voice-command span{flex:1 0 100%}
+#settings .voice-command code{color:var(--ink)}
+#settings input[role=switch]{appearance:none;justify-self:end;position:relative;width:36px;height:20px;min-height:0;padding:0;border:1px solid var(--field-edge);border-radius:999px;background:var(--bg);cursor:pointer;transition:background .15s var(--ease),border-color .15s var(--ease)}
+#settings input[role=switch]::before{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--muted);transition:transform .15s var(--ease),background .15s var(--ease)}
+#settings input[role=switch]:checked{background:var(--accent);border-color:var(--accent)}
+#settings input[role=switch]:checked::before{transform:translateX(16px);background:var(--on-accent)}
+#settings input[role=switch]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#settings input[role=switch]:disabled{opacity:.45;cursor:not-allowed}
 /* segmented choices: one hairline frame, the picked one filled */
 #settings .seg{height:30px;padding:2px;gap:2px;border:1px solid var(--field-edge);background:var(--bg)}
 #settings .seg button{min-width:0;height:100%;padding:0 6px;border:0;background:none;box-shadow:none;font-size:13px;font-weight:400;color:var(--ink-2)}
@@ -119,10 +171,14 @@
 /* a state that lasts (another tab owns the canvas, storage full, a new version): information, not an error */
 .toast.notice{flex-wrap:wrap;row-gap:6px;color:var(--ink)}
 .toast.notice>span{flex:1 1 220px}
+.toast.working::before{content:"";flex:none;width:12px;height:12px;border:1.5px solid var(--line-2);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
+.toast .elapsed{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
 /* "✓ Claude finished  title   Show ×": one row, the title cut short so the actions never wrap under it */
 .toast.completion{flex-wrap:nowrap;gap:4px;max-width:100%;padding:4px 4px 4px 12px}
 .toast.completion>span{display:flex;align-items:center;gap:8px;flex:0 1 auto;min-width:0;cursor:pointer}
 .toast.completion>span>svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round;color:var(--add-hue)}
+.toast.completion.failed>span>svg{color:var(--danger)}
+.toast.waiting>span>svg{fill:currentColor;stroke:none;color:var(--run-hue)}
 .toast.completion>span>b{flex:none;font-weight:600}
 .toast.completion>span>.title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
 .toast.completion>.btn.link{height:26px;margin-left:8px;padding:0 8px;border-color:transparent;background:none;color:var(--accent-text);font-weight:600}
@@ -161,8 +217,8 @@
 .fr-main small{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .finder-sec{margin:8px 10px 2px;font-size:11px;color:var(--muted)}
 .fr-k{flex:none;font:11.5px var(--mono);color:var(--muted)}
-.finder-row[data-state=busy] .fr-k{color:var(--accent-text)}.finder-row[data-state=asking] .fr-k{color:var(--run)}.finder-row[data-state=done] .fr-k{color:var(--add)}
-.finder-row[data-state=asking]{--kind:var(--run-hue)}.finder-row[data-state=done]{--kind:var(--add-hue)}
+.finder-row[data-state=busy] .fr-k{color:var(--accent-text)}.finder-row[data-state=asking] .fr-k{color:var(--run)}.finder-row[data-state=done] .fr-k{color:var(--add)}.finder-row[data-state=failed] .fr-k{color:var(--danger)}
+.finder-row[data-state=asking]{--kind:var(--run-hue)}.finder-row[data-state=done]{--kind:var(--add-hue)}.finder-row[data-state=failed]{--kind:var(--danger)}
 
 /* tooltips (lib/tooltip.ts): every title="…" in the app */
 .tip{position:fixed;z-index:var(--z-menu);max-width:320px;padding:5px 9px;border-radius:var(--r-ctl);background:var(--ink);color:var(--bg);font:500 12px/1.4 var(--sans);box-shadow:var(--shadow-lift);pointer-events:none;white-space:pre-line;animation:enter .12s var(--ease)}
@@ -190,5 +246,40 @@
   .notices{bottom:152px}
   .island .btn,#nav .icon{width:32px;height:32px}
   .zl{height:32px}
+  .needs span{display:none} /* the number alone; its label says the rest */
   #tools .newagent .xsel{height:32px}
+}
+/* a phone, held in one hand: 44px buttons, one row of them along the bottom with Fit at its end. Two fingers zoom, so
+   the zoom buttons go: over the bottom right corner they covered a card's Send. canvas/core/placement.ts keeps windows
+   it brings into view clear of both rows (BARS) */
+@media (max-width:480px){
+  .island,#nav{padding:0;gap:0}
+  .island .btn,#nav .icon,#tools .newagent .xsel{height:44px}
+  .island .btn,#nav .icon{width:44px}
+  :is(.island .btn,#nav .icon) svg{width:20px;height:20px}
+  .island .btn:has(.needs:not(:empty)){width:44px;padding:0;gap:3px}
+  #bar{max-width:calc(100vw - 158px)}
+  #tools{left:8px;right:60px;transform:none}
+  #tools>.btn,#modes,#modes .btn{flex:1 1 0;min-width:0;width:auto}
+  #modes{flex-grow:2;gap:0}
+  #tools .sep{margin:0 2px}
+  #tools .newagent{margin:0}
+  #tools .newagent .xsel{width:26px}
+  #nav{bottom:8px}
+  #minimap,.zoom>:not(#z-fit){display:none}
+  /* messages come down from the top: at the bottom they'd cover the box you're typing in */
+  #conn{top:var(--below-bar);bottom:auto}
+  .notices{top:var(--below-bar);bottom:auto}
+  #conn:not([hidden])~.notices{top:calc(var(--below-bar) + 44px)}
+  .has-voice .notices{top:calc(var(--below-bar) + 176px)}
+  /* drawing: its tools take the bottom, eight to a row (Done is how you leave), instead of running off both sides */
+  .drawing :is(#tools,#nav){display:none}
+  #inkbar{top:auto;bottom:8px;left:8px;right:8px;transform:none;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));justify-items:center;gap:0;padding:0}
+  #inkbar .sep{display:none}
+  #inkbar :is(.icon,.sz){width:100%;height:44px}
+  #inkbar .icon svg{width:20px;height:20px}
+  #inkbar .sw{position:relative;margin:9px 0}
+  #inkbar .sw::after{content:"";position:absolute;inset:-11px} /* the whole cell presses it */
+  #inkbar .btn{grid-column:span 2;justify-content:center;width:100%;height:44px;border-width:1px 0 0 1px;border-radius:0}
+  #inkbar .btn.primary{grid-column:span 3}
 }

@@ -3,9 +3,8 @@
 // and the chips for canvas items attached to the next message (typed with @ or dropped on the box).
 import { confirmBox, make, ICON, ping, project, toast } from '../../lib/dom';
 import { api, post, q as enc } from '../../lib/api';
-import { centerOn } from '../../canvas/core/placement';
 import { onDrop } from '../../canvas/core/drag';
-import { onCanvas } from '../../canvas/core/items';
+import { reveal } from '../../canvas/core/windows';
 import { link, unlink, onForget } from '../../canvas/graph/graph';
 import { canvasRefs, refOf, refIcon, isPicture, refWarnings, type Ref } from '../../canvas/core/refs';
 import { cards, focus, meta, clearSession } from '../card/session';
@@ -20,7 +19,7 @@ import { MAX_MESSAGE_SIZE, pdfBytes } from './pdfLimits';
 import { pdf, raster } from './filetypes';
 import { runShell } from './shell';
 import { modePicker } from '../card/mode';
-import { modelPicker, effortPicker, effortNote, infoBadge, lastModel } from '../card/gen';
+import { modelPicker, effortPicker, effortNote, infoBadge, lastModel, setting } from '../card/gen';
 import { fallbackPicker, providerPicker } from '../card/backendpicker';
 import { selectBackend } from '../card/handover';
 import { recall } from './recall';
@@ -30,6 +29,9 @@ import { isSend, sendCombo, onSendKey } from '../../lib/sendkey';
 import { command } from '../../lib/keys';
 import { saveSoon } from '../../lib/store';
 import { keepImages } from './drafts';
+import { boxSent, finishSpeech, micButton } from './dictate';
+import { notSent, voiceModeButton } from './voicemode';
+import { settingsButton } from './sheet';
 
 command({
   label: 'Send (set in Settings)',
@@ -63,27 +65,32 @@ export function composer(S: Session, body: HTMLElement) {
     effortSel = effortPicker(S),
     pick = modePicker(S);
   const gen = make('div', 'gensel'); // model + effort, then the status line (text and rings together) below them
-  gen.append(
-    providerPicker(S, backend => {
-      if (S.sid || S.pending || S.switching || S.segments?.length || (S.gen && !S.gone) || backend === S.backend)
-        return;
-      S.fallback = undefined;
-      S.standbyUntil = undefined;
-      S.limitedUntil = undefined;
-      selectBackend(S, backend, lastModel(backend));
-      S.log.querySelector('.empty > p')?.replaceChildren(`${who(backend)} works in ${project.root}`);
-      saveSoon();
-    }),
-    modelSel,
-    effortSel,
-    fallbackPicker(S),
-  );
   const note = effortNote(S);
-  if (note) gen.append(note);
-  gen.append(infoBadge(S));
-  form.append(ta, pick, stopBtn, sendBtn);
-  chips.hidden = true;
+  gen.append(
+    setting(
+      'Agent',
+      [
+        providerPicker(S, backend => {
+          if (S.sid || S.pending || S.switching || S.segments?.length || (S.gen && !S.gone) || backend === S.backend)
+            return;
+          S.fallback = undefined;
+          S.standbyUntil = undefined;
+          S.limitedUntil = undefined;
+          selectBackend(S, backend, lastModel(backend));
+          S.log.querySelector('.empty > p')?.replaceChildren(`${who(backend)} works in ${project.root}`);
+          saveSoon();
+        }),
+      ],
+      'Set when the session starts',
+    ),
+    setting('Model', [modelSel]),
+    setting('Effort', [effortSel, ...(note ? [note] : [])]),
+    setting('At the usage limit', [fallbackPicker(S)], 'Can change when the agent is idle'),
+    infoBadge(S),
+  );
   const dock = make('div', 'dock'); // the card's footer: attached references above a clearly bordered message field
+  form.append(ta, micButton(S), voiceModeButton(S), settingsButton(dock, gen), pick, stopBtn, sendBtn);
+  chips.hidden = true;
   /** Name the send key on the send button. */
   const label = () => {
     sendBtn.title = `Send (${sendCombo()})`;
@@ -112,7 +119,7 @@ export function composer(S: Session, body: HTMLElement) {
   };
   form.onsubmit = async e => {
     e.preventDefault();
-    if (!canSendLocally(S)) return;
+    if (!canSendLocally(S) || finishSpeech(S)) return;
     const p = ta.value.trim();
     if (p.startsWith('!')) {
       // shell mode: run it here, it goes to Claude with the next message
@@ -121,12 +128,14 @@ export function composer(S: Session, body: HTMLElement) {
       ta.style.height = '';
       form.classList.remove('shell');
       runShell(S, p.slice(1).trim());
+      boxSent(S);
       return;
     }
     if (/^\/clear\s*$/.test(p)) {
       ta.value = '';
       ta.style.height = '';
       clearSession(S);
+      boxSent(S);
       return;
     } // handled here: see clearSession
     if (!p && !S.refs.length && !S.images.length) return;
@@ -151,9 +160,11 @@ export function composer(S: Session, body: HTMLElement) {
       refs,
       images,
     ).then(ok => {
+      if (!ok) notSent(S); // voice mode stops waiting for a reply
       if (ok || ta.value || S.refs.length || S.images.length) return; // sent, or you've started the next one: keep that
       putBack(S, p, refs, images); // not sent: put it back to try again
     });
+    boxSent(S); // after send(), which counts the message as pending
   };
   /** Attach images to the message, each marked "[ImageN]" at the cursor. */
   // images: paste them (Ctrl+V) or drop image files on the message box. Each gets a "[ImageN]" marker inserted at
@@ -430,8 +441,7 @@ export function refChip(r: Ref, remove?: () => void) {
   c.dataset.kind = r.kind;
   label.type = 'button';
   label.title = `Show on canvas: ${r.label}`;
-  label.onclick = () =>
-    !r.el.isConnected ? r.el.click() : onCanvas(r.el) ? centerOn(r.el) : r.el.scrollIntoView({ block: 'nearest' });
+  label.onclick = () => (r.el.isConnected ? reveal(r.el) : r.el.click());
   c.append(label);
   if (remove) {
     const x = make('button', 'x', '×');

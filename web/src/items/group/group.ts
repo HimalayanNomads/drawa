@@ -28,7 +28,7 @@ import { changed, onChange, toWorld, viewCenter, world } from '../../canvas/core
 import { makeWindow, removeUndoably, titleOf, undoable, winTitle } from '../../canvas/core/window';
 import { forget, redraw } from '../../canvas/graph/graph';
 import { eraseStrokes } from '../../canvas/ink/inkactions';
-import { inkWith, strokeMover } from '../../canvas/ink/inksel';
+import { canvasStrokes, inkRoom, inkWith, strokeMover } from '../../canvas/ink/inksel';
 import { button, confirmBox, ICON, iconButton, make, notice, perFrame, uuid } from '../../lib/dom';
 import { each, persist } from '../../lib/store';
 import { groupInk, hideInk, inkIds, inkRects, setInkIds } from './groupink';
@@ -341,6 +341,15 @@ export function settleFrom(first: HTMLElement[]) {
     frames,
     first.map(g => g.dataset.id!),
     all.filter(g => g.dataset.locked).map(g => g.dataset.id!),
+    () => {
+      const own = new Set(all.flatMap(groupInk)); // a group's own drawings move with it
+      return inkRoom(
+        null,
+        undefined,
+        undefined,
+        canvasStrokes().filter(stroke => !own.has(stroke)),
+      );
+    },
   );
   if (!pushes.size) return;
   const found = byIds();
@@ -394,7 +403,9 @@ onChange(viewOnly => {
     .filter(g => onCanvas(g) && !g.classList.contains('min'))
     .map(g => {
       // pinned windows (sidebar, floating) count too: rect() gives their spot on the canvas, kept for their return
-      const ms = members(g, found).map(el => ({ el, r: onCanvas(el) ? liveRect(el) : rect(el) })); // a collapsed window: just its tab
+      const ms = members(g, found)
+        .filter(el => !el.dataset.hiddenIn) // put away with their card: the frame closes up round the rest
+        .map(el => ({ el, r: onCanvas(el) ? liveRect(el) : rect(el) })); // a collapsed window: just its tab
       const r = frameAround([...ms.map(m => m.r), ...inkRects(g)], PAD, tabH());
       return { g, r, pinned: ms.filter(m => !onCanvas(m.el)) };
     });
@@ -601,13 +612,21 @@ spawnIn((from, w, h) => {
   const r = item
     ? laneSlot(
         rect(from),
-        members(g)
-          .filter(m => m !== from)
-          .map(sizeOf),
+        [
+          ...members(g)
+            .filter(m => m !== from)
+            .map(sizeOf),
+          ...inkRoom(rect(from)),
+        ],
         w,
         h,
       )
-    : placeIn(members(g).map(sizeOf), from, inner(styleRect(g), PAD, tabH()), GAP);
+    : placeIn(
+        [...members(g).map(sizeOf), ...inkRoom(null, { ...from, w, h })],
+        from,
+        inner(styleRect(g), PAD, tabH()),
+        GAP,
+      );
   const x = Math.round(r.x),
     y = Math.round(r.y);
   if (pending) {

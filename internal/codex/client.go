@@ -288,7 +288,7 @@ func (s *server) threadConfig() map[string]any {
 	servers := map[string]any{}
 	if s.mcp != "" {
 		servers["canvas"] = map[string]any{"url": s.mcp, "default_tools_approval_mode": "prompt",
-			"tools": map[string]any{"canvas_list": map[string]any{"approval_mode": "approve"}, "canvas_read": map[string]any{"approval_mode": "approve"}}}
+			"tools": map[string]any{"canvas_list": map[string]any{"approval_mode": "approve"}, "canvas_read": map[string]any{"approval_mode": "approve"}, "canvas_look": map[string]any{"approval_mode": "approve"}}}
 	}
 	if s.share != "" { // a guest card: the host's tools, reading them never asking (as Claude's --allowedTools)
 		approve := map[string]any{}
@@ -323,7 +323,10 @@ func (s *server) ensureThread() (string, error) {
 		s.mu.Unlock()
 	}
 	approval, sandbox, _ := policy(mode)
-	params := map[string]any{"cwd": config.Root, "approvalPolicy": approval, "sandbox": sandbox, "config": s.threadConfig()}
+	// approvalsReviewer: some accounts default to auto_review, where Codex's own reviewer answers the asks Drawa
+	// shows you
+	params := map[string]any{"cwd": config.Root, "approvalPolicy": approval, "approvalsReviewer": "user", "sandbox": sandbox,
+		"config": s.threadConfig()}
 	if model != "" {
 		params["model"] = model
 	}

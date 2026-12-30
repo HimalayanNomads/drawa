@@ -2,17 +2,34 @@
 // (onOwned from the graph; not its own Files and commands windows) is listed here in the order made, with one of two
 // homes the user picks: the canvas (laid out beside the card, the default), or a tab inside the card (the card is one
 // more place a window docks to, as the sidebar is: it moves into the card's holder and back with its state intact).
-// Nothing moves in or out on its own. The card's tabs
-// (cardtabs.ts), the Windows & Agents pane, the tab's count and Tidy all read and act through here.
+// A new window starts in the home the card's Card Content setting names (cardcontent.ts); after that, nothing moves in
+// or out on its own. The card's tabs
+// (cardtabs.ts), the Sessions list, the tab's count and Tidy all read and act through here.
 import { defineAction, recordActions } from '../../lib/actions';
 import { make, perFrame, ping } from '../../lib/dom';
+import { only } from '../../lib/only';
 import { loading } from '../../lib/store';
 import { ItemActionType, type WindowsHomeMove } from '../../types/canvas';
-import { type AgentReport, AgentState } from '../../types/windows';
+import { type AgentReport, AgentState, CardContent } from '../../types/windows';
 import { onOwned, redraw } from '../graph/graph';
+import { cardContentOf } from './cardcontent';
 import { docked, floating, syncPin } from './dock';
 import { exitFull } from './fullview';
-import { bringToFront, bulking, byIds, holder, onCanvas, onGone, parked, place, placed, rect, unholder } from './items';
+import {
+  bringToFront,
+  bulking,
+  byIds,
+  holder,
+  onCanvas,
+  onGone,
+  parked,
+  place,
+  placed,
+  rect,
+  unhide,
+  unholder,
+} from './items';
+import { openInOwnTab } from './owntab';
 import { laneSlot } from './placegeom';
 import { anchor, centerOn } from './placement';
 import { changed, onChange, world } from './view';
@@ -93,11 +110,6 @@ export const windowsOf = (card: HTMLElement) => (records.get(card)?.windows ?? [
 export const tabsOf = (card: HTMLElement) => windowsOf(card).filter(inside);
 /** The window whose tab the card shows, if not the chat. */
 export const shownIn = (card: HTMLElement) => records.get(card)?.shown;
-/** The cards that have windows or agents, in the order they first did. */
-export const cardsWithWindows = () =>
-  [...records.values()]
-    .filter(record => record.card.isConnected && (windowsOf(record.card).length || agentsOf(record.card).length))
-    .map(record => record.card);
 /** Every card the controller knows (with windows or saved ones still to come), on the page. */
 export const knownCards = () => [...records.keys()].filter(card => card.isConnected);
 
@@ -132,7 +144,10 @@ function scrollsIn(list: HTMLElement[]) {
  *  makes. From the sidebar, the screen or full view, each comes straight in. Returns the ones that moved (not a
  *  card's, already inside or gone: left out). */
 function moveAllIn(list: HTMLElement[], show: (el: HTMLElement) => boolean = () => false) {
-  const movable = list.filter(el => recordOf.has(el) && !inside(el) && el.isConnected);
+  // (the one window a tab of its own shows stays put)
+  const movable = list.filter(
+    el => recordOf.has(el) && !inside(el) && el.isConnected && !(only && el.dataset.id === only),
+  );
   if (!movable.length) return movable;
   const scrolled = scrollsIn(movable);
   for (const el of movable) {
@@ -250,13 +265,26 @@ defineAction<WindowsHomeMove>(ItemActionType.PopOut, {
   invert: action => ({ ...action, type: ItemActionType.PullIn }),
 });
 
+/** Open what hides `el`, outermost first: the card it's put away with, that card's collapsed group. */
+function uncover(el: HTMLElement) {
+  const by = el.dataset.hiddenIn && byIds().get(el.dataset.hiddenIn);
+  if (by) {
+    uncover(by);
+    expand(by);
+  }
+  if (el.dataset.hiddenIn) unhide(el); // what hid it opened, or left, while it was off the page
+}
 /** Show a window wherever it lives: its tab selected inside its card (the card brought into view), else panned to on
  *  the canvas, or scrolled to in the sidebar; then flashed. */
 export function reveal(el: HTMLElement) {
+  // a tab showing one window: another one gets a tab too, when you asked for it (a click)
+  if (only && el.dataset.id !== only) return void (navigator.userActivation?.isActive && openInOwnTab(el));
+  uncover(el);
   expand(el);
   const card = inside(el) ? recordOf.get(el)!.card : undefined;
   if (card) {
     showTab(card, el);
+    uncover(card);
     expand(card);
   }
   const target = card ?? el;
@@ -265,6 +293,7 @@ export function reveal(el: HTMLElement) {
     centerOn(target);
   } else target.scrollIntoView({ block: 'nearest' }); // pinned to the sidebar, or floating: already on screen
   ping(el);
+  target.dispatchEvent(new Event('reveal')); // e.g. a session you've now looked at
   notify(); // (a parked window it brought back)
 }
 
@@ -294,6 +323,11 @@ onOwned((card, el) => {
   if (recordOf.has(el) || !listable(el)) return;
   if (claimSaved(card, el)) return;
   enlist(recordFor(card), el);
+  // Card Content Inline: a window made now starts as a tab inside its card, not recorded (it follows from the window
+  // being made, as a lane spot does). A restore keeps the homes saved, and a replayed transcript's windows (in bulk)
+  // stay where they always went: the setting is about what the agent makes from now on. It goes in behind the chat;
+  // a kind that waits on you selects its own tab (a plan: items/plan/plan.ts).
+  if (!loading() && !bulking() && cardContentOf(card) === CardContent.Inline) moveIn(el);
 });
 onGone(delist);
 // a window inside a card that left it some other way (deleted, pinned, full view) and a card that closed (its windows

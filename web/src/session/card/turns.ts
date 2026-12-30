@@ -131,6 +131,7 @@ const stepKey = (dir: 1 | -1) => (e: KeyboardEvent) => {
 command({
   label: 'Previous prompt in the session',
   group: 'Windows',
+  alone: true,
   keys: ['Alt+ArrowUp'],
   anywhere: true,
   when: allowed,
@@ -140,6 +141,7 @@ command({
 command({
   label: 'Next prompt in the session',
   group: 'Windows',
+  alone: true,
   keys: ['Alt+ArrowDown'],
   anywhere: true,
   when: allowed,

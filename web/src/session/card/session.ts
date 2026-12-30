@@ -2,24 +2,42 @@
 // or its agents work, like the terminal); output streams in continuously (stream.ts). Every tool call also lands on
 // the graph. This module owns the card itself: creating, focusing, closing, and its header / status.
 // Its types are types.ts, drawing it render.ts, how the canvas saves and references it saved.ts.
+import { swallowNext } from '../../canvas/core/drag';
 import { bringToFront, items, onCanvas, type Rect } from '../../canvas/core/items';
 import { W } from '../../canvas/core/placegeom';
-import { centerOn, spotAt, spotBeside } from '../../canvas/core/placement';
+import { BARS, centerOn, spotAt, spotBeside } from '../../canvas/core/placement';
 import { viewCenter } from '../../canvas/core/view';
-import { expand, makeWindow } from '../../canvas/core/window';
-import { moveAllOut } from '../../canvas/core/windows';
-import { dropSession, redraw } from '../../canvas/graph/graph';
+import { expand, makeWindow, RENAME_TIP, toggleCollapse } from '../../canvas/core/window';
+import { moveAllOut, reveal } from '../../canvas/core/windows';
+import { bringBack, dropSession, redraw } from '../../canvas/graph/graph';
 import { clearInk } from '../../canvas/ink/stroke';
 import { dropAgents } from '../../items/agent';
 import { dropPlans } from '../../items/plan/plan';
 import { lastAgent, type Model, modesOf, who } from '../../lib/agents';
 import { post } from '../../lib/api';
-import { confirmBox, copyButton, EDITABLE, ICON, iconButton, make, perFrame, ping, project, uuid } from '../../lib/dom';
+import {
+  confirmBox,
+  copyButton,
+  EDITABLE,
+  ICON,
+  iconButton,
+  make,
+  perFrame,
+  phone,
+  ping,
+  project,
+  toast,
+  uuid,
+} from '../../lib/dom';
+import { only } from '../../lib/only';
 import { onSendKey } from '../../lib/sendkey';
 import { save, saveSoon } from '../../lib/store';
 import { composer } from '../composer/composer';
+import { stopVoice } from '../composer/dictate';
 import { keepImages } from '../composer/drafts';
+import { tellOtherTab } from './alone';
 import { lastEffort, lastModel, seedInfo } from './gen';
+import { conversationGone } from './gone';
 import { loadSessions, rememberHandover } from './history';
 import { attach } from './live';
 import { lastMode } from './mode';
@@ -29,6 +47,7 @@ import { unwatchTurns, watchTurns } from './turns';
 import { windowCount } from './wincount';
 import './saved'; // the cards' saved-layout slices, and what makes them removable and referable
 import type { Session } from '../../types/session';
+import { lookedAt } from './notify';
 
 export const cards: Session[] = [];
 const headerActions: ((session: Session) => HTMLElement)[] = [];
@@ -93,7 +112,7 @@ function emptyState(S: Session) {
  *  (the card a reload makes when none was saved) takes the free spot without panning: the reload must leave the view
  *  where you saved it, or every reload of a canvas without a card would shift it and save the shift. */
 export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; here?: boolean } = {}) {
-  const r = opts.rect ?? (opts.here ? spotInView(W.L, 608) : spotBeside(null, W.L, 608)); // W.L: clamped to a phone's screen
+  const r = opts.rect ?? (opts.here ? spotInView(W.L, cardHeight()) : spotBeside(null, W.L, cardHeight())); // W.L: clamped to a phone's screen
   const close = iconButton(ICON.x, 'Close session', () => askClose(S), 'closebtn');
   // Claude Code's own resume list hides -p sessions, so this is how you open a card's session in a terminal
   const sidBtn = copyButton(() => S.sid ?? '', 'Copy session ID');
@@ -114,7 +133,7 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
     actions: [sidBtn, close],
   });
   head.prepend(make('span', 'dot'));
-  title.after(windowCount(card), make('span', 'm')); // its windows and agents, opening Windows & Agents
+  title.after(make('span', 'held'), windowCount(card), make('span', 'm')); // its windows and agents, opening the Sessions list
   const log = make('div', 'log');
   log.setAttribute('role', 'log'); // a screen reader reads out what's added; aria-busy (renderCard) holds a streaming reply until it's whole
   log.setAttribute('aria-label', 'Conversation');
@@ -165,7 +184,6 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
     mcpTotal: 0,
     mcpConnected: 0,
     cost: 0,
-    done: false,
     card,
     log,
     ta: null!,
@@ -205,8 +223,34 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
     renderCard(S);
     saveSoon();
   });
-  card.addEventListener('pointerdown', () => focus(S), true);
-  card.addEventListener('focusin', () => focus(S));
+  card.addEventListener('owntab', () => stopVoice(S));
+  const looked = () => {
+    focus(S);
+    look(S);
+  };
+  card.addEventListener('pointerdown', looked, true);
+  card.addEventListener('focusin', looked);
+  card.addEventListener('reveal', looked);
+  // put away, the whole chip brings it back (a drag's closing click is swallowed in canvas/core/drag.ts)
+  head.addEventListener('click', e => {
+    if (!card.classList.contains('min') || e.shiftKey || e.ctrlKey || e.metaKey || title.isContentEditable) return;
+    if ((e.target as Element).closest('button')) return;
+    swallowNext('dblclick', 400); // a double-click's second half would fold or rename it
+    toggleCollapse(card);
+  });
+  head.addEventListener('pointerenter', () => {
+    if (card.classList.contains('min')) title.title = 'Click to bring it back, with its windows';
+  });
+  card.addEventListener('collapse', e => {
+    if (e.target !== card) return; // a window inside it
+    // put away is dealt with, but undoing that hasn't looked at it
+    const min = (e as CustomEvent<boolean>).detail,
+      news = min ? undefined : S.foldedNews;
+    S.foldedNews = min ? S.news : undefined;
+    if (min || news) S.news = news;
+    if (!min) title.title = RENAME_TIP; // the pointer may still be on it, so no pointerenter to say so
+    renderCard(S);
+  });
   // a waiting permission prompt answers to Enter / Esc from the card, but never from a control of the card's own:
   // Enter on Stop or a dropdown must not allow a command, Esc in the message box only leaves it
   card.addEventListener(
@@ -235,7 +279,7 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
   focus(S);
   renderCard(S);
   if (!opts.rect) {
-    if (!opts.here) centerOn(card);
+    if (!opts.here || phone.matches) centerOn(card, !opts.here);
     S.ta.focus({ preventScroll: true });
   }
   return S;
@@ -248,9 +292,28 @@ export function cycleCards(step: 1 | -1) {
   const S = cards[(cards.indexOf(cur!) + step + cards.length) % cards.length] ?? cards[0];
   expand(S.card);
   focus(S);
+  look(S);
   if (onCanvas(S.card)) centerOn(S.card);
   else S.card.scrollIntoView({ block: 'nearest' }); // pinned to the sidebar
   ping(S.card);
+}
+
+/** Alt+J: the next session waiting on you, wherever it is (put away, in a collapsed group). */
+export function nextWaiting() {
+  const from = cards.indexOf(cur!) + 1,
+    S = [...cards.slice(from), ...cards.slice(0, from)].find(s => s.asks.size);
+  if (!S) return toast('No session needs you.');
+  (document.activeElement as HTMLElement | null)?.blur(); // else you'd still be typing in the one you left
+  reveal(S.card);
+}
+
+/** You've looked at this card: how its turn ended isn't news any more. */
+function look(S: Session) {
+  lookedAt(S);
+  S.foldedNews = undefined;
+  if (!S.news) return;
+  S.news = undefined;
+  renderCard(S);
 }
 
 /** Make a card the focused one (raised, marked, saved as the focus). */
@@ -287,11 +350,13 @@ export const nothingToWorkIn = () => !cards.length && !items('terminal').length;
 /** Close a card: stop its process, take its windows and ink with it, and refresh History (a new card if it was the
  *  last). */
 export function closeSession(S: Session) {
+  conversationGone(S);
   rememberHandover(S);
   post('close', { cid: S.cid }).catch(() => {});
   moveAllOut(S.card); // the windows inside it stay, on the canvas beside where it was
   S.images = [];
   keepImages(S); // its draft's pictures
+  bringBack(S.card); // what it made stays on the canvas
   dropSession(S);
   dropPlans(S);
   dropAgents(S);
@@ -301,20 +366,27 @@ export function closeSession(S: Session) {
   cards.splice(cards.indexOf(S), 1);
   attach(); // the page's stream stops reading it
   if (cur === S) cur = undefined;
-  if (nothingToWorkIn()) newSession();
+  tellOtherTab({ cid: S.cid, ended: 'closed' });
+  if (nothingToWorkIn() && !only) newSession();
   save();
   loadSessions();
 }
 
 /** /clear: a fresh conversation in this card. The CLI's own /clear does nothing in the mode the cards run it in,
- *  so the card's process is closed and its next message starts a new one; the old conversation stays in History. */
-export async function clearSession(S: Session) {
-  if (!canSendLocally(S)) return;
+ *  so the card's process is closed and its next message starts a new one; the old conversation stays in History.
+ *  `elsewhere`: it was cleared in the card's other tab (alone.ts), which has closed the process. */
+export async function clearSession(S: Session, elsewhere = false) {
+  if (!elsewhere && !canSendLocally(S)) return;
+  conversationGone(S);
   rememberHandover(S);
   S.stale = S.gen; // lines the old process still sends (a busy turn's tail, its exit) mustn't land in the cleared card
   S.log.replaceChildren(make('p', 'none', 'Clearing…')); // a send that's mid-way sees its bubble gone and stops (live.ts)
-  await post('close', { cid: S.cid }).catch(() => {});
+  if (!elsewhere) {
+    await post('close', { cid: S.cid }).catch(() => {});
+    tellOtherTab({ cid: S.cid, ended: 'cleared' });
+  }
   moveAllOut(S.card); // that conversation's windows stay, on the canvas
+  bringBack(S.card);
   dropSession(S); // its Files and commands windows belonged to that conversation
   dropPlans(S);
   dropAgents(S);
@@ -323,7 +395,7 @@ export async function clearSession(S: Session) {
     sid: null,
     title: 'New session',
     cost: 0,
-    done: false,
+    news: undefined,
     pending: 0,
     bg: 0,
     blocks: {},
@@ -344,6 +416,9 @@ export async function clearSession(S: Session) {
 }
 
 onSendKey(() => cards.forEach(renderCard)); // the placeholder names the send key
+
+/** A new card's height: on a phone, what fits between its toolbars. */
+const cardHeight = () => (phone.matches ? Math.max(300, Math.min(608, innerHeight - 2 * BARS)) : 608);
 
 /** The free spot nearest the middle of the view, without moving the view. */
 function spotInView(width: number, height: number) {

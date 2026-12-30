@@ -2,7 +2,7 @@
 // request's merge or mark ready) and the ⋯ menu in the header (check out, open on GitHub, copy the link, close...).
 
 import { type MenuItem, menuSection, openMenu } from '../../canvas/core/menu';
-import { button, confirmBox, ICON, make, toast } from '../../lib/dom';
+import { button, confirmBox, copyText, ICON, make, toast } from '../../lib/dom';
 import { MergeMethod, StateAction } from '../../types/github';
 import { ghPost, type Pr, publish, REVIEW, sendLabel, sendToClaude, tallyChecks, type What } from './gh';
 import { isHttps, showView } from './github';
@@ -171,10 +171,7 @@ export function prMore(pr: Pr, redraw: () => void) {
 
 /** Copy an address. */
 function copyLink(url: string) {
-  navigator.clipboard?.writeText(url).then(
-    () => toast('Link copied.'),
-    () => toast('Copy failed (the browser blocked the clipboard).'),
-  ) ?? toast('Copy failed (the browser blocked the clipboard).');
+  copyText(url).then(ok => toast(ok ? 'Link copied.' : 'Copy failed (the browser blocked the clipboard).'));
 }
 
 /** Check out, then `redraw` the pull request: HEAD is now its newest commit, so its files open from disk. */

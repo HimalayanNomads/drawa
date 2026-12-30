@@ -76,9 +76,9 @@ func shareRoute(url.Values) (any, int, error) {
 	return out, 200, nil
 }
 
-// shareOp is POST /api/share. Only from this machine under --net: it hands out project access.
+// shareOp is POST /api/share. Only from this machine, never another device's browser (--tailscale, --net): it hands out project access.
 func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
-	if config.Net && !loopback(r) {
+	if !loopback(r) {
 		sendJSON(w, map[string]any{"error": "multiplayer is driven only from the machine running drawa"}, 403)
 		return
 	}

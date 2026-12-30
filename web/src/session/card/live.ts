@@ -1,25 +1,30 @@
 // biome-ignore-all assist/source/organizeImports: import order here is evaluation order, which sets registration order (see CLAUDE.md)
 // The live connection to a card's Claude process: send messages, and read its output stream (re-attaching
 // after network drops or a reload) until the process exits.
+import { markSent } from '../../lib/sent';
 import { make, uuid, iconButton, ICON, toast, button } from '../../lib/dom';
 import { post } from '../../lib/api';
 import { requestEnded } from '../../canvas/graph/graph';
 import { toContent, type Ref } from '../../canvas/core/refs';
 import { cards } from './session';
-import { appendToLog, renderCard } from './render';
+import { appendToLog, atWork, renderCard, seenBefore } from './render';
 import { promptBubble, bubbleText } from './turns';
-import { type Session, SessionStopReason } from '../../types/session';
+import { type Session, SessionStopReason, TurnEnd } from '../../types/session';
 import { refChip, putBack } from '../composer/composer';
 import { handleMessage, type Msg } from '../stream/stream';
 import { thumbnail, imageBlock, type Pasted } from '../composer/images';
-import { askPermission, notify } from './notify';
+import { askPermission, notify, watching } from './notify';
 import { canvasCall } from '../../canvas/core/tools';
 import { restoreShell, takeShell } from '../composer/shell';
 import { agentsStopped } from '../../items/agent';
+import { resultState } from '../../items/agentstate';
+import { AgentState } from '../../types/windows';
 import { expireAsks } from '../stream/asks';
 import { reload } from './history';
 import { canUnsend, who } from '../../lib/agents';
+import { rewindButton } from './rewind';
 import { onOwner, ownsServer } from '../../lib/tabs';
+import { only } from '../../lib/only';
 import { addHandoverContext, canSendWithFallback, handoverAfterLimit } from './handover';
 import { save } from '../../lib/store';
 import { canSendLocally } from './remote';
@@ -56,6 +61,7 @@ export async function send(
   const bubble = appendToLog(S, promptBubble(prompt, 'queued')),
     id = uuid();
   bubble.dataset.uuid = id; // Claude's echo carries it too (shown() goes by it)
+  markSent(id); // its reply is read aloud on this device only
   if (refs.length || images.length) {
     const row = make('div', 'refs sent');
     row.append(...images.map(img => thumbnail(img)), ...refs.map(r => refChip(r)));
@@ -67,7 +73,7 @@ export async function send(
   S.queued.push(bubble);
   if (!content) unsent.set(bubble, { prompt, refs, images });
   if (S.title === 'New session') S.title = prompt.slice(0, 48);
-  S.done = false;
+  S.news = undefined;
   const waits = S.pending > 0; // behind a running turn; otherwise Claude starts on it at once, with nothing to take back
   S.pending++;
   renderCard(S);
@@ -110,6 +116,7 @@ export async function send(
     delete bubble.dataset.state;
     attach(S);
     if (waits && canUnsend(S.backend)) takeBackButtons(S, bubble);
+    rewindButton(S, bubble);
     return true;
   } catch (e) {
     if (!prepared && bubble.isConnected) restoreShell(S, shell);
@@ -272,6 +279,7 @@ async function readStream(ctrl: AbortController) {
   let res: Response;
   try {
     const more = parts.map(part => part.query()).filter(Boolean);
+    if (only) more.push('only=1'); // no canvas here: tool calls that draw on it go to the canvas tab
     res = await fetch(`/api/events?page=${page}&c=${c}${more.map(query => `&${query}`).join('')}`, {
       signal: ctrl.signal,
     });
@@ -328,6 +336,21 @@ async function readStream(ctrl: AbortController) {
   }
 }
 
+/** Working when the layout was saved, and not any more: its turn ended while the page was closed, and its result line
+ *  isn't coming. The last thing in the transcript says how: a reply, your stop, or else an error or a step cut off. */
+// needs both the saved state and what the stream says, which come in either order: called after each
+export function endedWhileClosed(S: Session) {
+  if (!atWork(S.savedState) || S.pending || S.bg || S.asks.size) return;
+  S.savedState = undefined;
+  delete S.card.dataset.at; // when it ended isn't known
+  const last = S.log.lastElementChild,
+    how = last?.matches('.note.stopped') // (the CLI's marker for that, as stream.ts shows it)
+      ? AgentState.Stopped
+      : resultState(!last?.matches('.md'), last?.textContent ?? '');
+  if (how !== AgentState.Stopped && !watching(S)) S.news ??= how === AgentState.Done ? TurnEnd.Done : TurnEnd.Failed;
+  renderCard(S);
+}
+
 /** One line of a card's output. `m` is undefined for a line that isn't valid JSON: it still counts. */
 function line(S: Session, m: Msg | undefined, raw: string) {
   if (m?.type === 'absent') {
@@ -336,6 +359,7 @@ function line(S: Session, m: Msg | undefined, raw: string) {
     if (S.gen && !S.gone) ended(S, 'the server restarted');
     S.gone = true;
     agentsStopped(S);
+    endedWhileClosed(S);
     return;
   }
   if (m?.type === '_gap') {
@@ -372,6 +396,7 @@ function line(S: Session, m: Msg | undefined, raw: string) {
     if (!S.queued.length && m.queued?.length) requeue(S, m.queued);
     S.picked = !!m.picked;
     S.pending = Math.max(S.pending, S.queued.length + (m.busy && m.picked ? 1 : 0), m.busy ? 1 : 0);
+    if (m.from >= m.end) endedWhileClosed(S); // else its result is among the lines to come
     renderCard(S);
     return;
   }
@@ -397,13 +422,19 @@ function line(S: Session, m: Msg | undefined, raw: string) {
     handleMessage(S, m);
     if (m.type === 'result' && !m.parent_tool_use_id) {
       if (attempt) routedPrompts.delete(S);
-      if (m.usage_limit === true && S.fallback) void quotaReached(S, m.resets_at, attempt);
-      else if (m.usage_limit === true) atLimit(S, m.resets_at, false);
+      if (m.usage_limit === true && S.fallback) {
+        if (only) appendToLog(S, make('p', 'note', MOVED_ON));
+        else void quotaReached(S, m.resets_at, attempt);
+      } else if (m.usage_limit === true) atLimit(S, m.resets_at, false);
     }
   } catch (x) {
     console.error(x, raw);
   }
 }
+
+/** The canvas tab hands a session over at its usage limit (and saves that): two tabs doing it would do it twice. */
+const MOVED_ON =
+  'Usage limit reached. The canvas tab moves this session to its next agent: reload this tab to follow it.';
 
 function usedTool(message: Msg) {
   return (
@@ -431,7 +462,8 @@ async function quotaReached(S: Session, resetsAt: unknown, attempt?: RoutedPromp
   if (!S.card.isConnected || S.stale || S.gen !== interruptedGeneration) return;
   const switched = handoverAfterLimit(S, resetsAt, !attempt?.retried, !!attempt);
   atLimit(S, resetsAt, switched);
-  const done = () => S.pending || notify(S, SessionStopReason.Done);
+  // (switched: the card is another agent's now, which didn't fail)
+  const done = () => S.pending || notify(S, switched ? SessionStopReason.Done : SessionStopReason.Failed);
   if (!attempt) return done();
   if (switched && !attempt.ranTools && attempt.bubble.isConnected) {
     const source = S.segments?.at(-1);
@@ -467,7 +499,12 @@ async function quotaReached(S: Session, resetsAt: unknown, attempt?: RoutedPromp
 /** The card's process is gone: nothing it was doing will finish, and nothing it asked can be answered. Messages it
  *  never read go back in the box, to send again. */
 function ended(S: Session, why: string) {
-  if (S.pending > S.queued.length)
+  if (S.pending > S.queued.length) {
+    // (not one you were stopping: some agents' processes go instead of answering that)
+    if (!seenBefore(S) && !S.stopBtn.dataset.state) {
+      if (!watching(S)) S.news = TurnEnd.Failed;
+      notify(S, SessionStopReason.Failed);
+    }
     appendToLog(
       S,
       make(
@@ -476,6 +513,7 @@ function ended(S: Session, why: string) {
         `Interrupted: ${who(S.backend)} stopped before finishing${why ? ` (${why})` : ''}. Send a message to carry on.`,
       ),
     );
+  }
   let back = 0;
   for (const b of S.queued.splice(0)) {
     b.classList.replace('queued', 'failed');

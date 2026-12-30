@@ -3,6 +3,7 @@
 
 import { asOneUndoStep } from '../../lib/actions';
 import { EDITABLE, make, perFrame } from '../../lib/dom';
+import { only } from '../../lib/only';
 import { positionAndSizeStyles, recordItemMoves, recordItemResize } from './itemactions';
 import { bringToFront, onCanvas, place, rect } from './items';
 import { snap } from './placegeom';
@@ -141,6 +142,7 @@ export function draggable(
       if (moved) {
         changed();
         el.dispatchEvent(new CustomEvent('moved', { bubbles: true }));
+        swallowNext('click', 0); // its closing click isn't one on the tab (a put-away session's opens it)
       } // e.g. taken out of a gathered pile
       else if (ev.type === 'pointerup') onClick?.(); // a cancelled touch isn't a click
     };
@@ -233,6 +235,7 @@ export function dragOut(
   create: (x: number, y: number) => HTMLElement,
   grab = { x: 60, y: 17 },
 ) {
+  if (only) return; // nothing to drag it onto
   let node: HTMLElement | undefined;
   track(
     handle,

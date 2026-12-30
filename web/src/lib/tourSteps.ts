@@ -57,8 +57,8 @@ export const TOUR_STEPS: TourStep[] = [
   },
   {
     targets: ['#btn-windows'],
-    title: 'Windows & Agents',
-    text: "Every card's windows and sub-agents in one list. Pick one to jump to it.",
+    title: 'Sessions',
+    text: 'Every session in one list, the ones that need you first. Jump to one, or put it away with its windows.',
   },
   {
     targets: ['#nav'],

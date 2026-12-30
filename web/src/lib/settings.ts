@@ -33,6 +33,12 @@ function showTab(tab: HTMLElement, focus = false) {
   localStorage.setItem(TAB_KEY, tab.id);
   if (focus) tab.focus();
 }
+/** Open Settings at one of its tabs, by the name in its id (`set-tab-voice`: "voice"). */
+export function openSettings(name: string) {
+  const tab = tabs.find(each => each.id === `set-tab-${name}`);
+  if (tab) showTab(tab);
+  setSettingsOpen(true);
+}
 for (const tab of tabs) {
   tab.onclick = () => showTab(tab);
   // arrows step through the tabs and wrap, Home/End jump (the tablist pattern)
@@ -46,10 +52,7 @@ for (const tab of tabs) {
   command({
     label: `Settings: ${tab.textContent}`,
     group: 'Canvas',
-    run: () => {
-      showTab(tab);
-      setSettingsOpen(true);
-    },
+    run: () => openSettings(tab.id.replace('set-tab-', '')),
   });
 }
 showTab(tabs.find(tab => tab.id === localStorage.getItem(TAB_KEY)) ?? tabs[0]);
@@ -60,6 +63,7 @@ addEventListener('pointerdown', e => {
 command({
   label: 'Close Settings',
   group: 'Canvas',
+  alone: true,
   keys: ['Escape'],
   when: () => !panel.hidden,
   key: () => {

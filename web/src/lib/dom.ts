@@ -26,6 +26,8 @@ export const ICON = {
   plus: icon('<path d="M12 4.75v14.5M4.75 12h14.5"/>'),
   up: icon('<path d="M12 19.5V5M6 11l6-6 6 6"/>'),
   stop: icon('<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/>'),
+  mic: icon('<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/>'), // voice typing
+  voice: icon('<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>'), // voice mode: talk, hear the reply
   expand: icon('<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>'),
   pencil: icon(
     '<path d="M4.5 19.5L6.27 14.19L16.16 4.3A2.5 2.5 0 0 1 19.7 7.84L9.81 17.73Z"/><path d="M6.27 14.19L9.81 17.73M13.34 7.12L16.88 10.66"/>',
@@ -43,9 +45,16 @@ export const ICON = {
   full: icon(
     '<path d="M4 9V7a3 3 0 0 1 3-3h2M15 4h2a3 3 0 0 1 3 3v2M20 15v2a3 3 0 0 1-3 3h-2M9 20H7a3 3 0 0 1-3-3v-2"/>',
   ),
+  ownTab: icon(
+    '<path d="M14 4h6v6M20 4l-8.5 8.5"/><path d="M18.5 14v3a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8.5a3 3 0 0 1 3-3h3"/>',
+  ), // out of the frame: a browser tab of its own
   collapse: icon('<path d="M6 12h12"/>'),
   reload: icon('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M18.25 3.5v4h-4"/>'),
+  undo: icon('<path d="M9 14.5L4.5 10 9 5.5"/><path d="M4.5 10H15a4.5 4.5 0 0 1 0 9h-3"/>'), // takes back what a turn changed
   open: icon('<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>'),
+  more: icon('<path d="M6 12h.01M12 12h.01M18 12h.01"/>'),
+  /** A window's menu, and a phone's session settings. */
+  windowMenu: icon('<path d="M12 6h.01M12 12h.01M12 18h.01"/>'),
   file: icon(
     '<path d="M13.5 3.5H8a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V9Z"/><path d="M13.5 3.5V7.5A1.5 1.5 0 0 0 15 9h4"/><path d="M8.5 13h7M8.5 16.5h4"/>',
   ), // open a file in its window
@@ -64,9 +73,13 @@ export const LUCIDE = {
     '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M3.5 9.25h17M3.5 14.75h17M9.25 3.5v17M14.75 3.5v17"/>',
   ),
   canvasPlain: icon('<rect x="3.5" y="3.5" width="17" height="17" rx="3"/>'),
+  archive: icon(
+    '<rect x="3.5" y="4.5" width="17" height="5" rx="1.75"/><path d="M5 9.5V17a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V9.5"/><path d="M10 13.5h4"/>',
+  ), // a box with a lid: put a session away
+  back: icon('<path d="M8.5 5L4 9.5 8.5 14"/><path d="M4 9.5h10a5.5 5.5 0 0 1 0 11h-3"/>'),
   windows: icon(
     '<path d="M8.5 6.5a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3"/><rect x="3.5" y="10" width="10.5" height="10.5" rx="3"/>',
-  ), // two windows; the toolbar's Windows & Agents adds the agent's eyes
+  ), // two windows; the toolbar's Sessions button adds the agent's eyes
   users: icon(
     '<circle cx="9" cy="8.5" r="3.25"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0"/><path d="M15.25 5.5a3.25 3.25 0 0 1 0 6"/><path d="M17.5 14.25a5.5 5.5 0 0 1 3 5.25"/>',
   ), // two people: Multiplayer
@@ -211,7 +224,6 @@ export function copyButton(text: () => string, label = 'Copy') {
       b.dataset.tip = label;
     }, 1600);
   };
-  // no clipboard outside secure pages (plain http on a LAN address): say so instead of doing nothing
   const b = iconButton(
     ICON.copy,
     label,
@@ -219,15 +231,37 @@ export function copyButton(text: () => string, label = 'Copy') {
       const t = text();
       // nothing yet (no result, an image or binary file): keep the user's clipboard rather than empty it
       if (!t) return flash(false, 'Nothing to copy yet');
-      if (!navigator.clipboard?.writeText) return flash(false);
-      navigator.clipboard.writeText(t).then(
-        () => flash(true),
-        () => flash(false),
-      );
+      copyText(t).then(flash);
     },
     'copybtn',
   );
   return b;
+}
+
+/** Put text on the system clipboard; resolves whether it landed. Pages outside a secure context (`--net`'s plain
+ *  http on a LAN address) have no `navigator.clipboard`, so there it goes through a hidden textarea and the older
+ *  copy command, which browsers still allow right after a click or key. */
+export async function copyText(text: string) {
+  if (window.isSecureContext && navigator.clipboard?.writeText)
+    return navigator.clipboard.writeText(text).then(
+      () => true,
+      () => false,
+    );
+  const focused = document.activeElement as HTMLElement | null,
+    area = document.body.appendChild(make('textarea'));
+  area.value = text;
+  area.readOnly = true; // phones don't flash the keyboard for it
+  area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
+  area.select();
+  let copied = false;
+  try {
+    copied = document.execCommand('copy');
+  } catch {
+    /* refused: copied stays false */
+  }
+  area.remove();
+  focused?.focus({ preventScroll: true }); // a terminal keeps its keyboard
+  return copied;
 }
 
 /** A text button (.btn), optionally with a modifier class like primary. */
@@ -304,6 +338,8 @@ export const ping = (el: HTMLElement) => {
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 /** Has the user asked for less motion? (For script-driven motion like smooth scrolling; CSS has its own fallback.) */
 export const reducedMotion = () => still.matches;
+/** A phone's screen: the width the stylesheets' phone rules go by. */
+export const phone = matchMedia('(max-width:480px)');
 const SPIN_TURN_MS = 800; // one turn of a refresh icon: the least it spins, so a quick reload still shows it happened
 const spins = new WeakMap<HTMLElement, { running: number; turn?: Animation }>();
 /** A refresh button's icon spins while `work` runs (and while any other work it started is still going), ending on a

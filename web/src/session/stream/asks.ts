@@ -1,6 +1,7 @@
 // Claude asking you: tool permission prompts and AskUserQuestion forms, answered right in the card.
 // (Plan approval goes through the same request, but plan.ts shows it as a document on the canvas.)
 
+import { erasePreview } from '../../canvas/core/drawtools';
 import { allowed } from '../../canvas/graph/graph';
 import { plansExpired, planWithdrawn, reviewPlan } from '../../items/plan/plan';
 import { who } from '../../lib/agents';
@@ -12,12 +13,15 @@ import { notify } from '../card/notify';
 import { appendToLog, renderCard } from '../card/render';
 import { type Msg, toolArg } from './stream';
 
+const askedFor = new Map<string, string>(); // a tool call -> the ask that's open about it
+
 /** Claude wants to use a tool that needs your OK (or presents a plan, see plan.ts). */
 export function approval(S: Session, m: Msg) {
   const r = m.request,
     id: string = m.request_id;
   if (S.asks.has(id)) return; // already shown (re-sent on re-attach)
   S.asks.add(id);
+  if (r.tool_use_id) askedFor.set(r.tool_use_id, id);
   if (r.tool_name === 'ExitPlanMode') {
     if (!reviewPlan(S, id, r.tool_use_id, r.input?.plan)) S.asks.delete(id);
     else notify(S, SessionStopReason.Plan);
@@ -36,12 +40,15 @@ export function approval(S: Session, m: Msg) {
   box.dataset.rid = id;
   top.append(make('span', 'need', 'Approval needed'), make('b', '', tool));
   box.append(top, make('code', '', what || tool));
+  // erasing what others drew: what would really go, not what the agent says
+  const erasing = r.tool_name === 'mcp__canvas__canvas_erase_others' ? erasePreview(input) : null;
   const caption =
-    r.description && r.description !== what
+    erasing?.text ??
+    (r.description && r.description !== what
       ? r.description
       : r.decision_reason !== 'This command requires approval'
         ? r.decision_reason
-        : '';
+        : '');
   if (caption) box.append(make('p', '', caption));
   // file changes: show exactly what would change before you allow it
   const diff =
@@ -82,7 +89,9 @@ export function approval(S: Session, m: Msg) {
   /** Add a button to the prompt's row. */
   const btn = (label: string, cls: string, fn: () => void) => row.appendChild(button(label, cls, fn));
   btn('Deny', '', () => answer(false)).title = 'Deny (Esc)';
-  if (r.permission_suggestions?.length)
+  if (erasing?.show) btn('Show', '', erasing.show).title = 'Show them on the canvas';
+  if (r.permission_suggestions?.length && !erasing)
+    // each such erase is asked about
     btn('Always allow', '', () => answer(true, true)).title = 'Allow, and don\u2019t ask again for this';
   const allow = btn('Allow', 'primary', () => answer(true));
   allow.title = 'Allow (Enter)';
@@ -249,6 +258,16 @@ export function expireAsks(S: Session) {
   for (const box of S.log.querySelectorAll<HTMLElement>('.ask:not(.done)'))
     closeAsk(S, box, `Expired: ${who(S.backend)} stopped before this was answered`);
   plansExpired(S);
+}
+
+/** A tool call got its result, so nobody needs to answer about it: an ask still open here was answered in another tab
+ *  or on another device. */
+export function askSettled(S: Session, call: string) {
+  const id = askedFor.get(call);
+  if (!id || !askedFor.delete(call) || !S.asks.delete(id)) return;
+  const box = S.log.querySelector<HTMLElement>(`.ask[data-rid="${CSS.escape(id)}"]:not(.done)`);
+  if (box) closeAsk(S, box, 'Answered in another tab'); // (a plan's window says it: planResult)
+  renderCard(S);
 }
 
 /** The agent took back one ask (control_cancel_request): it went ahead without an answer, e.g. its turn was stopped. */

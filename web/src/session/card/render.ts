@@ -1,11 +1,22 @@
 // Drawing a card from its state: the header (title, model, context use), status classes and the
 // message box's placeholder; and appending to its log, staying pinned to the bottom while you read there.
+import { notify } from '../../canvas/core/windows';
 import './session'; // entering here still loads the card module first, so sub-agent windows (items/agent.ts) register before cards, as they always have
 import { copySidTip, installed, title, who } from '../../lib/agents';
+import { make, phone } from '../../lib/dom';
 import { sendCombo } from '../../lib/sendkey';
+import { saveSoon } from '../../lib/store';
 import type { Session } from '../../types/session';
+import { VoiceState } from '../../types/voice';
 import { refreshFallbackPicker, refreshProviderPicker } from './backendpicker';
-import { modelName, renderInfo } from './gen';
+import { contextUsed, modelName, renderInfo } from './gen';
+
+export const atWork = (state?: string) => state === 'busy' || state === 'asking';
+/** Is this line one a reload reads again (no transcript yet, so from the process's first line), of a session saved at
+ *  rest? Its turns had ended by then: the saved state and its time stand. */
+// `n` already counts the line being handled, so the last buffered one is n === backlog
+export const seenBefore = (S: Session) =>
+  S.backlog !== undefined && S.n <= S.backlog && !!S.savedState && !atWork(S.savedState);
 
 /** Header, status classes and composer placeholder from the session's current state. */
 export function renderCard(S: Session) {
@@ -13,18 +24,37 @@ export function renderCard(S: Session) {
   refreshProviderPicker(S);
   refreshFallbackPicker(S);
   const busy = S.pending > 0 || S.bg > 0;
-  S.card.dataset.state = S.asks.size ? 'asking' : busy ? 'busy' : S.done ? 'done' : 'idle';
+  const state = S.asks.size ? 'asking' : busy ? 'busy' : (S.news ?? 'idle');
+  const was = S.card.dataset.state;
+  if (was !== state) {
+    S.card.dataset.state = state;
+    // since when, for the Sessions pane: not for a look at a finished one, nor for output from before the page attached
+    if ((atWork(state) || (atWork(was) && !seenBefore(S))) && S.n >= (S.backlog ?? -1)) {
+      const back = atWork(state) && atWork(S.savedState); // after a reload, still at it
+      if (!back || !S.card.dataset.at) S.card.dataset.at = String(Date.now());
+      if (!back || state === S.savedState) S.savedState = undefined;
+    }
+    saveSoon();
+    notify(); // the Sessions pane sorts by it
+  }
   const t = S.card.querySelector<HTMLElement>('.t')!;
   if (!t.isContentEditable) t.textContent = S.title; // being renamed: a busy card re-renders often, don't wipe what you type
   const m = S.card.querySelector<HTMLElement>('.win-h .m')!;
   // the model is in the picker under the message box; the tab names only the agent, once there's a choice
   m.textContent = installed().length > 1 ? title(S.backend) : '';
   const ctx = S.card.querySelector<HTMLElement>('.status .ctx')!,
-    pct = S.ctx.max ? Math.min(100, Math.round((S.ctx.used / S.ctx.max) * 100)) : 0;
+    pct = contextUsed(S);
   ctx.hidden = !S.ctx.used;
   ctx.style.setProperty('--p', `${pct}%`);
   ctx.dataset.level = pct >= 80 ? 'high' : pct >= 60 ? 'mid' : '';
-  ctx.textContent = `${pct}% context`; // named: beside it, the usage rings show percentages too
+  // named: beside it, the usage rings show percentages too (a phone's sheet names it, and says what a tap does instead)
+  ctx.replaceChildren(
+    `${pct}%`,
+    make('span', 'unit', ' context'),
+    make('span', 'gloss', { high: ' nearly full', mid: ' filling up' }[ctx.dataset.level] ?? ''),
+    make('span', 'act', 'Compact'),
+  );
+  ctx.setAttribute('aria-label', `Context ${pct}% used, Compact`);
   // The CLI reports an API-equivalent estimate even on a subscription, where it isn't billed: hover only, on the
   // meter because it's always shown (the tab's agent name is empty with one agent installed)
   const cost = !S.cost
@@ -52,12 +82,29 @@ export function renderCard(S: Session) {
     : S.pending
       ? `Stop what ${who(S.backend)} is doing`
       : 'Stop its background agents';
-  S.ta.placeholder =
-    busy && S.fallback
+  const voice = voiceHint(S);
+  S.ta.placeholder = voice
+    ? voice
+    : busy && S.fallback
       ? `${who(S.backend)} is working. You can prepare the next prompt.`
       : busy
-        ? `${who(S.backend)} is working. Type to queue a message.`
-        : `Message ${who(S.backend)}: / commands, @ files, ! shell · ${sendCombo()} sends`;
+        ? phone.matches
+          ? 'Type to queue a message'
+          : `${who(S.backend)} is working. Type to queue a message.`
+        : phone.matches
+          ? `Message ${who(S.backend)}` // the rest would be cut off
+          : `Message ${who(S.backend)}: / commands, @ files, ! shell · ${sendCombo()} sends`;
+}
+
+/** What the message box says while its voice is on (session/composer/dictate.ts sets `data-voice`). */
+function voiceHint(S: Session) {
+  const state = S.ta.form?.dataset.voice as VoiceState | undefined;
+  if (state === VoiceState.Downloading) return 'Downloading speech\u2026';
+  if (state === VoiceState.Listening) return 'Listening\u2026';
+  if (state === VoiceState.Transcribing) return 'Turning what you said into text\u2026';
+  if (state === VoiceState.Speaking) return 'Reading the reply aloud';
+  if (state === VoiceState.Waiting) return `${who(S.backend)} is working. Voice mode reads its reply aloud.`;
+  return '';
 }
 
 /* ---------- appending to the log ---------- */

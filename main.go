@@ -2,8 +2,12 @@
 //
 //	drawa [--net] [project-folder]   (default: the current folder, like `code .`); opens http://127.0.0.1:8765
 //	drawa [--net] <github-url>       clones into the cache and opens it
+//	drawa --tailscale [folder]       also opens on your Tailscale network, at an https address (internal/tailnet)
 //	drawa --clean [github-url]       removes cached clones with no unsaved work
 //	drawa --update                   installs the latest release over this binary
+//	drawa --voices-install [--typing] [--tiny]   installs local voices: Piper (Linux) or Kokoro (Mac) for spoken
+//	                                 replies, whisper.cpp for voice typing (internal/voice); --voices shows what's
+//	                                 installed, --voices-remove deletes it
 //	drawa --version
 //
 // --net also listens on the machine's network address, so another device on the same network can open it;
@@ -41,9 +45,11 @@ import (
 	"drawa/internal/qr"
 	"drawa/internal/remote"
 	"drawa/internal/server"
+	"drawa/internal/tailnet"
 	"drawa/internal/term"
 	"drawa/internal/update"
 	"drawa/internal/uploads"
+	"drawa/internal/voice"
 	"drawa/internal/webassets"
 )
 
@@ -241,6 +247,8 @@ func restartOnChange() {
 		server.StopSharing()
 		live.KillAll() // exec would orphan them; the page resumes each session on its next message
 		term.CloseAll()
+		voice.StopPiper() // the kept Piper process, which nothing would stop after a restart
+		tailnet.Stop()    // it would end by itself, but maybe after the new process looks whether the port is free
 		exe, err := filepath.Abs(binPath)
 		if err != nil {
 			continue
@@ -294,6 +302,22 @@ func portTaken(err error, url, root string) (msg string, same bool) {
 	return fmt.Sprintf("Port %d is taken by drawa for another project (%s). Open this one on another port, e.g.:\n\n  %s\n\nEach port keeps its own canvas in the browser, so use the same port for this project next time.", config.Port, info.Root, again), false
 }
 
+// shareOnTailnet serves the page on your Tailscale network, through a loopback port of its own: what comes in there is
+// always another device's (server.TailnetHandler).
+func shareOnTailnet() (name string, err error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	if name, err = tailnet.Share(config.Port, ln.Addr().(*net.TCPAddr).Port); err != nil {
+		ln.Close()
+		return "", err
+	}
+	config.AllowName(name)
+	go http.Serve(ln, server.TailnetHandler())
+	return name, nil
+}
+
 func main() {
 	headless := slices.Contains(os.Args[1:], "--headless")
 	if slices.Contains(os.Args[1:], "--version") {
@@ -309,6 +333,14 @@ func main() {
 	}
 	if slices.Contains(os.Args[1:], "--clean") { // before preflight: cleaning doesn't need claude
 		if err := remote.Clean(firstArg()); err != nil { // `drawa <url> --clean` cleans only <url>
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		return
+	}
+	// before preflight: installing voices doesn't need claude
+	if handled, err := voice.CLI(os.Args[1:], os.Stdout); handled {
+		if err != nil {
 			fmt.Println(err)
 			os.Exit(1)
 		}
@@ -359,6 +391,7 @@ func main() {
 		server.StopSharing()
 		live.KillAll()
 		term.CloseAll()
+		voice.StopPiper() // the kept Piper process, which nothing would stop after a restart
 		os.Exit(130)
 	}()
 	go live.Reap()
@@ -386,12 +419,26 @@ func main() {
 	}
 	fmt.Printf("Opening drawa UI for %s\n\n", config.Root)
 	fmt.Printf("  - Local:   %s\n", url)
+	shared := false
+	share := func(name, address string) { // a link for another device, and its QR code
+		shared = true
+		link := address + "/?token=" + config.NetToken
+		fmt.Printf("  - %s %s\n\n%s", name, link, qr.Terminal(link))
+	}
+	if config.Tailscale {
+		if name, err := shareOnTailnet(); err != nil {
+			fmt.Printf("  - Tailscale: not shared. %v\n", err) // still useful here, and a restart mustn't take it down
+		} else {
+			share("Tailscale:", fmt.Sprintf("https://%s:%d", name, config.Port))
+		}
+	}
 	if config.Net {
 		for _, ip := range config.LocalIPs() {
-			link := fmt.Sprintf("http://%s:%d/?token=%s", ip, config.Port, config.NetToken)
-			fmt.Printf("  - Network: %s\n\n%s", link, qr.Terminal(link))
+			share("Network:", fmt.Sprintf("http://%s:%d", ip, config.Port))
 		}
-		fmt.Println("\nThat Network link's token lasts until you stop drawa (restarts after code changes keep it), and a browser that opens the link keeps it in a cookie. Anyone who has it can run commands as you, so don't share it beyond people you trust on this network.")
+	}
+	if shared {
+		fmt.Println("\nThat link's token lasts until you stop drawa (restarts after code changes keep it), and a browser that opens the link keeps it in a cookie. Anyone who has it can run commands as you, so don't share it beyond people you trust.")
 	} else {
 		fmt.Println()
 	}

@@ -46,8 +46,13 @@
 <div id="bar-end" class="float island" role="toolbar" aria-label="Find, Git and windows">
   <button id="btn-find" class="btn" title="Find a window (Ctrl+K)" aria-label="Find a window"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.25"/><path d="M15.25 15.25L20 20"/></svg></button>
   <button id="btn-git" data-key="G" class="btn" title="Git: changes, commit, push (G)" aria-label="Git"><svg viewBox="0 0 24 24"><circle cx="6.5" cy="17.5" r="2.75"/><circle cx="17.5" cy="6.5" r="2.75"/><path d="M6.5 3.5v11.25"/><path d="M17.5 9.25a8.25 8.25 0 0 1-8.25 8.25"/></svg></button>
-  <button id="btn-windows" class="btn" title="Windows &amp; Agents: every card's windows and sub-agents" aria-expanded="false" aria-controls="drawer" aria-label="Windows &amp; Agents"><svg viewBox="0 0 24 24"><path d="M8.5 6.5a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3"/><rect x="3.5" y="10" width="10.5" height="10.5" rx="3"/><path d="M7 15.25v.01M10.5 15.25v.01"/></svg></button>
+  <button id="btn-windows" class="btn" title="Sessions: every card's windows and sub-agents" aria-expanded="false" aria-controls="windows" aria-label="Sessions"><svg viewBox="0 0 24 24"><path d="M8.5 6.5a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3"/><rect x="3.5" y="10" width="10.5" height="10.5" rx="3"/><path d="M7 15.25v.01M10.5 15.25v.01"/></svg></button>
 </div>
+
+<section id="windows" class="float" hidden tabindex="-1" aria-label="Sessions">
+  <input id="winfind" class="drawerfind" type="search" placeholder="Filter sessions and windows" aria-label="Filter sessions and windows" autocomplete="off" spellcheck="false" hidden>
+  <div id="winlist"></div>
+</section>
 
 <div id="settings" class="float" hidden role="dialog" aria-label="Settings">
   <div class="set-tabs" role="tablist" aria-label="Settings">
@@ -55,6 +60,7 @@
     <button type="button" role="tab" id="set-tab-editor" aria-controls="set-editor" aria-selected="false" tabindex="-1">Editor</button>
     <button type="button" role="tab" id="set-tab-terminal" aria-controls="set-terminal" aria-selected="false" tabindex="-1">Terminal</button>
     <button type="button" role="tab" id="set-tab-notifications" aria-controls="set-notifications" aria-selected="false" tabindex="-1">Sessions</button>
+    <button type="button" role="tab" id="set-tab-voice" aria-controls="set-voice" aria-selected="false" tabindex="-1">Voice</button>
     <button type="button" role="tab" id="set-tab-help" aria-controls="set-help" aria-selected="false" tabindex="-1">Help</button>
   </div>
   <section id="set-appearance" role="tabpanel" aria-labelledby="set-tab-appearance" hidden>
@@ -100,10 +106,41 @@
     <select id="term-clipboard"></select>
   </section>
   <section id="set-notifications" role="tabpanel" aria-labelledby="set-tab-notifications" hidden>
-    <label for="completion">When a turn ends<small>A toast here, a browser notification when away. Questions always alert</small></label>
+    <label for="completion">When a turn ends<small>A toast here, or a browser notification when away (if enabled)</small></label>
     <select id="completion"></select>
+    <label for="attention">Needs you<small>Questions, approvals and plans</small></label>
+    <select id="attention"></select>
+    <label for="browser-notify">Browser notifications<small>In this browser, when away</small></label>
+    <input id="browser-notify" type="checkbox" role="switch" aria-describedby="browser-notify-status">
+    <p id="browser-notify-status" class="preview" aria-live="polite"></p>
     <label for="session-activity">Edits and commands<small>Hide leaves just the card: no Files or commands windows, and no arrows</small></label>
     <select id="session-activity"></select>
+    <label for="card-content">Card content<small>Inline opens what a session makes inside its card. A card's right-click menu can pick its own</small></label>
+    <select id="card-content"></select>
+  </section>
+  <section id="set-voice" role="tabpanel" aria-labelledby="set-tab-voice" hidden>
+    <label for="voice-input">Voice typing<small>Auto uses local voice typing once it's installed</small></label>
+    <select id="voice-input"></select>
+    <label for="voice-output">Spoken replies<small>What reads replies aloud, sentence by sentence as they're written</small></label>
+    <select id="voice-output"></select>
+    <label for="read-aloud">Read replies aloud<small>Always: the focused card's replies, after typed messages too</small></label>
+    <select id="read-aloud"></select>
+    <label for="barge-in">Interrupt by talking<small>Talk over a reply to stop it and say something new. Best with headphones</small></label>
+    <select id="barge-in"></select>
+    <label for="voice-name">Voice<small id="voice-name-note"></small></label>
+    <select id="voice-name"></select>
+    <h3>Local voices <small>free, offline, kept in ~/.drawa/voices</small></h3>
+    <label for="voice-install-speak">Natural voices<small id="voice-speak-status"></small></label>
+    <button id="voice-install-speak" type="button" class="btn">Install</button>
+    <label for="voice-model">whisper.cpp<small id="voice-typing-status"></small></label>
+    <select id="voice-model"></select>
+    <label for="voice-install-typing"><small>Builds whisper.cpp: needs git, cmake and a C++ compiler</small></label>
+    <button id="voice-install-typing" type="button" class="btn">Install</button>
+    <p id="voice-progress" class="voice-progress" role="status" hidden></p>
+    <progress id="voice-bar" max="100" aria-labelledby="voice-progress" hidden></progress>
+    <p class="voice-command"><span>Or install both from a terminal:</span> <code id="voice-command"></code></p>
+    <label for="voice-remove">Remove<small>Deletes everything in ~/.drawa/voices</small></label>
+    <button id="voice-remove" type="button" class="btn">Remove</button>
   </section>
   <section id="set-help" role="tabpanel" aria-labelledby="set-tab-help" hidden>
     <label for="tour-start">Tour<small>A minute's walk around the canvas, one part at a time</small></label>
@@ -155,10 +192,6 @@
     <input id="filefind" class="drawerfind" type="search" placeholder="Search files by name" aria-label="Search files by name" autocomplete="off" spellcheck="false">
     <div id="filehits" hidden></div>
     <ul id="tree"></ul>
-  </div>
-  <div id="windows" class="pane" hidden>
-    <input id="winfind" class="drawerfind" type="search" placeholder="Filter windows and agents" aria-label="Filter windows and agents" autocomplete="off" spellcheck="false">
-    <div id="winlist"></div>
   </div>
 </aside>
 

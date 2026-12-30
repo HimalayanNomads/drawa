@@ -2,6 +2,7 @@
 
 import { bulk, type Rect } from '../../canvas/core/items';
 import { centerOn, rebuilding } from '../../canvas/core/placement';
+import { reveal } from '../../canvas/core/windows';
 import { dropSession, redraw } from '../../canvas/graph/graph';
 import { clearInk } from '../../canvas/ink/stroke';
 import { agentsStopped, dropAgents } from '../../items/agent';
@@ -19,7 +20,7 @@ import { replay } from '../stream/stream';
 import { setEffort, setModel } from './gen';
 import { setMode } from './mode';
 import { pinToBottom, renderCard } from './render';
-import { cards, focus, newSession } from './session';
+import { cards, newSession } from './session';
 
 let saved: SessionInfo[] = []; // what the server answered for savedFor (all, newest first, when empty)
 let savedFor = ''; // the query the list shows the answer to: the box can be ahead of it
@@ -245,8 +246,7 @@ export async function resume(
 ) {
   const open = cards.find(t => matchesConversation(t, s.id));
   if (open) {
-    focus(open);
-    centerOn(open.card);
+    reveal(open.card);
     return;
   }
   const routed = !at && savedRoutedConversation(s.id);

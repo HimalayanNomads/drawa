@@ -93,9 +93,13 @@ func TestSet(t *testing.T) {
 	if got, err := Set(map[string]any{"canvasTint": "sage"}); err != nil || got["canvasTint"] != "sage" {
 		t.Fatalf("Set canvasTint = %v, %v", got, err)
 	}
+	if got, err := Set(map[string]any{"cardContent": "inline"}); err != nil || got["cardContent"] != "inline" {
+		t.Fatalf("Set cardContent = %v, %v", got, err)
+	}
 	for _, bad := range []map[string]any{{"ui": "tiny"}, {"ui": 1}, {"nope": "full"}, {"ui": "full", "nope": "x"},
 		{"theme": "auto"}, {"lightScheme": "../x"}, {"darkScheme": "Rose Pine"}, {"darkScheme": ""},
-		{"canvasBg": "lines"}, {"canvasBg": ""}, {"canvasTint": "#ff0000"}, {"canvasTint": ""}} {
+		{"canvasBg": "lines"}, {"canvasBg": ""}, {"canvasTint": "#ff0000"}, {"canvasTint": ""},
+		{"cardContent": "Inline"}, {"cardContent": ""}} {
 		if _, err := Set(bad); !errors.Is(err, ErrInvalid) {
 			t.Errorf("Set(%v) = %v, want ErrInvalid", bad, err)
 		}
@@ -193,6 +197,50 @@ func TestCompletionMigration(t *testing.T) {
 				t.Fatalf("unrelated setting changed completion: %v, %v", got, err)
 			}
 		})
+	}
+}
+
+func TestAttentionPreference(t *testing.T) {
+	path := home(t)
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	// An older config without attention gains the default "alert" without losing settings or unknown keys.
+	os.WriteFile(path, []byte(`{"theme":"dark","mine":{"keep":true}}`), 0o644)
+	if got, err := Load(); err != nil || got["attention"] != "alert" || got["theme"] != "dark" {
+		t.Fatalf("old config: %v, %v", got, err)
+	}
+	for _, mode := range []string{"alert", "none"} {
+		if got, err := Set(map[string]any{"attention": mode}); err != nil || got["attention"] != mode {
+			t.Fatalf("Set(%s) = %v, %v", mode, got, err)
+		}
+		if got, err := Load(); err != nil || got["attention"] != mode {
+			t.Fatalf("reload %s: %v, %v", mode, got, err)
+		}
+		if saved := onDisk(t, path); saved["attention"] != mode || saved["theme"] != "dark" || saved["mine"] == nil {
+			t.Fatalf("saved %v", saved)
+		}
+	}
+	before, _ := os.ReadFile(path)
+	for _, invalid := range []any{"toast", "Alert", "", true, 3, nil} {
+		if _, err := Set(map[string]any{"attention": invalid, "theme": "light"}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("invalid attention %v: %v", invalid, err)
+		}
+		if after, _ := os.ReadFile(path); string(after) != string(before) {
+			t.Fatal("invalid attention changed the config")
+		}
+	}
+	// Hand edits apply on reload, with invalid values preserved on disk but defaulted for the page.
+	for _, mode := range []string{"alert", "none", "invalid"} {
+		os.WriteFile(path, []byte(`{"attention":"`+mode+`","mine":true}`), 0o644)
+		want := mode
+		if mode == "invalid" {
+			want = "alert"
+		}
+		if got, err := Load(); err != nil || got["attention"] != want {
+			t.Fatalf("hand edit %s: %v, %v", mode, got, err)
+		}
+		if saved := onDisk(t, path); saved["attention"] != mode || saved["mine"] != true {
+			t.Fatalf("hand edit overwritten: %v", saved)
+		}
 	}
 }
 

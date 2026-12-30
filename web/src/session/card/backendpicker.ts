@@ -35,7 +35,7 @@ function modelOption(model: string, label: string, description = '') {
 export function providerPicker(S: Session, choose: (backend: string) => void) {
   const root = make('span');
   const select = make('select');
-  select.setAttribute('aria-label', 'Active provider');
+  select.setAttribute('aria-label', 'Agent');
   const agents = installed();
   root.hidden = agents.length < 2;
   select.append(...agents.map(agent => Object.assign(make('option', '', agent.title), { value: agent.name })));
@@ -63,7 +63,7 @@ export function fallbackPicker(S: Session): HTMLElement {
   const select = make('select');
   const status = make('span', 'effortnote');
   status.setAttribute('role', 'status');
-  select.setAttribute('aria-label', 'Fallback model');
+  select.setAttribute('aria-label', 'At the usage limit');
   root.append(select, status);
   controls.set(S, { root, select, status });
   select.onchange = () => {
@@ -128,9 +128,9 @@ export function refreshFallbackPicker(S: Session) {
     selected === undefined
       ? ''
       : until === 0
-        ? ` · ${name} at quota limit. Reset time unavailable.`
+        ? `${name} at quota limit. Reset time unavailable.`
         : until && until * 1000 > Date.now()
-          ? ` · ${name} quota resets ${new Date(until * 1000).toLocaleString([], {
+          ? `${name} quota resets ${new Date(until * 1000).toLocaleString([], {
               month: 'short',
               day: 'numeric',
               hour: 'numeric',

@@ -1,24 +1,33 @@
 // How the canvas knows session cards: saved with the layout (open cards by transcript id, which one had focus, the
 // arrows to items their agent made or edited), removable as part of a selection, and referable (dropped on another
 // card's message box, a conversation goes along as context). Imported by session.ts for these registrations.
-import { byIds, type Rect, savedRect } from '../../canvas/core/items';
-import { fit } from '../../canvas/core/placement';
+import { ownCardContent, setCardContent } from '../../canvas/core/cardcontent';
+import { byIds, onCanvas, type Rect, savedRect } from '../../canvas/core/items';
+import { openedAlone } from '../../canvas/core/owntab';
+import { centerOn, fit } from '../../canvas/core/placement';
 import { referable } from '../../canvas/core/refs';
 import { removable } from '../../canvas/core/select';
+import { setTitle } from '../../canvas/core/window';
 import { itemLinks, link } from '../../canvas/graph/graph';
 import { who } from '../../lib/agents';
 import { api } from '../../lib/api';
-import { each, persist } from '../../lib/store';
-import type { Session } from '../../types/session';
+import { phone } from '../../lib/dom';
+import { only } from '../../lib/only';
+import { each, onSave, persist, saveSoon } from '../../lib/store';
+import { saving } from '../../lib/tabs';
+import { type Session, TurnEnd } from '../../types/session';
+import type { CardContent } from '../../types/windows';
 import { hasDraft } from '../composer/drafts';
 import { reportOf } from '../stream/notices';
+import { type CardSettings, onCardNews, tellOtherTab } from './alone';
 import { refreshFallbackPicker } from './backendpicker';
 import { setEffort, setModel } from './gen';
+import { selectBackend } from './handover';
 import { loadSessions, restoreSegments, resume, sessionPath } from './history';
-import { attach } from './live';
+import { attach, endedWhileClosed } from './live';
 import { setMode } from './mode';
 import { renderCard } from './render';
-import { cards, closeSession, cur, focus, newSession } from './session';
+import { cards, clearSession, closeSession, cur, focus, newSession } from './session';
 
 /* ---------- saved with the canvas: open cards (by transcript id) and which one had focus ---------- */
 // A card still waiting for its first reply has no transcript id yet: it's saved by its process (cid) alone and, after a
@@ -37,6 +46,9 @@ type SavedCard = Rect &
     model?: string;
     effort?: string;
     backend?: string;
+    content?: CardContent; // the card's own Card Content choice (none: as in Settings)
+    state?: string;
+    at?: number; // when it got into that state
   }; // no backend: claude
 persist(
   'cards',
@@ -51,7 +63,8 @@ persist(
           S.switching ||
           S.shared ||
           S.segments?.length ||
-          hasDraft(S),
+          hasDraft(S) ||
+          openedAlone.has(S.cid),
       )
       .map(
         (S): SavedCard => ({
@@ -69,6 +82,9 @@ persist(
           limitedUntil: S.limitedUntil,
           switching: S.switching,
           shared: S.shared || undefined,
+          content: ownCardContent(S.card),
+          state: S.card.dataset.state,
+          at: Number(S.card.dataset.at) || undefined,
           ...savedRect(S.card),
         }),
       ),
@@ -97,6 +113,8 @@ persist(
           setModel(S, c.model ?? all.model ?? '');
           setEffort(S, c.effort ?? '');
           setRouting(S, c);
+          setCardContent(S.card, c.content, false);
+          setState(S, c);
           if (S.segments?.length) await restoreSegments(S);
           renderCard(S);
           continue;
@@ -111,6 +129,9 @@ persist(
           setModel(S, c.model ?? all.model ?? '');
           setEffort(S, c.effort ?? '');
           setRouting(S, c);
+          setCardContent(S.card, c.content, false);
+          setState(S, c);
+          renderCard(S);
         }
       } catch (e) {
         bad ??= e;
@@ -119,12 +140,66 @@ persist(
     loadSessions();
     const f = cards.find(S => S.cid === all.focus || S.sid === all.focus);
     if (f) focus(f);
-    if (!all.view) fit(false);
+    const last = f ?? cards.at(-1);
+    if (phone.matches && last && onCanvas(last.card)) centerOn(last.card, false);
+    else if (!all.view) fit(false);
+    for (const S of cards) told.set(S, settingsOf(S));
     if (bad) throw bad;
   },
 );
 persist('focus', () => cur?.cid ?? undefined);
 
+/* ---------- a card also open in its own tab (alone.ts): what's done to it in one is done in the other ---------- */
+const settingsOf = ({ title, backend, mode, model, effort, fallback }: Session): CardSettings => ({
+  title,
+  backend,
+  mode,
+  model,
+  effort,
+  fallback,
+});
+const told = new WeakMap<Session, CardSettings>(); // the settings the other tab has, as far as this one knows
+onSave(() => {
+  for (const S of cards) {
+    const before = told.get(S),
+      now = settingsOf(S);
+    told.set(S, now);
+    if (!before) continue;
+    // only what changed: the rest may have changed there since
+    const changes = Object.entries(now).filter(([key, value]) => value !== before[key as keyof CardSettings]);
+    if (changes.length) tellOtherTab({ cid: S.cid, backend: S.backend, settings: Object.fromEntries(changes) });
+  }
+});
+onCardNews(news => {
+  const S = cards.find(card => card.cid === news.cid);
+  if (!S || !(only || saving())) return; // a second canvas tab isn't up to date anyway
+  if ('ended' in news) return void (news.ended === 'closed' ? closeSession(S) : clearSession(S, true));
+  const { backend, settings } = news,
+    { title, mode, model, effort } = settings;
+  if (backend !== S.backend) {
+    // picked before the first message; later it's the canvas moving the conversation on at a usage limit, which a tab
+    // follows by reloading (live.ts), and until then these aren't settings for its agent
+    if (S.sid || S.pending) return;
+    selectBackend(S, backend, model ?? '');
+  }
+  if (title !== undefined) setTitle(S.card, title);
+  if (mode) setMode(S, mode, false); // (that tab has told the agent)
+  if (model !== undefined) setModel(S, model);
+  if (effort !== undefined) setEffort(S, effort);
+  if ('fallback' in settings) S.fallback = settings.fallback;
+  told.set(S, settingsOf(S));
+  refreshFallbackPicker(S);
+  renderCard(S);
+  saveSoon();
+});
+
+/** How its turn ended, if you haven't looked yet, and since when: a reload keeps both. */
+function setState(S: Session, saved: SavedCard) {
+  S.news ??= Object.values(TurnEnd).find(end => end === saved.state); // (or its turn ended while the transcript loaded)
+  S.savedState = saved.state;
+  if (saved.at) S.card.dataset.at = String(saved.at);
+  if (S.gen || S.gone) endedWhileClosed(S); // the stream was quicker than the transcript
+}
 function setRouting(S: Session, routing: Routing) {
   Object.assign(S, {
     fallback: routing.fallback,
@@ -147,7 +222,7 @@ removable(
   'Sessions are closed, stopping any that are working; their conversations stay in History.',
 );
 
-const STATUS: Record<string, string> = { asking: 'Needs you', busy: 'Working', done: 'Done' };
+const STATUS: Record<string, string> = { asking: 'Needs you', busy: 'Working', done: 'Done', failed: 'Failed' };
 // drop a card on another card's message box: that conversation goes along as context (its recent part, as text)
 referable('session', {
   icon: '◆',

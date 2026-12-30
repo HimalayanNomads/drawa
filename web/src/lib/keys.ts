@@ -7,6 +7,7 @@
 
 import { type KeybindingPress, matchKeybindingPress, parseKeybinding } from 'tinykeys';
 import { shortcutOk } from './dom';
+import { only } from './only';
 
 export interface Command {
   label: string; // "New session"
@@ -21,6 +22,7 @@ export interface Command {
   key?: (e: KeyboardEvent) => unknown;
   when?: (e: KeyboardEvent) => boolean; // its keys only act while this holds
   anywhere?: boolean; // its keys work while typing in a field too: taken before the field sees them (Ctrl+K)
+  alone?: boolean; // it also works in a tab showing one window (lib/only.ts); the message box's keys do anyway
   tip?: string; // a launch tip about it, plain text; keys in backticks show as key caps: "`W` steps through your windows"
 }
 
@@ -32,8 +34,10 @@ export const command = (c: Command) => {
   cmds.push(c);
   if (c.keys?.length && (c.key || c.run)) bound.push({ c, presses: c.keys.map(k => parseKeybinding(k)[0]) });
 };
+/** Does it work in this tab? One showing a single window has no canvas to act on. */
+const usable = (c: Command) => !only || !!c.alone || c.group === 'Message box';
 /** Every registered shortcut and action, in registration order (the ? sheet and Ctrl+K list them). */
-export const commands = (): readonly Command[] => cmds;
+export const commands = (): readonly Command[] => cmds.filter(usable);
 
 /** Run the first command whose key this is: in the capture phase only the `anywhere` ones, in the bubble phase the
  *  rest, once the focused element had its say (a menu's Esc closes the menu, not the selection behind it). */
@@ -41,7 +45,13 @@ function dispatch(e: KeyboardEvent, anywhere: boolean) {
   if (e.defaultPrevented || e.isComposing || (!anywhere && !shortcutOk(e))) return;
   if (e.target instanceof Element && e.target.closest('[data-own-keys]')) return; // a terminal takes every key
   for (const { c, presses } of bound) {
-    if (!!c.anywhere !== anywhere || !presses.some(p => matchKeybindingPress(e, p)) || c.when?.(e) === false) continue;
+    if (
+      !usable(c) ||
+      !!c.anywhere !== anywhere ||
+      !presses.some(p => matchKeybindingPress(e, p)) ||
+      c.when?.(e) === false
+    )
+      continue;
     if ((c.key ? c.key(e) : c.run!()) === false) continue;
     e.preventDefault();
     return;

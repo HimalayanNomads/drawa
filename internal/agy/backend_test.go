@@ -13,8 +13,12 @@ func TestArgvMode(t *testing.T) {
 		t.Errorf("bypass without the flag: %v", a)
 	}
 	for _, m := range []string{"", "default", "acceptEdits", "plan"} {
-		if a := argv(live.Spec{Mode: m}); slices.Contains(a, "--dangerously-skip-permissions") {
+		a := argv(live.Spec{Mode: m})
+		if slices.Contains(a, "--dangerously-skip-permissions") {
 			t.Errorf("%q skips permissions: %v", m, a)
+		}
+		if i := slices.Index(a, "--settings"); i < 0 || a[i+1] != defaultSettings {
+			t.Errorf("%q doesn't pin agy's default mode: %v", m, a)
 		}
 	}
 	if a := argv(live.Spec{}); a[len(a)-1] != "-p=" {

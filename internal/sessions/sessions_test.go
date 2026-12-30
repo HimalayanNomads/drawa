@@ -419,3 +419,19 @@ func TestClipDocument(t *testing.T) {
 		t.Errorf("image media_type = %v, want image/png", imgB64Src["media_type"])
 	}
 }
+
+// A reply that is really an API error is marked, so the page can tell a turn that failed from one that finished.
+func TestErrorReplyIsMarked(t *testing.T) {
+	root := withTempSessions(t)
+	lines := `{"type":"user","message":{"content":"hi"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}
+{"type":"assistant","isApiErrorMessage":true,"message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: 529"}]}}
+`
+	if err := os.WriteFile(filepath.Join(root, "s.jsonl"), []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := Load("s", "")
+	if len(got) != 3 || got[1]["error"] != nil || got[2]["error"] != true {
+		t.Fatalf("got %v", got)
+	}
+}
