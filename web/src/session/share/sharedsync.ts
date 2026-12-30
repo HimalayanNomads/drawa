@@ -189,13 +189,14 @@ function save(copy: Copy) {
     copy.id,
     window.setTimeout(() => {
       saveTimers.delete(copy.id);
-      if (copies.get(copy.id) === copy)
-        void putBlob(`shared:${copy.id}`, new Blob([Y.encodeStateAsUpdate(copy.doc) as Uint8Array<ArrayBuffer>])).catch(
-          () => {},
-        );
+      if (copies.get(copy.id) === copy) store(copy);
     }, SAVE_MS),
   );
 }
+const store = (copy: Copy) =>
+  void putBlob(`shared:${copy.id}`, new Blob([Y.encodeStateAsUpdate(copy.doc) as Uint8Array<ArrayBuffer>])).catch(
+    () => {},
+  );
 
 /* ---------- changes made here ---------- */
 
@@ -291,7 +292,7 @@ export const warningFor = (id: string) => {
 export function shareNew(id: string, title: string, text: string) {
   const copy = openCopy({ id, side: SharedSide.Host, title, owner: 'host', right: SharedRight.Edit });
   copy.doc.transact(() => copy.text.insert(0, text), REMOTE); // its first content goes up whole, with the create
-  save(copy);
+  store(copy); // now: the scratchpad it came from is gone
   return copy;
 }
 

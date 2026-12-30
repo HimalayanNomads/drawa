@@ -82,10 +82,14 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 				sendJSON(w, map[string]any{"error": "This card works on a shared project, and this Drawa isn't joined to its host. Join again from Multiplayer."}, http.StatusConflict)
 				return
 			}
+			if link.Host != str(body["host"]) { // its conversation holds that project: it isn't this host's to see
+				sendJSON(w, map[string]any{"error": "This card works on another host's project. Join that one again, or start a new session for this one from Multiplayer."}, http.StatusConflict)
+				return
+			}
 			link.MarkCard(cid)
 		}
 		if truthy(body["offline"]) && live.CardDir(cid) == "" { // it would work in this project instead
-			sendJSON(w, map[string]any{"error": "The offline copy this card works in isn't on this machine: the handoff wasn't fetched, or its folder is gone."}, http.StatusConflict)
+			sendJSON(w, map[string]any{"error": "The offline copy this card works in isn't on this machine: open it from Multiplayer (Work you took offline) if it's listed there."}, http.StatusConflict)
 			return
 		}
 		var err error

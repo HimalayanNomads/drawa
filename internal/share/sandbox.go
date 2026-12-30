@@ -347,6 +347,8 @@ func BwrapArgv(bin string, spec RunSpec) []string {
 	if spec.Write {
 		// a mount pins only itself: its folder could still be renamed and made again with another package.json in it,
 		// or carry a denied file to a name the denylist doesn't know. A folder that is a mount can't be renamed either
+		// ponytail: a rename from one of these folders to another fails with EXDEV (mv copies instead); a tool that
+		// can't cope needs a seccomp filter on rename instead of mounts
 		for _, rel := range ancestors(append(append([]string{}, spec.Protect...), spec.Hide...)...) {
 			name := filepath.FromSlash(rel)
 			argv = append(argv, "--bind", filepath.Join(spec.Source, name), filepath.Join(spec.Root, name))
@@ -460,6 +462,8 @@ func (s *sandboxRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error
 	switch s.name {
 	case "bwrap":
 		argv = BwrapArgv(s.bin, spec)
+		// not Drawa's own environment: bwrap is process 1 in there, so /proc/1/environ would show the host's API keys
+		env = []string{"PATH=/usr/bin:/bin"}
 	default:
 		home, _ := os.UserHomeDir()
 		if real, err := filepath.EvalSymlinks(home); err == nil {
@@ -484,9 +488,7 @@ func (s *sandboxRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
-	if env != nil {
-		cmd.Env = env
-	}
+	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 3 * time.Second

@@ -71,13 +71,18 @@ var BuiltinWriteDeny = []string{
 }
 
 // BuiltinAlwaysAsk are files a guest may propose changing, but only the host may approve: they steer every agent on
-// the project (CLAUDE.md, AGENTS.md, GEMINI.md, at any depth), run in CI (.github/), or run code at install or
+// the project (CLAUDE.md, AGENTS.md, GEMINI.md, at any depth), run in CI, or run code at install or
 // build time. Auto review and Allow everything leave edits to them waiting for the host, and a writable named
 // command can't change or create them (sandbox.go).
 var BuiltinAlwaysAsk = []string{
 	"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".github/", "package.json", ".npmrc",
 	".yarnrc", ".yarnrc.yml", "Makefile", "makefile", "GNUmakefile", "go.mod", "pyproject.toml", "setup.py", "setup.cfg",
-	"Cargo.toml", "build.rs", "justfile", "Justfile", "Dockerfile", "docker-compose.yml", "compose.yaml",
+	"Cargo.toml", "build.rs", "justfile", "Justfile", "Dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
+	".gitlab-ci.yml", ".circleci/", ".buildkite/", ".woodpecker/", ".woodpecker.yml", ".drone.yml", ".travis.yml",
+	"Jenkinsfile", "azure-pipelines.yml", "bitbucket-pipelines.yml", "appveyor.yml", ".appveyor.yml",
+	"CMakeLists.txt", "meson.build", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
+	"gradlew", "gradlew.bat", "gradle-wrapper.properties", "pom.xml", "mvnw", "mvnw.cmd", "Rakefile", "Gemfile",
+	"composer.json", "Taskfile.yml", "Taskfile.yaml", "tox.ini", "noxfile.py", "Containerfile", "Package.swift",
 }
 
 var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)

@@ -25,6 +25,7 @@ import (
 type Link struct {
 	Project string // the host's project name, from the invite
 	Role    string
+	Host    string // which host this is (Host.ID)
 	token   string
 	tailnet string // the host's tailnet address from the invite ("": none offered)
 	feed    *Feed
@@ -37,13 +38,16 @@ type Link struct {
 	autoAccept bool
 	failures   []string // why each transport failed, for the error the page shows
 	calls      map[string]chan []Chunk
-	notices    []string        // what changed on the host since the agent's last call, for its next tool result
-	cards      map[string]bool // this Drawa's cards working on the host
-	after      int             // the last event seq read over the tailnet
-	holding    bool            // the host handed the work to this guest
-	card       string          // the card that took it over, once one did
-	pending    map[string]any  // a takeover or release the page hasn't dealt with: a reloaded page asks again
-	returns    map[string]int  // offline work's files on their way back: which send is the latest (offline.go)
+	notices    []string          // what changed on the host since the agent's last call, for its next tool result
+	cards      map[string]bool   // this Drawa's cards working on the host
+	after      int               // the last event seq read over the tailnet
+	holding    bool              // the host handed the work to this guest
+	card       string            // the card that took it over, once one did
+	pending    map[string]any    // a takeover or release the page hasn't dealt with: a reloaded page asks again
+	polling    int               // counts tailnet connections, so an older one's reader stops
+	sentBack   map[string]string // proposals from offline work not decided yet -> their handoff (offline.go)
+	decided    map[string]Event  // decisions heard before the proposal they're for was known
+	returns    map[string]int    // offline work's files on their way back: which send is the latest (offline.go)
 }
 
 // JoinInfo is what an invite code carries for this side's server (the WebRTC offer stays in the page).
@@ -51,19 +55,25 @@ type JoinInfo struct {
 	Project string `json:"project"`
 	Role    string `json:"role"`
 	Token   string `json:"token"`
+	Host    string `json:"host"`
 	Tailnet string `json:"tailnet"`
 }
 
-var tokenRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var (
+	tokenRe  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	hostIDRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
+)
 
 const (
-	relayWait     = 90 * time.Second
-	sharedWait    = 15 * time.Second // typing waits for no one: a batch the host doesn't answer in time is lost, and refetched
-	proposeWait   = decisionWait + 30*time.Second
-	maxAnswer     = 1 << 20
-	maxNotices    = 40
-	eventsBackoff = 3 * time.Second
+	relayWait   = 90 * time.Second
+	sharedWait  = 15 * time.Second // typing waits for no one: a batch the host doesn't answer in time is lost, and refetched
+	proposeWait = decisionWait + 30*time.Second
+	maxAnswer   = 1 << 20
+	maxNotices  = 40
+	missedPolls = 3 // event polls that fail in a row before the host counts as gone
 )
+
+var eventsBackoff = 3 * time.Second
 
 // Join starts a link from an invite. Nothing is connected yet: the page tries WebRTC, then the tailnet.
 func Join(info JoinInfo, feed *Feed) (*Link, error) {
@@ -76,8 +86,12 @@ func Join(info JoinInfo, feed *Feed) (*Link, error) {
 			return nil, errors.New("the invite's tailnet address isn't a Tailscale address")
 		}
 	}
+	if !hostIDRe.MatchString(info.Host) {
+		info.Host = ""
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Link{
+		Host: info.Host, sentBack: map[string]string{}, decided: map[string]Event{},
 		Project: cleanName(info.Project), Role: cleanName(info.Role), token: info.Token, tailnet: info.Tailnet, feed: feed,
 		ctx: ctx, cancel: cancel, calls: map[string]chan []Chunk{}, cards: map[string]bool{}, returns: map[string]int{},
 		http: &http.Client{Transport: &http.Transport{DialContext: tailnet.DialContext}}, // no proxy: see tailnet.Dialer
@@ -88,12 +102,18 @@ func Join(info JoinInfo, feed *Feed) (*Link, error) {
 func (l *Link) Leave() {
 	l.cancel()
 	l.mu.Lock()
+	l.dropCallsLocked()
+	l.transport = ""
+	l.mu.Unlock()
+}
+
+// dropCallsLocked fails the relayed calls still waiting: the channel their answers would come down is gone. Callers
+// hold l.mu.
+func (l *Link) dropCallsLocked() {
 	for id, waiting := range l.calls {
 		close(waiting)
 		delete(l.calls, id)
 	}
-	l.transport = ""
-	l.mu.Unlock()
 }
 
 // State is what the guest's Multiplayer panel shows.
@@ -105,7 +125,7 @@ func (l *Link) State() map[string]any {
 		cards = append(cards, cid)
 	}
 	return map[string]any{
-		"project": l.Project, "role": l.Role, "transport": l.transport, "tailnet": l.tailnet != "",
+		"project": l.Project, "host": l.Host, "role": l.Role, "transport": l.transport, "tailnet": l.tailnet != "",
 		"autoAccept": l.autoAccept, "failures": l.failures, "cards": cards, "holding": l.holding, "card": l.card, "pending": l.pending,
 	}
 }
@@ -130,6 +150,9 @@ func (l *Link) Failed(transport, why string) {
 	l.failures = append(l.failures, transport+": "+limitText(why, 300))
 	if l.transport == transport { // the link that was up went down (a reloaded page ends its data channel)
 		l.transport = ""
+	}
+	if transport == "webrtc" {
+		l.dropCallsLocked()
 	}
 	l.mu.Unlock()
 	l.feed.Push(map[string]any{"type": "guest"})
@@ -166,11 +189,20 @@ func (l *Link) DialTailnet() error {
 		l.token = hello.Token
 	}
 	l.transport = "tailnet"
+	l.polling++
+	polling := l.polling
 	l.mu.Unlock()
-	go l.readEvents()
+	go l.readEvents(polling)
 	l.feed.Push(map[string]any{"type": "guest"})
 	return nil
 }
+
+type refusal struct {
+	code int
+	why  string
+}
+
+func (r *refusal) Error() string { return fmt.Sprintf("the host refused (%d): %s", r.code, r.why) }
 
 func (l *Link) request(ctx context.Context, method, path string, body any) (*http.Response, error) {
 	var reader *bytes.Reader
@@ -200,7 +232,7 @@ func (l *Link) request(ctx context.Context, method, path string, body any) (*htt
 		defer resp.Body.Close()
 		var failure struct{ Error string }
 		json.NewDecoder(resp.Body).Decode(&failure)
-		return nil, fmt.Errorf("the host refused (%d): %s", resp.StatusCode, failure.Error)
+		return nil, &refusal{resp.StatusCode, failure.Error}
 	}
 	return resp, nil
 }
@@ -216,19 +248,30 @@ func (l *Link) post(ctx context.Context, path string, body, into any) error {
 	return json.NewDecoder(resp.Body).Decode(into)
 }
 
-// readEvents long-polls the host's events while the link is on the tailnet.
-func (l *Link) readEvents() {
+// readEvents long-polls the host's events while the link is on the tailnet. A host that stops answering counts as gone
+// until it answers again (it slept, the network changed); one that no longer knows this guest ends the link.
+func (l *Link) readEvents(polling int) {
+	missed := 0
 	for l.ctx.Err() == nil {
 		l.mu.Lock()
 		after, transport := l.after, l.transport
+		current := l.polling == polling && (transport == "tailnet" || (transport == "" && missed >= missedPolls))
 		l.mu.Unlock()
-		if transport != "tailnet" {
+		if !current {
 			return
 		}
 		ctx, cancel := context.WithTimeout(l.ctx, 40*time.Second)
 		resp, err := l.request(ctx, http.MethodGet, fmt.Sprintf("/v1/events?after=%d", after), nil)
 		if err != nil {
 			cancel()
+			var refused *refusal
+			if errors.As(err, &refused) && refused.code == http.StatusUnauthorized {
+				l.Event(Event{Type: "kicked", Reason: "It no longer knows this connection. Join again with a new code."})
+				return
+			}
+			if missed++; missed == missedPolls {
+				l.Failed("tailnet", err.Error())
+			}
 			select {
 			case <-l.ctx.Done():
 				return
@@ -240,6 +283,15 @@ func (l *Link) readEvents() {
 		json.NewDecoder(resp.Body).Decode(&body)
 		resp.Body.Close()
 		cancel()
+		if missed >= missedPolls {
+			l.mu.Lock()
+			if l.polling == polling && l.transport == "" {
+				l.transport = "tailnet"
+			}
+			l.mu.Unlock()
+			l.feed.Push(map[string]any{"type": "guest"})
+		}
+		missed = 0
 		for _, event := range body.Events {
 			l.Event(event)
 		}
@@ -273,6 +325,15 @@ func (l *Link) Event(event Event) {
 		if event.Reason != "" {
 			note += " (" + event.Reason + ")"
 		}
+		if handoff, ok := l.sentBack[event.Proposal]; ok {
+			delete(l.sentBack, event.Proposal)
+			line = returnedLine(handoff, event)
+		} else {
+			if len(l.decided) >= 500 {
+				clear(l.decided)
+			}
+			l.decided[event.Proposal] = event
+		}
 	case "takeover":
 		l.holding, l.card = true, ""
 		// an offline handoff copies the host's files onto this machine: the guest always says yes to that themselves
@@ -286,6 +347,7 @@ func (l *Link) Event(event Event) {
 		}
 	case "kicked":
 		l.transport = ""
+		l.dropCallsLocked()
 		l.holding, l.pending = false, nil
 		line = map[string]any{"type": "kicked", "reason": cleanItem(event.Reason)}
 	}

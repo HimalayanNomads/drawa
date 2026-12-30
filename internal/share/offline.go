@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"drawa/internal/config"
 	"drawa/internal/procx"
 )
 
@@ -42,6 +43,7 @@ type OfflineWork struct {
 	ID      string   `json:"id"`
 	Card    string   `json:"card"` // the card bound to the folder
 	Project string   `json:"project"`
+	Host    string   `json:"host"` // whose project it is (Host.ID): the only host its changes go back to
 	Dir     string   `json:"dir"`  // the unpacked project
 	Base    string   `json:"base"` // the commit holding the snapshot as received
 	Head    string   `json:"head,omitempty"`
@@ -76,10 +78,10 @@ func (l *Link) TakeOffline(ctx context.Context, id, card string) (*OfflineWork, 
 		parts = total
 		archive.Write(data)
 	}
-	return unpackOffline(archive.Bytes(), id, card)
+	return unpackOffline(archive.Bytes(), id, card, l.Host)
 }
 
-func unpackOffline(archive []byte, id, card string) (*OfflineWork, error) {
+func unpackOffline(archive []byte, id, card, host string) (*OfflineWork, error) {
 	root := filepath.Join(OfflineDir(), id)
 	dir := filepath.Join(root, "project")
 	if _, err := os.Stat(root); err == nil {
@@ -136,7 +138,11 @@ func unpackOffline(archive []byte, id, card string) (*OfflineWork, error) {
 			if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
 				return fail(err)
 			}
-			if err := os.WriteFile(abs, data, 0o600); err != nil {
+			mode := os.FileMode(0o600)
+			if header.Mode&0o100 != 0 {
+				mode = 0o700
+			}
+			if err := os.WriteFile(abs, data, mode); err != nil {
 				return fail(err)
 			}
 		}
@@ -155,7 +161,7 @@ func unpackOffline(archive []byte, id, card string) (*OfflineWork, error) {
 		return fail(err)
 	}
 	work := &OfflineWork{
-		ID: id, Card: card, Project: cleanName(info.Project), Dir: dir, Base: base, Head: info.Head, Branch: info.Branch,
+		ID: id, Card: card, Host: host, Project: cleanName(info.Project), Dir: dir, Base: base, Head: info.Head, Branch: info.Branch,
 		Brief: string(brief), Skipped: info.Skipped, Created: time.Now().Unix(),
 	}
 	if err := saveOffline(work); err != nil {
@@ -187,6 +193,8 @@ func gitEnv(dir string, env []string, args ...string) (string, error) {
 	argv := append([]string{"git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "core.quotepath=off",
 		// the guest's own line-end settings would change what is stored, and so every hash the host checks
 		"-c", "core.autocrlf=false", "-c", "core.attributesFile=/dev/null",
+		// and their personal ignore list would leave new files out of what goes back
+		"-c", "core.excludesFile=/dev/null",
 		"-c", "user.name=Drawa", "-c", "user.email=drawa@localhost"}, args...)
 	result, err := procx.RunLimitIn(dir, gitTimeout*4, 64<<20, "", env, argv...)
 	if err != nil {
@@ -269,6 +277,7 @@ type OfflineChange struct {
 	Path     string `json:"path"`
 	BaseHash string `json:"baseHash"` // "" for a new file
 	Diff     string `json:"diff"`
+	ByHand   bool   `json:"byHand,omitempty"`  // nor carry this change (a binary or empty file, a mode): listed too
 	Deleted  bool   `json:"deleted,omitempty"` // proposals can't delete: listed for the host to do by hand
 }
 
@@ -311,13 +320,16 @@ func (work *OfflineWork) Changes() ([]OfflineChange, error) {
 			changes = append(changes, change)
 			continue
 		}
-		diff, err := gitEnv(work.Dir, env, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", work.Base, "--", rel)
+		// literally: a name like [id].tsx is also a pattern, one that matches i.tsx
+		diff, err := gitEnv(work.Dir, append(env, "GIT_LITERAL_PATHSPECS=1"), "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", work.Base, "--", rel)
 		if err != nil {
 			return nil, err
 		}
 		at := strings.Index(diff, "\n@@")
 		if at < 0 {
-			continue // a binary or mode-only change: nothing a proposal can carry
+			change.ByHand = true
+			changes = append(changes, change)
+			continue
 		}
 		from := "a/" + rel
 		if status == "A" {
@@ -334,6 +346,13 @@ var sha256Re = regexp.MustCompile(`sha256:? ([0-9a-f]{64})`)
 // hostHash asks the host for a file's hash now ("": it has no such file, or the guest may not read it).
 func (l *Link) hostHash(ctx context.Context, rel string) (string, error) {
 	text, failed := l.CallRaw(ctx, "read_file", map[string]any{"path": rel, "limit": 1.0})
+	for failed && text == ErrRateLimited.Error() && ctx.Err() == nil { // one call a file: a big return outruns the limit
+		select {
+		case <-ctx.Done():
+		case <-time.After(returnRetry):
+		}
+		text, failed = l.CallRaw(ctx, "read_file", map[string]any{"path": rel, "limit": 1.0})
+	}
 	if m := sha256Re.FindStringSubmatch(text); m != nil {
 		return m[1], nil
 	}
@@ -390,7 +409,8 @@ func (l *Link) sinceSent(ctx context.Context, work *OfflineWork) ([]OfflineChang
 		case err != nil:
 			return nil, err
 		case !bytes.Equal(now, base):
-			out = append(out, OfflineChange{Path: rel, BaseHash: hash, Diff: resultDiff(rel, string(base), string(now), true, "")})
+			diff := resultDiff(rel, string(base), string(now), true)
+			out = append(out, OfflineChange{Path: rel, BaseHash: hash, Diff: diff, ByHand: diff == "" || binary(now)})
 		}
 	}
 	return out, nil
@@ -405,7 +425,7 @@ func (work *OfflineWork) keepSent(changes []OfflineChange) error {
 		work.Sent = map[string][]string{}
 	}
 	for _, change := range changes {
-		if change.Deleted {
+		if change.Deleted || change.ByHand {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(work.Dir, filepath.FromSlash(change.Path)))
@@ -424,23 +444,86 @@ func (work *OfflineWork) keepSent(changes []OfflineChange) error {
 	return saveOffline(work)
 }
 
-const returnRetry = 5 * time.Second
+var returnRetry = 5 * time.Second
+
+var undecidedRe = regexp.MustCompile(`^proposal (p-[0-9a-f]+) for `)
+
+// returnedLine tells the page how the host decided one file of an offline handoff.
+func returnedLine(handoff string, event Event) map[string]any {
+	text := "the host rejected it"
+	if event.State != StateRejected {
+		text = event.State
+	}
+	if event.Reason != "" {
+		text += ": " + event.Reason
+	}
+	return map[string]any{"type": "offline-return", "id": handoff, "path": event.Path, "failed": event.State != StateApproved, "text": cleanItem(text)}
+}
+
+// awaitDecision reports a returned file's decision to the page when it comes (or now, if it came first).
+func (l *Link) awaitDecision(proposal, handoff string) {
+	l.mu.Lock()
+	event, decided := l.decided[proposal]
+	if decided {
+		delete(l.decided, proposal)
+	} else {
+		l.sentBack[proposal] = handoff
+	}
+	l.mu.Unlock()
+	if decided {
+		l.feed.Push(returnedLine(handoff, event))
+	}
+}
+
+// OpenOffline binds an offline copy to another card (the one it had was closed) and returns the copy with its newest
+// conversation's transcript id ("": none yet).
+func OpenOffline(id, card string) (*OfflineWork, string, error) {
+	for _, work := range OfflineWorks() {
+		if work.ID != id {
+			continue
+		}
+		work.Card = card
+		if err := saveOffline(work); err != nil {
+			return nil, "", err
+		}
+		dir, err := filepath.EvalSymlinks(work.Dir)
+		if err != nil {
+			return nil, "", err
+		}
+		sid, newest := "", time.Time{}
+		transcripts, _ := filepath.Glob(filepath.Join(config.SessionsOf(dir), "*.jsonl"))
+		for _, file := range transcripts {
+			if info, err := os.Stat(file); err == nil && info.ModTime().After(newest) {
+				sid, newest = strings.TrimSuffix(filepath.Base(file), ".jsonl"), info.ModTime()
+			}
+		}
+		return work, sid, nil
+	}
+	return nil, "", errors.New("no such offline handoff on this machine")
+}
 
 // ReturnOffline sends an offline handoff's changes to the host as proposals, one per file, and returns at once:
 // each proposal waits for the host's decision in the background, and its outcome reaches the page as a guest event
 // ("offline-return"). One the host has no room for yet (the rate limit, too many edits waiting) goes again until it
 // has, unless a later send of the same file replaces it.
-func (l *Link) ReturnOffline(ctx context.Context, work *OfflineWork) (sent []string, deleted []string, err error) {
+func (l *Link) ReturnOffline(ctx context.Context, work *OfflineWork) (sent, deleted, byHand []string, err error) {
+	if work.Host != l.Host {
+		return nil, nil, nil, fmt.Errorf("this work is from another host's project (%s): connect to that one to send it back", work.Project)
+	}
 	changes, err := l.sinceSent(ctx, work)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := work.keepSent(changes); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, change := range changes {
 		if change.Deleted {
 			deleted = append(deleted, change.Path)
+			continue
+		}
+		if change.ByHand {
+			byHand = append(byHand, change.Path)
 			continue
 		}
 		sent = append(sent, change.Path)
@@ -470,8 +553,12 @@ func (l *Link) ReturnOffline(ctx context.Context, work *OfflineWork) (sent []str
 					return
 				}
 			}
+			if m := undecidedRe.FindStringSubmatch(text); m != nil && !failed {
+				l.awaitDecision(m[1], work.ID)
+				return
+			}
 			l.feed.Push(map[string]any{"type": "offline-return", "id": work.ID, "path": change.Path, "failed": failed, "text": limitText(text, 500)})
 		}(change)
 	}
-	return sent, deleted, nil
+	return sent, deleted, byHand, nil
 }

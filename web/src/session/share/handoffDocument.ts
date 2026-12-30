@@ -3,11 +3,9 @@ import type { Session } from '../../types/session';
 import { hideHandover } from '../card/handoverPolicy';
 import { sessionPath } from '../card/history';
 import { bubbleText } from '../card/turns';
+import { handoffSize, transcriptOf } from './transcript';
 
 export const HANDOFF_BYTES = 16 * 1024; // the brief, which goes in the receiving agent's first message
-const TRANSCRIPT_BYTES = 1024 * 1024; // the whole conversation, read in pages only when needed
-const encoder = new TextEncoder();
-export const handoffSize = (markdown: string) => encoder.encode(markdown).length;
 export const takeoverHeading = '# Continue on the shared project';
 
 async function savedTurns(session: Session) {
@@ -76,23 +74,6 @@ async function conversation(session: Session) {
     }
   }
   return turns.filter(turn => turn.text.trim() && !turn.text.startsWith(takeoverHeading));
-}
-
-/** The whole conversation as Markdown, newest turns kept when it's over the limit. */
-function transcriptOf(turns: { role: string; text: string }[]) {
-  let remaining = TRANSCRIPT_BYTES;
-  const sections: string[] = [];
-  for (const { role, text } of [...turns].reverse()) {
-    const section = `${role === 'user' ? '### User' : '### Assistant'}\n\n${text.trim()}\n\n`;
-    const size = handoffSize(section);
-    if (size > remaining) {
-      sections.push('_Earlier turns omitted._\n\n');
-      break;
-    }
-    sections.push(section);
-    remaining -= size;
-  }
-  return sections.reverse().join('').trim();
 }
 
 /** The brief: the task, every user message (they carry the rules), and where the work stopped. */

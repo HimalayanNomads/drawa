@@ -1,5 +1,5 @@
 import { post } from '../../lib/api';
-import { ago, button, copyButton, ICON, iconButton, LUCIDE, make, toast } from '../../lib/dom';
+import { ago, button, copyButton, ICON, iconButton, LUCIDE, make, notice, toast } from '../../lib/dom';
 import { command } from '../../lib/keys';
 import { enhance } from '../../lib/select';
 import { type ShareGuest, ShareTransport } from '../../types/share';
@@ -8,7 +8,7 @@ import { cur } from '../card/session';
 import { approvalPicker, forgetPickers, prunePickers } from './approval';
 import { type CodeView, invite, join, kick, leave, stopSharing, tryTailnet } from './connect';
 import { editsList, pendingCount } from './edits';
-import { handBack, handOff, hostCard } from './handoff';
+import { handBack, handOff, hostCard, openOffline } from './handoff';
 import { hosting, joined, onShareChange, refreshShare, shareState } from './state';
 
 // The Multiplayer panel: start sharing and invite guests, or join someone's project. Its live part (guests,
@@ -88,7 +88,7 @@ function idleForms() {
   const flow = joinFlow;
   const go = button('Join', 'primary', () => void joinFrom(pasted.value, flow));
   joining.append(make('h3', '', 'Join a shared project'), pasted, go, flow);
-  return [share, joining];
+  return [share, joining, offlineWorks(false)];
 }
 
 async function start() {
@@ -271,19 +271,20 @@ function guestLive() {
   else if (guest.tailnet) actions.append(button('Try Tailscale now', '', () => void tryTailnet()));
   if (actions.childElementCount) parts.push(actions);
   if (guest.holding) parts.push(make('p', 'share-hint', 'You hold the host’s work right now.'));
-  if (guest.transport) parts.push(offlineWorks());
+  parts.push(offlineWorks(!!guest.transport));
   return parts;
 }
 
 interface OfflineWork {
   id: string;
+  card: string;
   project: string;
   dir: string;
   created: number;
 }
 
-/** Offline handoffs taken on this machine: once connected again, their changes go back as proposals. */
-function offlineWorks() {
+/** Offline handoffs taken on this machine: carried on here, and once connected again, sent back as proposals. */
+function offlineWorks(connected: boolean) {
   const box = make('div', 'share-offline');
   void post('share', { op: 'offline-list' })
     .then(({ works }: { works: OfflineWork[] }) => {
@@ -294,8 +295,14 @@ function offlineWorks() {
         const send = button('Send changes back', '', async () => {
           send.disabled = true;
           try {
-            const { sent, deleted } = await post('share', { op: 'offline-return', id: work.id });
+            const { sent, deleted, byHand } = await post('share', { op: 'offline-return', id: work.id });
             const gone = deleted?.length ? ` Delete by hand on the host: ${deleted.join(', ')}.` : '';
+            if (byHand?.length) {
+              const told = notice(
+                `Changed, but edits can’t carry them (binary or empty files, file modes): ${byHand.join(', ')}. Pass them on another way.`,
+                button('OK', '', () => told.remove()),
+              );
+            }
             toast(
               sent?.length
                 ? `Sending ${sent.length} file${sent.length === 1 ? '' : 's'} to the host. You’ll hear about any it doesn’t take.${gone}`
@@ -307,7 +314,12 @@ function offlineWorks() {
             send.disabled = false;
           }
         });
-        row.append(make('span', '', `${work.project} · ${ago(work.created)}`), send);
+        const open = button('Open', '', () => {
+          dialog?.close();
+          void openOffline(work).catch(error => toast((error as Error).message));
+        });
+        row.append(make('span', '', `${work.project} · ${ago(work.created)}`), open);
+        if (connected) row.append(send);
         box.append(row);
       }
     })

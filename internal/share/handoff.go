@@ -357,8 +357,8 @@ func (h *Host) buildSnapshot(role Role, id string, doc HandoffDoc) ([]byte, erro
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	add := func(name string, data []byte) error {
-		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(data)), ModTime: time.Now(), Typeflag: tar.TypeReg}); err != nil {
+	add := func(name string, data []byte, mode int64) error {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(data)), ModTime: time.Now(), Typeflag: tar.TypeReg}); err != nil {
 			return err
 		}
 		_, err := tw.Write(data)
@@ -371,11 +371,14 @@ func (h *Host) buildSnapshot(role Role, id string, doc HandoffDoc) ([]byte, erro
 		}
 		seen[rel] = true
 		abs := filepath.Join(h.guard.Root(), filepath.FromSlash(rel))
+		mode := int64(0o644)
 		if fi, err := os.Lstat(abs); err != nil || !fi.Mode().IsRegular() {
 			continue // deleted in the working tree, a symlink, or not a file
 		} else if fi.Size() > maxSnapshotFile {
 			info.Skipped = append(info.Skipped, rel)
 			continue
+		} else if fi.Mode()&0o100 != 0 { // ./gradlew and the like
+			mode = 0o755
 		}
 		f, err := h.openGuarded(role, rel, abs)
 		if err != nil {
@@ -389,7 +392,7 @@ func (h *Host) buildSnapshot(role Role, id string, doc HandoffDoc) ([]byte, erro
 		if total += len(data); total > maxSnapshotBytes {
 			return nil, fmt.Errorf("the files this guest may read are over %d MB: hand off online instead", maxSnapshotBytes>>20)
 		}
-		if err := add("files/"+rel, data); err != nil {
+		if err := add("files/"+rel, data, mode); err != nil {
 			return nil, err
 		}
 		info.Files = append(info.Files, rel)
@@ -399,7 +402,7 @@ func (h *Host) buildSnapshot(role Role, id string, doc HandoffDoc) ([]byte, erro
 		name string
 		data []byte
 	}{{SnapshotManifest, manifest}, {"brief.md", []byte(doc.Brief)}, {"transcript.md", []byte(doc.Transcript)}} {
-		if err := add(file.name, file.data); err != nil {
+		if err := add(file.name, file.data, 0o644); err != nil {
 			return nil, err
 		}
 	}

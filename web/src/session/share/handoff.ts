@@ -3,17 +3,20 @@ import { type Agent, installed, lastAgent, who } from '../../lib/agents';
 import { api, post, q } from '../../lib/api';
 import { button, iconButton, LUCIDE, make, notice, saveFile, toast } from '../../lib/dom';
 import { enhance } from '../../lib/select';
+import { save } from '../../lib/store';
 import { ownsServer } from '../../lib/tabs';
 import type { Session } from '../../types/session';
 import type { FeedLine, ShareGuest } from '../../types/share';
 import { refreshFallbackPicker } from '../card/backendpicker';
 import { getResetTime } from '../card/handoverPolicy';
+import { reload } from '../card/history';
 import { onUsageLimit, send } from '../card/live';
 import { hostDialog } from '../card/remoteForm';
 import { renderCard } from '../card/render';
 import { addSessionHeaderAction, cards, closeSession, focus, newSession } from '../card/session';
-import { HANDOFF_BYTES, handoffDocument, handoffSize, takeoverHeading } from './handoffDocument';
+import { HANDOFF_BYTES, handoffDocument, takeoverHeading } from './handoffDocument';
 import { connectedGuests, hosting, onFeed, onShareChange, refreshShare, shareState } from './state';
+import { handoffSize } from './transcript';
 
 const PREDICT_AT = 0.9;
 
@@ -230,6 +233,7 @@ export async function hostCard() {
   const project = shareState?.guest?.project ?? 'host';
   const session = newSession({ backend: agentFor(agent => agent.shared, 'Claude Code or Codex') });
   session.shared = true;
+  session.host = shareState?.guest?.host;
   refreshFallbackPicker(session);
   const action = actions.get(session);
   if (action) action.hidden = true;
@@ -275,6 +279,38 @@ const failedOnce = new Set<string>();
 /** Tell this Drawa's server a takeover or release is dealt with, so a reloaded page doesn't ask about it again. */
 const handled = (id: string, cid = '') => void post('share', { op: 'handled', id, cid }).catch(() => {});
 
+function nameOffline(session: Session, project: string) {
+  session.title = `${project} (offline copy)`;
+  session.log
+    .querySelector('.empty > p')
+    ?.replaceChildren(
+      `${who(session.backend)} works in a copy of ${project} on this machine, so the host can go offline. Send the changes back from Multiplayer once you’re connected again.`,
+    );
+  renderCard(session);
+  focus(session);
+}
+
+/** Carry on work taken offline: its card, or a new one in the same copy with its last conversation. */
+export async function openOffline(work: { id: string; card: string; project: string }) {
+  const open = cards.find(card => card.cid === work.card);
+  if (open) return focus(open);
+  const session = newSession({ backend: agentFor(agent => agent.ownDir, 'Claude Code') });
+  session.offline = true;
+  refreshFallbackPicker(session);
+  try {
+    const { sid, brief } = await post('share', { op: 'offline-open', id: work.id, cid: session.cid });
+    if (sid) {
+      session.sid = sid;
+      await reload(session);
+    } else session.ta.value = `${takeoverHeading}\n\n${brief}`;
+  } catch (error) {
+    closeSession(session);
+    throw error;
+  }
+  nameOffline(session, work.project);
+  save();
+}
+
 /** The host is going offline: unpack its snapshot on this machine and start a card that works in that copy. */
 async function takeOffline(id: string, brief: string) {
   const project = shareState?.guest?.project ?? 'host';
@@ -285,15 +321,9 @@ async function takeOffline(id: string, brief: string) {
     closeSession(session); // without the copy, there's nowhere for it to work
     throw error;
   });
-  handled(id);
-  session.title = `${project} (offline copy)`;
-  session.log
-    .querySelector('.empty > p')
-    ?.replaceChildren(
-      `${who(session.backend)} works in a copy of ${project} on this machine, so the host can go offline. Send the changes back from Multiplayer once you’re connected again.`,
-    );
-  renderCard(session);
-  focus(session);
+  holding = session;
+  handled(id, session.cid);
+  nameOffline(session, project);
   const left =
     Array.isArray(skipped) && skipped.length ? `\n\nLeft out of the copy for size: ${skipped.join(', ')}.` : '';
   const prompt = `${takeoverHeading}

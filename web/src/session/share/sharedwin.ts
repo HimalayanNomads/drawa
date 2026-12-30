@@ -16,11 +16,11 @@ import { forget } from '../../canvas/graph/graph';
 import { docWindow, MAX } from '../../items/doc';
 import { getBlob } from '../../lib/blobs';
 import type { Editor } from '../../lib/codeedit';
-import { ago, ICON, iconButton, LUCIDE, make, pressed, toast, uuid } from '../../lib/dom';
+import { ago, button, ICON, iconButton, LUCIDE, make, notice, pressed, toast, uuid } from '../../lib/dom';
 import { command } from '../../lib/keys';
 import { enhance, md } from '../../lib/markdown';
 import { onPrefs, prefs } from '../../lib/prefs';
-import { persist } from '../../lib/store';
+import { persist, save } from '../../lib/store';
 import {
   type SavedShared,
   SharedEvent,
@@ -205,6 +205,16 @@ onPrefs(settings => {
   for (const { editor } of editors.values()) void editor.setVim(settings.vim === 'on');
 });
 
+/** Would loading this address ask this Drawa's own server? */
+function fetchesHere(address: string | null) {
+  if (address === null || address.startsWith('#')) return false;
+  try {
+    return new URL(address, location.href).origin === location.origin;
+  } catch {
+    return false;
+  }
+}
+
 const due = new Set<string>();
 /** Redraw a window soon: remote typing lands many times a second, and Markdown is drawn at most every 150ms. */
 function redraw(id: string) {
@@ -236,8 +246,8 @@ function draw(el: HTMLElement) {
   // parsed inert first: what another member wrote never makes this browser fetch from this Drawa's own server
   const parsed = document.createElement('template');
   parsed.innerHTML = md(text);
-  for (const image of parsed.content.querySelectorAll('img'))
-    if (new URL(image.getAttribute('src') ?? '', location.href).origin === location.origin) image.remove();
+  for (const el of parsed.content.querySelectorAll('*:not(a)'))
+    if (['src', 'poster', 'href', 'xlink:href'].some(name => fetchesHere(el.getAttribute(name)))) el.remove();
   out.replaceChildren(parsed.content);
   enhance(out);
 }
@@ -349,6 +359,23 @@ command({
   },
 });
 
+// the host's own windows whose text couldn't be read here: still in the layout, for the next load or the browser
+// that has it. An empty window in their place would look like the text was lost, and could be saved as if it were
+const unread = new Map<string, SavedShared>();
+function keepUnread(saved: SavedShared, why: string) {
+  unread.set(saved.id, saved);
+  const asking = notice(
+    `Couldn’t open the shared window “${saved.title}”: ${why}.`,
+    button('Keep it', 'primary', () => asking.remove()),
+    button('Forget it', '', () => {
+      asking.remove();
+      unread.delete(saved.id);
+      loaded?.closeCopy(saved.id);
+      save();
+    }),
+  );
+}
+
 persist(
   'shared',
   (): SavedShared[] => [
@@ -361,6 +388,7 @@ persist(
     ...[...places]
       .filter(([id]) => !windowOf(id))
       .map(([id, rect]) => ({ id, title: '', side: SharedSide.Guest, rect })),
+    ...[...unread.values()].filter(saved => !windowOf(saved.id)),
   ],
   async (list: SavedShared[]) => {
     if (!Array.isArray(list)) return;
@@ -372,7 +400,8 @@ persist(
     for (const saved of mine)
       try {
         const blob = await getBlob(`shared:${saved.id}`);
-        const state = blob ? new Uint8Array(await blob.arrayBuffer()) : undefined;
+        if (!blob) throw new Error('its text is saved in another browser, or gone');
+        const state = new Uint8Array(await blob.arrayBuffer());
         module.openCopy({
           id: saved.id,
           side: SharedSide.Host,
@@ -382,8 +411,8 @@ persist(
           state,
         });
         sharedWindow(saved);
-      } catch {
-        // one bad window doesn't stop the rest
+      } catch (error) {
+        keepUnread(saved, (error as Error).message);
       }
   },
 );

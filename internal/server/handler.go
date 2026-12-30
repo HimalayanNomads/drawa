@@ -354,6 +354,10 @@ func doGET(w http.ResponseWriter, r *http.Request) {
 		serveRaw(w, r, q.Get("path"))
 		return
 	}
+	if path == "/api/share" && !loopback(r) { // like its POST: guests and pending edits are for this machine only
+		sendJSON(w, map[string]any{"feed": 0, "trusted": false, "host": map[string]any{"sharing": false}, "guest": nil}, 200)
+		return
+	}
 	route, found := getRoutes[path]
 	if !found {
 		http.Error(w, "", 404)

@@ -205,7 +205,7 @@ func TestOfflineHandoffRoundTrip(t *testing.T) {
 
 	// back online with a new invite: the changes arrive as proposals, the deletion as a note
 	_, link2 := relayed(t, h, "Sam")
-	sent, deleted, err := link2.ReturnOffline(context.Background(), work)
+	sent, deleted, _, err := link2.ReturnOffline(context.Background(), work)
 	if err != nil || len(sent) != 2 || len(deleted) != 1 || deleted[0] != "old.txt" {
 		t.Fatalf("return: %v %v %v", sent, deleted, err)
 	}

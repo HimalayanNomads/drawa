@@ -243,6 +243,13 @@ func (h *Host) Invite(name, role string) (Guest, string, error) {
 	return *guest, token, nil
 }
 
+// ID names this project on this machine to guests, the same in every session, so their cards and offline copies know
+// which host they belong to.
+func (h *Host) ID() string {
+	name, _ := os.Hostname()
+	return HashBytes([]byte(name + "\x00" + h.Root()))[:16]
+}
+
 // Reinvite makes a new code for a guest whose connection is gone for good (a reloaded page ends WebRTC): they come
 // back as themselves, with their role, waiting edits, shared windows and the work they hold. Their old token stops.
 func (h *Host) Reinvite(id string) (Guest, string, error) {

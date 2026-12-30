@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -42,5 +43,67 @@ func TestCardsThatWorkElsewhere(t *testing.T) {
 	}
 	if status, body := call(t, srv, "POST", "/api/rewind", `{"cid":"`+cid+`","uuid":"`+msg+`"}`); status != 404 {
 		t.Fatalf("its turn can be undone in this project: %d %s", status, body)
+	}
+}
+
+// A card made for one host's project isn't sent on to another's, whose tools would then answer its agent.
+func TestSharedCardsKeepToTheirHost(t *testing.T) {
+	t.Cleanup(StopSharing)
+	srv := httptest.NewServer(Handler())
+	defer srv.Close()
+	const ana, ben = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
+	if status, body := sharePost(t, srv, map[string]any{"op": "join", "join": map[string]any{"project": "p", "role": "reader", "token": strings.Repeat("a", 64), "host": ben}}); status != 200 {
+		t.Fatalf("join: %d %s", status, body)
+	}
+	const cid = "99999999-9999-4999-8999-999999999999"
+	status, body := call(t, srv, "POST", "/api/send", `{"cid":"`+cid+`","p":"hi","shared":true,"host":"`+ana+`"}`)
+	if status != http.StatusConflict || !strings.Contains(body, "another host") || currentLink().IsCard(cid) {
+		t.Fatalf("%d %s", status, body)
+	}
+}
+
+// The page's own calls aren't the agent's: shared windows' edits would pass as typed by hand.
+func TestAgentsGetOnlyTheListedHostTools(t *testing.T) {
+	t.Cleanup(StopSharing)
+	srv := httptest.NewServer(Handler())
+	defer srv.Close()
+	const cid = "99999999-9999-4999-8999-99999999999a"
+	lv := live.NewForTest("t"+strings.Repeat("4", 31), "g1")
+	live.Mu.Lock()
+	live.Registry[cid] = lv
+	live.Mu.Unlock()
+	t.Cleanup(func() { live.Mu.Lock(); delete(live.Registry, cid); live.Mu.Unlock() })
+	sharePost(t, srv, map[string]any{"op": "join", "join": map[string]any{"project": "p", "role": "reader", "token": strings.Repeat("a", 64)}})
+	sharePost(t, srv, map[string]any{"op": "card", "cid": cid})
+	for tool, want := range map[string]string{"shared": "no such tool", "handoff_snapshot": "no such tool", "read_file": "isn't connected"} {
+		_, raw := mcpPost(t, srv, "/share-mcp/"+cid+"/"+lv.Token, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": tool, "arguments": map[string]any{}}})
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("%s: %s", tool, raw)
+		}
+	}
+}
+
+// Guests, roles and pending edits are shown on this machine only, like the rest of multiplayer.
+func TestOtherDevicesDontSeeTheShareState(t *testing.T) {
+	t.Cleanup(StopSharing)
+	sharePost(t, httptest.NewServer(Handler()), map[string]any{"op": "join", "join": map[string]any{"project": "ana-secret", "role": "reader", "token": strings.Repeat("a", 64)}})
+	net, token := config.Net, config.NetToken
+	config.Net, config.NetToken = true, "testtok1testtok1testtok1"
+	t.Cleanup(func() { config.Net, config.NetToken = net, token })
+	for via, sees := range map[string]bool{"": true, "100.64.0.7": false} {
+		req := httptest.NewRequest("GET", "/api/share", nil)
+		req.RemoteAddr = "127.0.0.1:5000"
+		req.Host = selfHost
+		if via != "" {
+			req = req.WithContext(context.WithValue(req.Context(), fromTailnet{}, true))
+			req.Header.Set("X-Forwarded-For", via)
+			req.AddCookie(&http.Cookie{Name: netCookie, Value: config.NetToken})
+		}
+		rec := httptest.NewRecorder()
+		doGET(rec, req)
+		if strings.Contains(rec.Body.String(), "ana-secret") != sees || rec.Code != 200 {
+			t.Errorf("from %q: %d %s", via, rec.Code, rec.Body)
+		}
 	}
 }

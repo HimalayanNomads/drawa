@@ -35,7 +35,15 @@ import { cards, clearSession, closeSession, cur, focus, newSession } from './ses
 // with a draft in its box (drafts.ts): it has no process, and reads as such.
 type Routing = Pick<
   Session,
-  'fallback' | 'guestFallback' | 'segments' | 'standbyUntil' | 'limitedUntil' | 'switching' | 'shared' | 'offline'
+  | 'fallback'
+  | 'guestFallback'
+  | 'segments'
+  | 'standbyUntil'
+  | 'limitedUntil'
+  | 'switching'
+  | 'shared'
+  | 'host'
+  | 'offline'
 >;
 type SavedCard = Rect &
   Routing & {
@@ -83,6 +91,7 @@ persist(
           limitedUntil: S.limitedUntil,
           switching: S.switching,
           shared: S.shared || undefined,
+          host: S.host,
           offline: S.offline || undefined,
           content: ownCardContent(S.card),
           state: S.card.dataset.state,
@@ -211,6 +220,7 @@ function setRouting(S: Session, routing: Routing) {
     limitedUntil: routing.limitedUntil,
     switching: routing.switching,
     shared: routing.shared,
+    host: routing.host,
     offline: routing.offline,
   });
   refreshFallbackPicker(S);

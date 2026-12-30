@@ -121,6 +121,21 @@ const (
 	errSharedData = sharedErr("that update isn't base64")
 )
 
+// size is about what an update takes in an answer: many small ones are mostly their JSON.
+func (u sharedUpdate) size() int { return len(u.Data) + 6*len(u.By) + 64 }
+
+// sharedRight is a member's right on w now: what the owner gave, no more than their role still allows. Callers hold
+// h.mu.
+func (h *Host) sharedRight(w *sharedWin, who string) string {
+	right := w.members[who]
+	if right == RightEdit && who != hostName {
+		if guest := h.guestNamed(who); guest == nil || !h.mayEdit(guest) {
+			return RightView
+		}
+	}
+	return right
+}
+
 // SharedFrames runs one member's batch. who is a guest's name (set by the host's server from the invite) or "host".
 // Every answer is for the frame at the same place; a frame that can't be done answers with an "error".
 func (h *Host) SharedFrames(who string, frames []map[string]any) []map[string]any {
@@ -128,13 +143,14 @@ func (h *Host) SharedFrames(who string, frames []map[string]any) []map[string]an
 		frames = frames[:maxSharedFrames]
 	}
 	replies := make([]map[string]any, 0, len(frames))
+	room := sharedFetchBytes // for the updates in the whole answer: past maxAnswer, the guest's end cuts it
 	for _, f := range frames {
-		replies = append(replies, h.sharedFrame(who, f))
+		replies = append(replies, h.sharedFrame(who, f, &room))
 	}
 	return replies
 }
 
-func (h *Host) sharedFrame(who string, f map[string]any) map[string]any {
+func (h *Host) sharedFrame(who string, f map[string]any, room *int) map[string]any {
 	op, id := str(f, "op"), str(f, "win")
 	reply := map[string]any{"op": op, "win": id}
 	var audits []AuditEntry
@@ -161,14 +177,14 @@ func (h *Host) sharedFrame(who string, f map[string]any) map[string]any {
 	w := h.wins[id]
 	right := ""
 	if w != nil {
-		right = w.members[who]
+		right = h.sharedRight(w, who)
 	}
 	owner := who == hostName || (w != nil && who == w.Owner)
 	switch op {
 	case "list":
 		mine := []map[string]any{}
 		for _, w := range h.wins {
-			if r := w.members[who]; r != "" {
+			if r := h.sharedRight(w, who); r != "" {
 				entry := map[string]any{"win": w.ID, "title": w.Title, "owner": w.Owner, "right": r, "n": w.seq}
 				if who == hostName || who == w.Owner { // who may see what: only for the one who sets it
 					entry["members"] = maps.Clone(w.members) // the answer is encoded after the lock is gone
@@ -248,12 +264,12 @@ func (h *Host) sharedFrame(who string, f map[string]any) map[string]any {
 		}
 		after := max(intArg(f, "after"), 0)
 		var out []sharedUpdate
-		size, more := 0, false
+		more := false
 		for _, u := range w.log {
 			if u.N <= after {
 				continue
 			}
-			if size += len(u.Data); size > sharedFetchBytes && len(out) > 0 {
+			if *room -= u.size(); *room < 0 {
 				more = true
 				break
 			}
@@ -276,7 +292,8 @@ func (h *Host) sharedFrame(who string, f map[string]any) map[string]any {
 			switch {
 			case base > w.seq:
 				reply["reset"] = true // the host's server restarted: the numbers began again
-			case w.seq-base <= sharedCatchUp && logBytes(w.log[base:]) <= sharedFetchBytes:
+			case w.seq-base <= sharedCatchUp && logBytes(w.log[base:]) <= *room:
+				*room -= logBytes(w.log[base:])
 				reply["updates"] = w.log[base:]
 			}
 			return reply

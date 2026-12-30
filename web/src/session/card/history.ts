@@ -54,8 +54,37 @@ persist(
   0,
 );
 
+// Conversations about someone else's project (multiplayer): opened again from History, a card must not go on with one
+// in this project, with this project's files.
+type Elsewhere = Pick<Session, 'shared' | 'host' | 'offline'> & { sid: string };
+const KEEP_ELSEWHERE = 300;
+let elsewhere: Elsewhere[] = [];
+persist(
+  'elsewhere',
+  () => elsewhere,
+  (saved: Elsewhere[]) => {
+    elsewhere = saved.filter(one => typeof one?.sid === 'string');
+  },
+  0,
+);
+
+function rememberElsewhere({ sid, segments, shared, host, offline }: Session) {
+  if (!shared && !offline) return;
+  const sids = [...(segments ?? []).map(segment => segment.sid), ...(sid ? [sid] : [])];
+  elsewhere = [
+    ...elsewhere.filter(one => !sids.includes(one.sid)),
+    ...sids.map(id => ({ sid: id, shared, host, offline })),
+  ].slice(-KEEP_ELSEWHERE);
+}
+
+function restoreElsewhere(S: Session, id: string) {
+  const { shared, host, offline } = elsewhere.find(one => one.sid === id) ?? {};
+  Object.assign(S, { shared, host, offline });
+}
+
 /** The CLIs retain the transcripts. Remember how to reopen them together from Drawa's History. */
 export function rememberHandover(S: Session) {
+  rememberElsewhere(S);
   const first = S.segments?.[0];
   if (!first) return;
   const { sid, backend, model, effort, mode, title, fallback, segments, standbyUntil, limitedUntil, switching } = S;
@@ -254,6 +283,7 @@ export async function resume(
     const S = newSession({ backend: routed.backend });
     const { model, effort, mode, ...conversation } = routed;
     Object.assign(S, { ...conversation, segments: routed.segments?.slice() });
+    restoreElsewhere(S, s.id);
     setModel(S, model);
     setEffort(S, effort);
     setMode(S, mode, false);
@@ -270,6 +300,7 @@ export async function resume(
   S.sid = s.id;
   S.segments = s.segments;
   S.title = s.title.slice(0, 48);
+  if (!at) restoreElsewhere(S, s.id); // (a reload's card carries its own)
   await fill(S, o.got ?? api(sessionPath(s.id, backend)), !!(at && s.cid));
   redraw();
   if (!at) centerOn(S.card);

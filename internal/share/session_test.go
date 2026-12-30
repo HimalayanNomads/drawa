@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -285,7 +287,7 @@ func TestOfflineWorkGoesBackAgain(t *testing.T) {
 	for _, text := range []string{"a\r\nB\r\n", "a\r\nB2\r\n"} {
 		os.WriteFile(filepath.Join(work.Dir, "win.txt"), []byte(text), 0o644)
 		work = OfflineWorks()[0] // as the server reads it
-		if sent, _, err := link.ReturnOffline(context.Background(), work); err != nil || len(sent) != 1 {
+		if sent, _, _, err := link.ReturnOffline(context.Background(), work); err != nil || len(sent) != 1 {
 			t.Fatalf("return: %v %v", sent, err)
 		}
 		decideAll(t, h, 1)
@@ -293,7 +295,7 @@ func TestOfflineWorkGoesBackAgain(t *testing.T) {
 			t.Fatalf("on the host: %q, want %q", data, text)
 		}
 	}
-	if sent, _, err := link.ReturnOffline(context.Background(), OfflineWorks()[0]); err != nil || len(sent) != 0 {
+	if sent, _, _, err := link.ReturnOffline(context.Background(), OfflineWorks()[0]); err != nil || len(sent) != 0 {
 		t.Fatalf("nothing new to send: %v %v", sent, err)
 	}
 }
@@ -344,5 +346,266 @@ func TestLinkKeepsWhatThePageHasntSeen(t *testing.T) {
 	link.Event(Event{Type: "release", Handoff: "h1"})
 	if pending()["type"] != "release" || link.State()["card"] != "card" {
 		t.Fatalf("release: %v", link.State())
+	}
+}
+
+// Nothing of Drawa's own environment reaches a command, not even through its parent's /proc entry.
+func TestCommandsCantReadTheHostsEnvironment(t *testing.T) {
+	runner := detectRunner()
+	if runner.Name() != "bwrap" {
+		t.Skip("no bubblewrap on this machine")
+	}
+	t.Setenv("DRAWA_TEST_KEY", "sk-secret")
+	root := gitProject(t, map[string]string{"a.txt": "a\n"})
+	spec, err := runSpecFor(root, root, Command{Argv: []string{"/bin/sh", "-c", "cat /proc/*/environ; echo ran"}}, DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Timeout = 30 * time.Second
+	result, err := runner.Run(context.Background(), spec)
+	if err != nil || !strings.Contains(result.Output, "ran") || strings.Contains(result.Output, "sk-secret") {
+		t.Fatalf("%v: %q", err, result.Output)
+	}
+}
+
+func TestCIAndBuildFilesAlwaysAsk(t *testing.T) {
+	for _, rel := range []string{".gitlab-ci.yml", ".circleci/config.yml", "Jenkinsfile", "docker-compose.yaml", "compose.yml", "app/build.gradle", "CMakeLists.txt", "pom.xml"} {
+		if !matchAny(BuiltinAlwaysAsk, rel, true) {
+			t.Errorf("%s is written without asking", rel)
+		}
+	}
+}
+
+// A check taken out of share.json while an edit waits didn't pass: it never ran.
+func TestMissingCheckFails(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	h.runner = &fakeRunner{}
+	got := h.checkCopy(&Proposal{Path: "a.txt", content: []byte("b\n")}, []string{"lint"})
+	if len(got) != 1 || got[0].OK {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// An edit the host can't be shown as it will be written isn't offered: the guest's own diff may say otherwise.
+func TestEditThatCantBeShownIsRefused(t *testing.T) {
+	root := gitProject(t, map[string]string{"src/a.go": original})
+	h := newHost(t, root)
+	_, token := invite(t, h, "Sam", "editor")
+	diff := strings.Replace(diffReturn("1", "2"), "return 2", "return 2 \x00", 1)
+	if text, failed := run(t, h, token, "propose_edit", map[string]any{"path": "src/a.go", "diff": diff, "baseHash": sha(original)}); !failed || !strings.Contains(text, "binary") {
+		t.Fatalf("%q", text)
+	}
+}
+
+// A call relayed over a channel that is gone fails at once instead of waiting out its hour.
+func TestLostChannelEndsItsCalls(t *testing.T) {
+	for _, how := range []string{"failed", "kicked"} {
+		link, _ := Join(JoinInfo{Token: strings.Repeat("a", 64)}, NewFeed(nil))
+		link.UseWebRTC("")
+		done := make(chan bool, 1)
+		go func() {
+			_, failed := link.CallRaw(context.Background(), "run_named_command", nil)
+			done <- failed
+		}()
+		for waiting := 0; waiting == 0; time.Sleep(time.Millisecond) {
+			link.mu.Lock()
+			waiting = len(link.calls)
+			link.mu.Unlock()
+		}
+		if how == "failed" {
+			link.Failed("webrtc", "gone")
+		} else {
+			link.Event(Event{Type: "kicked"})
+		}
+		select {
+		case failed := <-done:
+			if !failed {
+				t.Error("answered without an error")
+			}
+		case <-time.After(2 * time.Second):
+			t.Errorf("%s: the call still waits", how)
+		}
+		link.Leave()
+	}
+}
+
+// Hours of typing are many tiny updates: an answer is bounded by its size as sent, over a whole batch.
+func TestFetchFitsInAnAnswer(t *testing.T) {
+	h := newHost(t, project(t, map[string]string{"a.txt": "a\n"}))
+	_, token := invite(t, h, "Sam", "editor")
+	var frames []any
+	for _, id := range []string{"win-0001", "win-0002", "win-0003"} {
+		hostFrame(h, map[string]any{"op": "create", "win": id})
+		hostFrame(h, map[string]any{"op": "rights", "win": id, "member": "Sam", "right": RightEdit})
+		h.mu.Lock()
+		for range 15000 {
+			h.sharedAppend(h.wins[id], hostName, "hand", "AAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+		}
+		h.mu.Unlock()
+		frames = append(frames, map[string]any{"op": "fetch", "win": id, "after": 0.0})
+	}
+	text, failed := run(t, h, token, "shared", map[string]any{"frames": frames})
+	if failed || len(text) > maxAnswer {
+		t.Fatalf("%d bytes", len(text))
+	}
+	// and it gets there: fetching on ends with everything
+	after, latest := 0.0, 1.0
+	for range 40 {
+		r := frame(t, h, token, map[string]any{"op": "fetch", "win": "win-0003", "after": after})
+		updates := r["updates"].([]any)
+		after, latest = updates[len(updates)-1].(map[string]any)["n"].(float64), r["latest"].(float64)
+		if after == latest {
+			return
+		}
+	}
+	t.Fatalf("read %v of %v", after, latest)
+}
+
+// A role that loses its write paths loses its hold on shared windows with them.
+func TestSharedRightFollowsTheRole(t *testing.T) {
+	root := gitProject(t, map[string]string{"a.txt": "a\n", ConfigFile: `{"roles":{"editor":{"read":["**"],"write":["**"]}}}`})
+	h := newHost(t, root)
+	_, token := invite(t, h, "Sam", "editor")
+	hostFrame(h, map[string]any{"op": "create", "win": win})
+	hostFrame(h, map[string]any{"op": "rights", "win": win, "member": "Sam", "right": RightEdit})
+	cfg := *h.guard.config()
+	cfg.Roles = map[string]Role{"editor": {Read: []string{"**"}}}
+	h.guard.SetConfig(&cfg)
+	if r := frame(t, h, token, map[string]any{"op": "update", "win": win, "base": 0.0, "data": "AAAA"}); r["error"] != "view only" {
+		t.Fatalf("%v", r)
+	}
+}
+
+// Over the tailnet: a host that stops answering shows as gone and comes back by itself; one that no longer knows the
+// guest ends the link.
+func TestTailnetGuestNoticesTheHostGoing(t *testing.T) {
+	saved := eventsBackoff
+	eventsBackoff = 10 * time.Millisecond
+	t.Cleanup(func() { eventsBackoff = saved })
+	var mode atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/hello":
+			writeJSON(w, 200, map[string]any{"token": strings.Repeat("b", 64)})
+		case mode.Load() == 0:
+			time.Sleep(5 * time.Millisecond)
+			writeJSON(w, 200, map[string]any{"events": []Event{}})
+		case mode.Load() == 1:
+			writeJSON(w, 502, map[string]string{"error": "down"})
+		default:
+			writeJSON(w, 401, map[string]string{"error": "who?"})
+		}
+	}))
+	defer srv.Close()
+	link, err := Join(JoinInfo{Token: strings.Repeat("a", 64), Tailnet: strings.TrimPrefix(srv.URL, "http://")}, NewFeed(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Leave()
+	if err := link.DialTailnet(); err != nil {
+		t.Fatal(err)
+	}
+	becomes := func(want string) {
+		t.Helper()
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			if link.State()["transport"] == want {
+				return
+			}
+		}
+		t.Fatalf("transport never became %q", want)
+	}
+	mode.Store(1)
+	becomes("")
+	mode.Store(0)
+	becomes("tailnet")
+	mode.Store(2)
+	becomes("")
+	if link.ctx.Err() == nil {
+		t.Fatal("still polling a host that refused it")
+	}
+}
+
+// What an offline copy sends back: scripts stay runnable, names that look like patterns are only themselves, the
+// guest's ignore list hides nothing, what a proposal can't carry is named, a rejection reaches the page, and only
+// the host it came from gets it.
+func TestOfflineWorkGoesBackWhole(t *testing.T) {
+	wait := relayedWait
+	relayedWait = 10 * time.Millisecond // each decision comes after the call has answered "pending"
+	t.Cleanup(func() { relayedWait = wait })
+	ignore, global := filepath.Join(t.TempDir(), "ignore"), filepath.Join(t.TempDir(), "gitconfig")
+	os.WriteFile(ignore, []byte("*.local.md\n"), 0o644)
+	os.WriteFile(global, []byte("[core]\n\texcludesFile = "+ignore+"\n"), 0o644)
+	root := gitProject(t, map[string]string{"app/[id].tsx": "a\n", "app/i.tsx": "a\n", "run.sh": "#!/bin/sh\n"})
+	os.Chmod(filepath.Join(root, "run.sh"), 0o755)
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	h := newHost(t, root)
+	guest, link := relayed(t, h, "Sam")
+	link.Host = h.ID()
+	offlineDir(t)
+	id, err := h.Handoff(guest.ID, HandoffDoc{Brief: "# Task", Offline: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := link.TakeOffline(context.Background(), id, "6f2b8c1e-0000-4000-8000-0000000000b4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(filepath.Join(work.Dir, "run.sh")); info.Mode()&0o100 == 0 {
+		t.Error("run.sh can't be run")
+	}
+	for rel, text := range map[string]string{"app/[id].tsx": "b\n", "app/i.tsx": "b\n", "notes.local.md": "n\n", "logo.png": "\x89PNG\x00\x01", "empty.py": ""} {
+		os.WriteFile(filepath.Join(work.Dir, rel), []byte(text), 0o644)
+	}
+	work = OfflineWorks()[0]
+	link.Host = "0123456789abcdef"
+	if _, _, _, err := link.ReturnOffline(context.Background(), work); err == nil {
+		t.Fatal("the work went to another host")
+	}
+	link.Host = h.ID()
+	sent, _, byHand, err := link.ReturnOffline(context.Background(), work)
+	if err != nil || len(sent) != 3 || strings.Join(byHand, " ") != "empty.py logo.png" {
+		t.Fatalf("sent %v, by hand %v: %v", sent, byHand, err)
+	}
+	for _, p := range waitPending(t, h, 3) {
+		if strings.Count(p.Diff, "@@ -") != 1 {
+			t.Errorf("%s: %s", p.Path, p.Diff)
+		}
+		time.Sleep(50 * time.Millisecond)
+		h.Decide(p.ID, p.Path != "app/i.tsx")
+	}
+	h.mu.Lock()
+	events := append([]Event(nil), h.guests[guest.ID].events...)
+	h.mu.Unlock()
+	for _, event := range events { // as the page forwards them; some come before the call's own answer
+		link.Event(event)
+	}
+	for end := time.Now().Add(6 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		lines, _ := link.feed.Since(0)
+		text := strings.Join(lines, "")
+		if strings.Count(text, `"offline-return"`) == 3 && strings.Contains(text, `"failed":true,"id":"`+id+`","path":"app/i.tsx"`) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the page wasn't told: %s", text)
+		}
+	}
+	const card = "6f2b8c1e-0000-4000-8000-0000000000b5"
+	if _, _, err := OpenOffline(id, card); err != nil || OfflineCardDir(card) != work.Dir {
+		t.Fatalf("opened in another card: %v", err)
+	}
+}
+
+// Asking about many returned files outruns the host's rate limit: the return waits, it doesn't fail.
+func TestReturnWaitsForTheRateLimit(t *testing.T) {
+	saved := returnRetry
+	returnRetry = 50 * time.Millisecond
+	t.Cleanup(func() { returnRetry = saved })
+	root := gitProject(t, map[string]string{"a.txt": "a\n", ConfigFile: `{"roles":{"editor":{"read":["**"],"write":["**"],"perMinute":60}}}`})
+	h := newHost(t, root)
+	_, link := relayed(t, h, "Sam")
+	for i := range 61 { // the bucket holds 60; the next comes after a second
+		if _, err := link.hostHash(context.Background(), "a.txt"); err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
 	}
 }

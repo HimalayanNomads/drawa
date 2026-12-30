@@ -126,6 +126,8 @@ function assembler() {
 
 /* ---------- the host's side: one peer per invited guest ---------- */
 
+const DROPPED_MS = 15_000; // disconnected this long: it isn't coming back
+
 interface HostPeer {
   pc: RTCPeerConnection;
   channel: RTCDataChannel;
@@ -339,10 +341,14 @@ export async function answerInvite(offer: string, token: string, callbacks: Gues
       }
     };
   };
+  let dropping: number | undefined;
   pc.onconnectionstatechange = () => {
+    clearTimeout(dropping);
     if (guestPeer !== peer) return;
     if (pc.connectionState === 'failed') callbacks.failed('no direct route between the two machines (NAT, no TURN)');
-    if (pc.connectionState === 'disconnected' && welcomed) callbacks.failed('the connection dropped');
+    // a few lost packets (another Wi-Fi access point) read as disconnected too, and mostly come back by themselves
+    if (pc.connectionState === 'disconnected' && welcomed)
+      dropping = window.setTimeout(() => guestPeer === peer && callbacks.failed('the connection dropped'), DROPPED_MS);
   };
   await pc.setRemoteDescription({ type: 'offer', sdp: offer });
   await pc.setLocalDescription(await pc.createAnswer());

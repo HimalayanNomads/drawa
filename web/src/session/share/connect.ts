@@ -44,6 +44,7 @@ export async function invite(name: string, role: string, view: CodeView, guest?:
     v: 1,
     kind: 'invite',
     project: made.project,
+    host: made.host,
     role,
     guest: made.guest,
     token: made.token,
@@ -62,17 +63,20 @@ export async function join(pasted: string, show: (code: string) => void) {
   const code = await decodeCode('invite', pasted);
   await post('share', {
     op: 'join',
-    join: { project: code.project, role: code.role, token: code.token, tailnet: code.tailnet },
+    join: { project: code.project, role: code.role, token: code.token, host: code.host, tailnet: code.tailnet },
   });
   tried = { webrtc: false, tailnet: false };
   const failed = (why: string) => void webrtcFailed(why);
-  const sdp = await answerInvite(code.sdp, code.token, {
+  await refreshShare(); // a failure below is this link's
+  const answering = answerInvite(code.sdp, code.token, {
     welcomed: token => {
       clearTimeout(waiting);
       void post('share', { op: 'webrtc', token }).then(refreshShare, failed);
     },
     failed,
   });
+  const sdp = await answering.catch(error => webrtcFailed((error as Error).message)); // WebRTC is off in this browser
+  if (!sdp) return;
   await copyPaste(show, () => Promise.reject()).answer({ v: 1, kind: 'reply', guest: code.guest, sdp });
   clearTimeout(waiting);
   waiting = window.setTimeout(

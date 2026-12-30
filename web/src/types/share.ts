@@ -91,6 +91,7 @@ export interface HostState {
 
 export interface GuestState {
   project: string;
+  host: string; // the host's id: cards and offline copies belong to one
   role: string;
   transport: ShareTransport;
   tailnet: boolean; // the invite offered a tailnet address
@@ -114,6 +115,7 @@ export interface InviteCode {
   v: 1;
   kind: 'invite';
   project: string;
+  host: string; // names the host's project on their machine, the same in every invite
   role: string;
   guest: string; // the host's id for this guest: its reply code names it
   token: string;

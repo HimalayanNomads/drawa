@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -195,7 +196,7 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			fail(400, err)
 			return
 		}
-		okay(map[string]any{"guest": guest.ID, "token": token, "role": guest.Role, "tailnet": host.TailnetAddr(), "project": host.Name})
+		okay(map[string]any{"guest": guest.ID, "token": token, "role": guest.Role, "tailnet": host.TailnetAddr(), "project": host.Name, "host": host.ID()})
 	case "kick":
 		if needHost() {
 			if err := host.Kick(body.Guest); err != nil {
@@ -280,6 +281,17 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		okay(map[string]any{"dir": work.Dir, "project": work.Project, "skipped": work.Skipped})
 	case "offline-list": // offline handoffs on this machine, to send back
 		okay(map[string]any{"works": share.OfflineWorks()})
+	case "offline-open": // carry on an offline copy in a new card
+		if !config.UUIDRe.MatchString(body.Cid) {
+			fail(400, errors.New("bad card id"))
+			return
+		}
+		work, sid, err := share.OpenOffline(body.ID, body.Cid)
+		if err != nil {
+			fail(404, err)
+			return
+		}
+		okay(map[string]any{"dir": work.Dir, "sid": sid, "brief": work.Brief})
 	case "offline-return": // connected to the host again: send an offline handoff's changes as proposals
 		if !needLink() {
 			return
@@ -294,12 +306,12 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			fail(404, errors.New("no such offline handoff on this machine"))
 			return
 		}
-		sent, deleted, err := link.ReturnOffline(r.Context(), work)
+		sent, deleted, byHand, err := link.ReturnOffline(r.Context(), work)
 		if err != nil {
 			fail(409, err)
 			return
 		}
-		okay(map[string]any{"sent": sent, "deleted": deleted})
+		okay(map[string]any{"sent": sent, "deleted": deleted, "byHand": byHand})
 	case "handback":
 		if needHost() {
 			if err := host.Handback(); err != nil {
@@ -483,8 +495,8 @@ func handleShareMCP(w http.ResponseWriter, r *http.Request, cid, token string) {
 		name, _ := params["name"].(string)
 		args, _ := params["arguments"].(map[string]any)
 		text, isError := "This card isn't joined to a host any more.", true
-		if name == "handoff_context" || name == "handback_context" || name == "handoff_snapshot" {
-			text = "handoff transfers are available from the Multiplayer interface"
+		if !slices.ContainsFunc(share.HostTools, func(tool map[string]any) bool { return tool["name"] == name }) {
+			text = "no such tool: " + name // handoff transfers and shared windows are the page's own calls
 		} else if link != nil && link.IsCard(cid) {
 			text, isError = link.Call(r.Context(), name, args)
 		}
