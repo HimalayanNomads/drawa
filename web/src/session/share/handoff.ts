@@ -1,6 +1,6 @@
 import { menuSection } from '../../canvas/core/menu';
-import { who } from '../../lib/agents';
-import { post } from '../../lib/api';
+import { type Agent, installed, lastAgent, who } from '../../lib/agents';
+import { api, post, q } from '../../lib/api';
 import { button, iconButton, LUCIDE, make, notice, saveFile, toast } from '../../lib/dom';
 import { enhance } from '../../lib/select';
 import type { Session } from '../../types/session';
@@ -200,10 +200,18 @@ setInterval(() => {
   }
 }, 60_000);
 
+/** The agent a multiplayer card starts with: your usual one if it can do this, else the first installed one that can. */
+function agentFor(can: (agent: Agent) => boolean | undefined, needs: string) {
+  const able = installed().filter(can);
+  const agent = able.find(({ name }) => name === lastAgent()) ?? able[0];
+  if (!agent) throw new Error(`Install ${needs} to work on a host’s project.`);
+  return agent.name;
+}
+
 /** A card on this machine whose agent works on the host's project through its tools. */
 export async function hostCard() {
   const project = shareState?.guest?.project ?? 'host';
-  const session = newSession();
+  const session = newSession({ backend: agentFor(agent => agent.shared, 'Claude Code or Codex') });
   session.shared = true;
   refreshFallbackPicker(session);
   const action = actions.get(session);
@@ -243,7 +251,9 @@ ${markdown}`;
 /** The host is going offline: unpack its snapshot on this machine and start a card that works in that copy. */
 async function takeOffline(id: string, brief: string) {
   const project = shareState?.guest?.project ?? 'host';
-  const session = newSession();
+  const session = newSession({ backend: agentFor(agent => agent.ownDir, 'Claude Code') });
+  session.offline = true;
+  refreshFallbackPicker(session);
   const { dir, skipped } = await post('share', { op: 'handoff-offline', id, cid: session.cid });
   session.title = `${project} (offline copy)`;
   session.log
@@ -310,11 +320,34 @@ onFeed('release', line => {
   );
 });
 
+/** The guest's whole conversation, to read before your agent may: it's text someone else wrote, so that's off until you
+ *  tick it, and stays off when it can't be shown whole. */
+async function returnedConversation(path: string) {
+  const file = await api<{ text: string | null; cut?: boolean }>(`file?path=${q(path)}`).catch(() => undefined);
+  const field = make('div');
+  if (!file?.text || file.cut) {
+    field.append(make('p', 'share-hint', `The guest’s whole conversation can’t be shown here. It’s saved in ${path}.`));
+    return { field, allowed: () => false };
+  }
+  const allow = make('input');
+  allow.type = 'checkbox';
+  const row = make('label', 'share-check-row');
+  row.append(allow, 'Let my agent read the guest’s whole conversation too');
+  const conversation = make('textarea', 'share-code');
+  conversation.rows = 8;
+  conversation.readOnly = true;
+  conversation.value = file.text;
+  conversation.setAttribute('aria-label', 'The guest’s whole conversation');
+  field.append(conversation, row);
+  return { field, allowed: () => allow.checked };
+}
+
 onFeed('handback', line => {
   const session = limited?.id === line.id ? limited?.session : undefined;
   const asking = notice(
     `${line.guest} shared their progress.`,
-    button('Review progress', 'primary', () => {
+    button('Review progress', 'primary', async () => {
+      const share = line.transcript ? await returnedConversation(line.transcript) : undefined;
       reviewMarkdown(
         'Review returned progress',
         'Review this brief from your guest before sending it to your agent.',
@@ -323,7 +356,7 @@ onFeed('handback', line => {
         async markdown => {
           const target = session?.card.isConnected ? session : newSession();
           focus(target);
-          const rest = line.transcript
+          const rest = share?.allowed()
             ? `\n\nThe guest’s whole conversation is in ${line.transcript}. Read it only for detail the brief leaves out.`
             : '';
           if (
@@ -338,6 +371,7 @@ ${markdown}`,
           asking.remove();
           if (limited?.id === line.id) limited = undefined;
         },
+        share?.field,
       );
     }),
     button('Dismiss', '', () => asking.remove()),
