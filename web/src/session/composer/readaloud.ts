@@ -73,8 +73,10 @@ export const spokeReply = (S: Session) => !!readings.get(S)?.voice;
  *  where voice mode is on for it, not by both. (The tab of one of its windows, a sub-agent's say, doesn't read it.) */
 const readsHere = (S: Session) =>
   !talksElsewhere(S) && (only ? only === S.cid && document.hasFocus() : !seenInOwnTab(S.cid));
-/** A reply read aloud without voice mode: the focused card's, when you've asked for that in Settings. */
-const readsTyped = (S: Session) => prefs().readAloud === 'always' && S === cur && !voiceModeOn() && readsHere(S);
+/** A reply read aloud without voice mode: the focused card's, when you've asked for that in Settings and the message it
+ *  answers was sent from this device (lib/sent.ts). */
+const readsTyped = (S: Session) =>
+  prefs().readAloud === 'always' && !!S.askedHere && S === cur && !voiceModeOn() && readsHere(S);
 
 const passed = new WeakMap<Element, number>(); // how much of a block came while it wasn't this tab's, or card's, to read
 
@@ -98,7 +100,8 @@ onReplyText((S, block, markdown, done, live) => {
       reading = beginReply(S, undefined, reading?.finishing);
     }
   }
-  if (!reading || reading.finishing) return;
+  // false: asked on another device (voice mode here may be waiting on the turn all the same)
+  if (!reading || reading.finishing || S.askedHere === false) return;
   const text = speakable(markdown, done),
     from = reading.said.get(block) ?? passed.get(block) ?? 0,
     upTo = done ? text.length : lastSentenceEnd(text, from);

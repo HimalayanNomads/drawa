@@ -137,7 +137,7 @@ async function listen(S: Session, from?: Overheard) {
       }
       if (!said) {
         // nothing said: back to the reply if the agent is still working on it, else listen again
-        if (S.pending) return thinking(S);
+        if (S.pending && S.askedHere !== false) return thinking(S); // not another device's turn
         if (++on!.empty >= MAX_EMPTY) return endVoiceMode();
         return void listen(S);
       }
@@ -243,6 +243,7 @@ onStop(async (S, reason, question) => {
   await finishReply(S);
   if (!still(S) || withYou()) return;
   unwatch();
+  if (S.askedHere === false) return void listen(S); // asked on another device: it reads that one
   const failed = reason === SessionStopReason.Failed;
   if (failed || reason === SessionStopReason.Done) {
     // a reply that said nothing aloud as it streamed (all code, say) is summed up from the screen
