@@ -2,6 +2,7 @@
 //
 //	drawa [--net] [project-folder]   (default: the current folder, like `code .`); opens http://127.0.0.1:8765
 //	drawa [--net] <github-url>       clones into the cache and opens it
+//	drawa --tailscale [folder]       also opens on your own devices, at an https address (internal/tailnet)
 //	drawa --clean [github-url]       removes cached clones with no unsaved work
 //	drawa --update                   installs the latest release over this binary
 //	drawa --voices-install [--typing] [--tiny]   installs local voices: Piper (Linux) or Kokoro (Mac) for spoken
@@ -44,6 +45,7 @@ import (
 	"drawa/internal/qr"
 	"drawa/internal/remote"
 	"drawa/internal/server"
+	"drawa/internal/tailnet"
 	"drawa/internal/term"
 	"drawa/internal/update"
 	"drawa/internal/uploads"
@@ -371,6 +373,9 @@ func main() {
 		live.KillAll()
 		term.CloseAll()
 		voice.StopPiper() // the kept Piper process, which nothing would stop after a restart
+		if config.Tailscale {
+			tailnet.Stop(config.Port)
+		}
 		os.Exit(130)
 	}()
 	go live.Reap()
@@ -398,12 +403,27 @@ func main() {
 	}
 	fmt.Printf("Opening drawa UI for %s\n\n", config.Root)
 	fmt.Printf("  - Local:   %s\n", url)
+	shared := false
+	share := func(name, address string) { // a link for another device, and its QR code
+		shared = true
+		link := address + "/?token=" + config.NetToken
+		fmt.Printf("  - %s %s\n\n%s", name, link, qr.Terminal(link))
+	}
+	if config.Tailscale {
+		if name, err := tailnet.Share(config.Port); err != nil {
+			fmt.Printf("  - Tailscale: not shared. %v\n", err) // still useful here, and a restart mustn't take it down
+		} else {
+			config.AllowName(name)
+			share("Tailscale:", fmt.Sprintf("https://%s:%d", name, config.Port))
+		}
+	}
 	if config.Net {
 		for _, ip := range config.LocalIPs() {
-			link := fmt.Sprintf("http://%s:%d/?token=%s", ip, config.Port, config.NetToken)
-			fmt.Printf("  - Network: %s\n\n%s", link, qr.Terminal(link))
+			share("Network:", fmt.Sprintf("http://%s:%d", ip, config.Port))
 		}
-		fmt.Println("\nThat Network link's token lasts until you stop drawa (restarts after code changes keep it), and a browser that opens the link keeps it in a cookie. Anyone who has it can run commands as you, so don't share it beyond people you trust on this network.")
+	}
+	if shared {
+		fmt.Println("\nThat link's token lasts until you stop drawa (restarts after code changes keep it), and a browser that opens the link keeps it in a cookie. Anyone who has it can run commands as you, so don't share it beyond people you trust.")
 	} else {
 		fmt.Println()
 	}

@@ -65,6 +65,29 @@ func TestNetAuth(t *testing.T) {
 		t.Errorf("cookie from earlier valid token: status %d, want 200", resp.StatusCode)
 	}
 
+	// through a proxy on this machine (tailscale serve): the token is needed even with a forged local Host, and the
+	// header changes nothing for a client that isn't on this machine
+	for _, host := range []string{netHost, "localhost:8765"} {
+		req := httptest.NewRequest("GET", "/api/info", nil)
+		req.Host, req.RemoteAddr = host, "127.0.0.1:5000"
+		for _, from := range []string{"100.64.0.7", "127.0.0.1", ""} {
+			req.Header.Set("X-Forwarded-For", from)
+			if rec := httptest.NewRecorder(); true {
+				if h.ServeHTTP(rec, req); rec.Code != 403 {
+					t.Errorf("forwarded from %q to %s, no token: status %d, want 403", from, host, rec.Code)
+				}
+			}
+		}
+	}
+	forged := httptest.NewRequest("GET", "/api/info", nil)
+	forged.Host, forged.RemoteAddr = netHost, lan
+	forged.Header.Set("X-Forwarded-For", "127.0.0.1")
+	if rec := httptest.NewRecorder(); true {
+		if h.ServeHTTP(rec, forged); rec.Code != 403 {
+			t.Errorf("network client forging X-Forwarded-For: status %d, want 403", rec.Code)
+		}
+	}
+
 	stale := &http.Cookie{Name: netCookie, Value: "from-an-earlier-run"}
 	for i := 0; i < 2*maxNetAttempts; i++ {
 		get("/favicon.ico", netHost, lan2, stale)
@@ -73,7 +96,7 @@ func TestNetAuth(t *testing.T) {
 		t.Error("a stale cookie and missing tokens locked the address out")
 	}
 	// a stale cookie says what to do: text for the page, JSON the page's ping reads as signed out
-	if b, _ := io.ReadAll(get("/", netHost, lan2, stale).Body); !strings.Contains(string(b), "Network link") {
+	if b, _ := io.ReadAll(get("/", netHost, lan2, stale).Body); !strings.Contains(string(b), "link drawa printed") {
 		t.Errorf("stale cookie, page load: body %q", b)
 	}
 	if b, _ := io.ReadAll(get("/api/info", netHost, lan2, stale).Body); !strings.Contains(string(b), `"signedOut":true`) {

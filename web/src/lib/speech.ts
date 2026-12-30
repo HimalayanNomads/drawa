@@ -44,7 +44,7 @@ export async function hear(options: HearOptions): Promise<Hearing | null> {
 async function listenWith(options: HearOptions): Promise<Hearing | null> {
   if (!isSecureContext) {
     toast(
-      'Browsers allow the microphone only on localhost or https. Open Drawa at localhost, or serve it over https (tailscale serve does)',
+      'Browsers allow the microphone only on localhost or https. Open Drawa at localhost, or start it with --tailscale for an https link',
     );
     return null;
   }

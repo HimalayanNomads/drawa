@@ -1,4 +1,4 @@
-// Guards the network address --net opens up. Only a loopback peer (by RemoteAddr: the Host header is the
+// Guards the addresses --net and --tailscale open up. Only a loopback peer (by RemoteAddr: the Host header is the
 // client's to forge) skips it. A valid ?token= is swapped for a cookie so the rest of a browser's own requests
 // pass automatically, and an address that guesses wrong too many times is locked out for a while.
 package server
@@ -30,12 +30,12 @@ var (
 // netAuthorized reports whether this request may proceed; when it returns false it has already answered
 // (403, or the redirect that drops a valid ?token= from the address bar).
 func netAuthorized(w http.ResponseWriter, r *http.Request) bool {
-	if !config.Net || loopback(r) {
+	if !config.Shared() || loopback(r) {
 		return true
 	}
 	addr := remoteAddr(r)
 	if lockedOut(addr) {
-		netRefuse(w, r, "Too many wrong Drawa links from this device. Wait 5 minutes, then open the Network link drawa printed in its terminal.")
+		netRefuse(w, r, "Too many wrong Drawa links from this device. Wait 5 minutes, then open the link drawa printed in its terminal.")
 		return false
 	}
 	token := r.URL.Query().Get("token")
@@ -56,7 +56,7 @@ func netAuthorized(w http.ResponseWriter, r *http.Request) bool {
 	netAuthMu.Lock()
 	delete(netFails, addr)
 	netAuthMu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: netCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: netCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.Header.Get("X-Forwarded-Proto") == "https"})
 	if r.Method != http.MethodGet {
 		return true
 	}
@@ -70,7 +70,7 @@ func netAuthorized(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // staleLink: every start of drawa makes a new token, so the usual cause is a link or cookie from an earlier run.
-const staleLink = "This Drawa link is out of date or incomplete: each start of drawa makes a new one. Open the Network link drawa printed in its terminal (or scan its QR code) again."
+const staleLink = "This Drawa link is out of date or incomplete: each start of drawa makes a new one. Open the link drawa printed in its terminal (or scan its QR code) again."
 
 // netRefuse answers 403 with words to act on: JSON for the page's own requests (connection.ts shows it as signed
 // out), plain text for a page load, which would otherwise be a blank page.
@@ -121,9 +121,18 @@ func loopback(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// remoteAddr is the device a request came from. A proxy on this machine (tailscale serve) connects over loopback and
+// names the device in X-Forwarded-For: whatever Host such a request claims, it isn't this machine's own. From anywhere
+// else the header is the client's to forge, so it's ignored.
 func remoteAddr(r *http.Request) string {
-	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return h
+	addr := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		addr = h
 	}
-	return r.RemoteAddr
+	if ip := net.ParseIP(addr); ip != nil && ip.IsLoopback() {
+		if via := r.Header.Values("X-Forwarded-For"); len(via) > 0 {
+			return "via " + strings.Join(via, ", ") // never parses as an address, so never as loopback
+		}
+	}
+	return addr
 }
