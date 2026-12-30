@@ -15,7 +15,15 @@ import { quietReply } from './readaloud';
 import { endVoiceMode, finishVoice, sentByHand, voiceModeOf } from './voicemode';
 
 let active:
-  | { S: Session; hearing?: Hearing; button: HTMLButtonElement; sent?: boolean; sentAt?: number; taken?: boolean }
+  | {
+      S: Session;
+      hearing?: Hearing;
+      button: HTMLButtonElement;
+      sent?: boolean;
+      sentAt?: number;
+      taken?: boolean;
+      ending?: boolean; // stopped: only its last words are still to come
+    }
   | undefined;
 const buttons = new WeakMap<Session, HTMLButtonElement>();
 
@@ -74,16 +82,19 @@ export function takeMicrophone(voice = '') {
 }
 /** Voice mode ended in this tab. */
 export const voiceOver = () => microphone.postMessage({ taken: false, voice: '' });
-/** Is voice typing listening, on any card? Then no reply starts being read aloud: the microphone would type it in. */
-export const dictating = () => !!active;
+/** Is the microphone open for voice typing, on any card? Then nothing is read aloud: it would be typed in. Not while
+ *  it waits to start (a question, a download) or for the last words after you stopped it. */
+export const dictating = () => !!active?.hearing && !active.ending;
 /** Is voice mode on for this card in another tab? That one reads its replies. */
 export const talksElsewhere = (S: Session) => elsewhere === S.cid;
 
 /** Stop dictating, wherever it is; what was said so far still arrives. Not listening yet (the speech pack is still
  *  downloading): it's called off. */
 export function stopDictation() {
-  if (active?.hearing) active.hearing.stop();
-  else drop();
+  if (active?.hearing) {
+    active.ending = true;
+    active.hearing.stop();
+  } else drop();
 }
 
 const AGAIN_MS = 700; // a second press this long after the first sends what's there (sooner is a held or doubled key)
@@ -133,7 +144,7 @@ async function start(S: Session, button: HTMLButtonElement) {
       // another box with this card no longer the current one): your next keys would go here
       const at = document.activeElement,
         nowhere = !at || at === document.body;
-      if (!mine.taken && (S.ta.form?.contains(at) || (nowhere && cur === S))) S.ta.focus();
+      if (!mine.taken && (at?.closest('.item') === S.card || (nowhere && cur === S))) S.ta.focus();
       // later, since a form ignores a submit from inside its own
       if (mine.sentAt && !error) setTimeout(() => S.ta.form?.requestSubmit());
     },

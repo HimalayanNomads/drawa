@@ -108,7 +108,7 @@ onReplyText((S, block, markdown, done, live) => {
   // the backlog a reload or take-over reads was written before you were listening: pass it over, read what follows
   if (!live) return;
   if (reading.quiet || reading.capped || reading.voice?.stopped) return;
-  if (dictating()) return; // voice typing would type it in (a reading begun before you started: passed over too)
+  if (dictating() && !voiceModeOf(S)) return; // voice typing would type it in (a reading begun before it too)
   let piece = text.slice(from, upTo);
   if (reading.total + piece.length > MAX_SPOKEN) {
     const room = piece.slice(0, Math.max(0, MAX_SPOKEN - reading.total)),

@@ -5,8 +5,9 @@ type Box = Pick<
   'value' | 'selectionStart' | 'selectionEnd' | 'setSelectionRange' | 'dispatchEvent'
 >;
 
-// (not every language puts spaces between words.) Made on first use, and spaces where a browser has no Segmenter
-// (Firefox before 125): built when this module loads, it would stop the whole page there.
+// (not every language puts spaces between words.) Made on first use: built when this module loads, it would stop
+// the whole page in a browser without it. ponytail: there (Firefox before 125) words are split at spaces, so text
+// with none, like Chinese, is one word to it; drop the fallback once every browser Drawa supports has Segmenter.
 let segments: Intl.Segmenter | undefined;
 const wordEnds = (text: string) => {
   if (!('Segmenter' in Intl)) return [...text.matchAll(/\S+/g)].map(word => word.index + word[0].length);
