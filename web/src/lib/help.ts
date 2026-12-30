@@ -82,7 +82,7 @@ export function showHelp() {
   d.showModal();
   input.focus();
 }
-command({ label: 'Keyboard shortcuts', group: 'Items', keys: ['[Shift]+?'], run: showHelp });
+command({ label: 'Keyboard shortcuts', group: 'Items', alone: true, keys: ['[Shift]+?'], run: showHelp });
 
 /* ---------- launch tip ---------- */
 const KEY = 'drawa:tips'; // global, not per project: the shortcuts are the same everywhere

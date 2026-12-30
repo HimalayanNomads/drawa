@@ -18,10 +18,14 @@ export const FIT_MIN = 0.03;
 /** A zoom level within the wheel's range. */
 export const clampZoom = (k: number) => Math.min(MAX, Math.max(MIN, k));
 
-const listeners: ((viewOnly: boolean) => void)[] = [];
+let listeners: ((viewOnly: boolean) => void)[] = [];
 /** Called (once per frame) after any view change or item move (minimap, arrows, layout saving). `viewOnly`: only
- *  the pan/zoom changed since last time, nothing moved on the canvas; world-space things can skip their work. */
-export const onChange = (f: (viewOnly: boolean) => void) => listeners.push(f);
+ *  the pan/zoom changed since last time, nothing moved on the canvas; world-space things can skip their work.
+ *  `signal`: stops it. */
+export function onChange(f: (viewOnly: boolean) => void, signal?: AbortSignal) {
+  listeners.push(f);
+  signal?.addEventListener('abort', () => (listeners = listeners.filter(g => g !== f)));
+}
 let queued = false,
   moved = false;
 /** Something on the canvas moved or the view changed: the listeners run once, on the next frame. */

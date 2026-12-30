@@ -3,9 +3,14 @@ package update
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"drawa/internal/tailnet"
 )
 
 func TestNewer(t *testing.T) {
@@ -78,5 +83,38 @@ func TestFetchNotes(t *testing.T) {
 	body = `not json`
 	if _, err := fetchNotes(srv.URL); err == nil {
 		t.Error("want an error for a body that isn't JSON")
+	}
+}
+
+// The updated binary shares the same port on Tailscale, so the old one's share must be gone before it starts.
+func TestRestartEndsTailscaleShare(t *testing.T) {
+	if os.Getenv("SHARE_AND_RESTART") != "" {
+		if _, err := tailnet.Share(8765, 5001); err != nil {
+			t.Fatal(err)
+		}
+		exe = os.Getenv("SHARE_AND_RESTART")
+		Restart()
+		return
+	}
+	dir := t.TempDir()
+	up := `[ -e "` + dir + `/up" ]`
+	for name, script := range map[string]string{
+		"tailscale": `case "$*" in
+'status --json') echo '{"BackendState":"Running","Self":{"DNSName":"mac.ts.net."},"CertDomains":["mac.ts.net"]}' ;;
+'serve status --json') if ` + up + `; then echo '{"Web":{"mac.ts.net:8765":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:5001"}}}}}'; else echo '{}'; fi ;;
+serve*) trap 'sleep .3; rm "` + dir + `/up"; exit' TERM; touch "` + dir + `/up"; sleep 60 & wait ;;
+esac`, // (Tailscale too drops a share a moment after its command ends)
+		"updated": `if ` + up + `; then echo still shared; else echo port free; fi`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	updated := filepath.Join(dir, "updated")
+	_ = exec.Command(updated).Run() // macOS takes half a second over a program's first run, long enough to hide the overlap
+	cmd := exec.Command(os.Args[0], "-test.run=^TestRestartEndsTailscaleShare$")
+	cmd.Env = append(os.Environ(), "SHARE_AND_RESTART="+updated, "PATH="+dir+":/bin:/usr/bin")
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != "port free\n" {
+		t.Errorf("the updated binary found: %s(%v)", out, err)
 	}
 }

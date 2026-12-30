@@ -11,8 +11,10 @@ import { redraw, forget } from '../graph/graph';
 import { dropLinks } from '../graph/links';
 import { toggleDock, toggleFloat, syncPin } from './dock';
 import { toggleFull, syncFull } from './fullview';
+import { openInOwnTab, OWN_TAB, ownTabbable } from './owntab';
 import { refIcon, refOf, winTitle, copyOf } from './refs';
 import { tipText } from '../../lib/tooltip';
+import { only } from '../../lib/only';
 
 import { type ItemCollapse, ItemActionType, type ItemRemove, type ItemRename } from '../../types/canvas';
 
@@ -237,13 +239,24 @@ export function makeWindow(o: WindowOpts): Win {
   draggable(el, head, onChange);
   minimizable(el, head, onChange, !!o.rect.min);
   head.insertBefore(make('span', 'spacer'), head.querySelector(':scope > .minbtn'));
-  // stick to screen, pin and full view: in a strip just outside the tab, so showing them on hover never moves
+  // touch screens have no right-click, and iPhones send nothing for a long press: there the tab shows a button for its menu
+  const menu = iconButton(
+    ICON.windowMenu,
+    'Window menu',
+    () => el.dispatchEvent(new CustomEvent('windowmenu', { detail: menu, bubbles: true })), // canvas/core/menu.ts opens it
+    'menubtn',
+  );
+  menu.setAttribute('aria-haspopup', 'menu');
+  menu.setAttribute('aria-expanded', 'false');
+  head.insertBefore(menu, head.querySelector(':scope > .minbtn'));
+  // stick to screen, pin, full view and its own tab: in a strip just outside the tab, so showing them on hover never moves
   // minimize and close (a narrow tab would otherwise shrink its title and shift them)
   const extra = head.appendChild(make('span', 'win-x')).appendChild(make('span'));
   const moves = [
     iconButton(ICON.float, '', () => toggleFloat(el), 'floatbtn'),
     iconButton(ICON.pin, '', () => toggleDock(el), 'pinbtn'),
     iconButton(ICON.full, '', () => toggleFull(el), 'fullbtn'),
+    ...(ownTabbable(el) ? [iconButton(ICON.ownTab, `${OWN_TAB} (Shift+O)`, () => openInOwnTab(el), 'ownbtn')] : []),
   ];
   // a mouse click leaves focus where it was: typing in the window (a file being edited) carries on wherever it goes
   for (const b of moves) b.onmousedown = e => e.preventDefault();
@@ -293,7 +306,7 @@ function renamable(el: HTMLElement, t: HTMLElement) {
 /** Edit a window's title in place (its tab's double-click, or F2). */
 export function rename(el: HTMLElement) {
   const t = el.querySelector<HTMLElement>(':scope > .win-h .t');
-  if (!t || t.isContentEditable) return;
+  if (!t || t.isContentEditable || only) return; // (names are the canvas tab's to save)
   const before = t.textContent ?? '';
   t.contentEditable = 'plaintext-only';
   t.classList.add('renaming');
@@ -359,7 +372,7 @@ function minimizable(el: HTMLElement, head: HTMLElement, onToggle: () => void, s
     toggle(event.isTrusted);
   };
   head.addEventListener('dblclick', e => {
-    if (!(e.target as Element).closest('button, input, .t')) toggle(true);
+    if (!only && !(e.target as Element).closest('button, input, .t')) toggle(true);
   }); // the title renames instead
   head.insertBefore(b, head.querySelector(':scope > button'));
   if (start) {

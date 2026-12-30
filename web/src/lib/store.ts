@@ -7,6 +7,7 @@
 import { api, post } from './api';
 import { dropBlob, getBlob, putBlob } from './blobs';
 import { button, confirmBox, ICON, iconButton, notice, project, toast } from './dom';
+import { only } from './only';
 import { markStale, onOwner, saving } from './tabs';
 
 interface Part {
@@ -45,11 +46,19 @@ const cache = new Map<string, string | undefined>(); // each slice's JSON as las
 const broken = new Map<string, { raw: string; base?: string }>();
 let written = '',
   rev = ''; // the disk copy this page last read or wrote ('' none yet): a save over any other is refused
+/** Settles once the newest save() is on disk, or couldn't be. */
+export let onDisk = Promise.resolve();
+const savers: (() => void)[] = [];
+/** `f` runs at each save, and in a window's own tab, which never saves, where one would be. */
+export const onSave = (f: () => void) => savers.push(f);
 /** Save the layout. `only`: just these slices changed (e.g. a pan: the view); the rest are reused from last time. */
 export function save(slices?: string[] | Event) {
-  if (!ready || restoring || held || !saving()) return;
-  const only = Array.isArray(slices) ? slices : undefined; // also used as an event handler (onchange = save)
-  for (const [k, p] of parts) if (!only || only.includes(k) || !cache.has(k)) cache.set(k, slice(k, p));
+  if (!ready || restoring || held) return;
+  if (!only && !saving()) return;
+  for (const f of savers) f();
+  if (only) return;
+  const some = Array.isArray(slices) ? slices : undefined; // also used as an event handler (onchange = save)
+  for (const [k, p] of parts) if (!some || some.includes(k) || !cache.has(k)) cache.set(k, slice(k, p));
   const json = `{${[...cache]
     .filter(([, j]) => j !== undefined)
     .map(([k, j]) => `${JSON.stringify(k)}:${j}`)
@@ -60,9 +69,11 @@ export function save(slices?: string[] | Event) {
   // canvas would otherwise keep refusing each other's saves (each one's next save is over a copy it didn't read).
   // It gets a mark of its own, not the one for a save the disk lacks (another device's next save would have this copy
   // set aside as a lost canvas), and it leaves that one as it was for an earlier save still unconfirmed
-  const viewOnly = only?.length === 1 && only[0] === 'view';
+  const viewOnly = some?.length === 1 && some[0] === 'view';
   keepHere(json, viewOnly ? 'view' : true);
-  if (!viewOnly) toDisk(json);
+  if (viewOnly) return;
+  if (writing) next = json;
+  else onDisk = toDisk(json);
 }
 /** This browser's copy (`unsynced`: the disk hasn't confirmed it yet; 'view': only its pan or zoom is newer than
  *  the disk's). It's only a fallback now: when it's full, the disk copy still saves. */
@@ -87,11 +98,7 @@ let writing = false,
   next: string | undefined; // what to write once the save under way answers (only the newest is worth writing)
 /** Write the layout to disk, one request at a time. A refusal because another browser or device saved since makes
  *  this page stale (it reloads to pick that up, as for another tab). */
-async function toDisk(json: string) {
-  if (writing) {
-    next = json;
-    return;
-  }
+async function toDisk(json: string): Promise<void> {
   writing = true;
   try {
     rev = (await post('layout', { layout: json, rev })).rev;
@@ -111,7 +118,7 @@ async function toDisk(json: string) {
   if (next === undefined) return;
   const later = next;
   next = undefined;
-  toDisk(later);
+  return toDisk(later);
 }
 const full = notice('');
 full.hidden = true;
@@ -188,7 +195,7 @@ let current = '',
   problem: HTMLElement | undefined;
 /** The saved layout (all of it, or a slice: `whole`) didn't load: say so once, and offer the last one that did. */
 function fail(raw: string, whole = false) {
-  if (problem) return;
+  if (problem || only) return; // (the canvas tab says so, and can act on it)
   held = whole;
   const fresh = button('Start fresh', '', () => {
     held = false;
@@ -247,6 +254,7 @@ async function saved() {
   // newer here: a save the disk didn't get, or a pan or zoom kept here, over the disk's copy as it still is
   const newerHere = here !== null && (unsynced === disk.rev || localStorage.getItem(VIEW()) === disk.rev);
   if (disk.layout === null || newerHere) return here ?? '{}';
+  if (only) return disk.layout; // a window's own tab only reads: this browser's copy is the canvas tab's to sort out
   if (here === null || here === disk.layout) return disk.layout;
   // this browser's copy is one the disk never got: from before disk saving (never synced), or saves that didn't
   // land (the tab closed with one still queued, a save failed, another device saved first)
@@ -335,8 +343,9 @@ async function useCanvas(layout: string, done?: () => Promise<unknown>) {
   location.reload();
 }
 
-/** Load every slice that was saved, phase by phase (a slice's loader may be async: the next one waits for it). */
-export async function restore() {
+/** Load every slice that was saved, phase by phase (a slice's loader may be async: the next one waits for it). `part`
+ *  picks what to load (a window's own tab). */
+export async function restore(part?: (all: Record<string, any>) => Record<string, any>) {
   let all: Record<string, any> = {};
   const raw = await saved();
   try {
@@ -345,6 +354,7 @@ export async function restore() {
     console.error('restoring the canvas:', e);
     fail(raw, true);
   }
+  if (part) all = part(all);
   restoring = true;
   try {
     for (const [k, v] of Object.entries(all)) if (!parts.has(k)) cache.set(k, JSON.stringify(v)); // no owner here (another version's): keep it
@@ -367,6 +377,7 @@ export async function restore() {
     restoring = false;
     ready = true;
   }
+  if (only) return all;
   if (!problem) backUp(raw).catch(() => {});
   save();
   offerAsides().catch(() => {});

@@ -5,7 +5,7 @@
 import { swallowNext } from '../../canvas/core/drag';
 import { bringToFront, items, onCanvas, type Rect } from '../../canvas/core/items';
 import { W } from '../../canvas/core/placegeom';
-import { centerOn, spotAt, spotBeside } from '../../canvas/core/placement';
+import { BARS, centerOn, spotAt, spotBeside } from '../../canvas/core/placement';
 import { viewCenter } from '../../canvas/core/view';
 import { expand, makeWindow, RENAME_TIP, toggleCollapse } from '../../canvas/core/window';
 import { moveAllOut, reveal } from '../../canvas/core/windows';
@@ -23,16 +23,21 @@ import {
   iconButton,
   make,
   perFrame,
+  phone,
   ping,
   project,
   toast,
   uuid,
 } from '../../lib/dom';
+import { only } from '../../lib/only';
 import { onSendKey } from '../../lib/sendkey';
 import { save, saveSoon } from '../../lib/store';
 import { composer } from '../composer/composer';
+import { stopVoice } from '../composer/dictate';
 import { keepImages } from '../composer/drafts';
+import { tellOtherTab } from './alone';
 import { lastEffort, lastModel, seedInfo } from './gen';
+import { conversationGone } from './gone';
 import { loadSessions, rememberHandover } from './history';
 import { attach } from './live';
 import { lastMode } from './mode';
@@ -105,7 +110,7 @@ function emptyState(S: Session) {
  *  (the card a reload makes when none was saved) takes the free spot without panning: the reload must leave the view
  *  where you saved it, or every reload of a canvas without a card would shift it and save the shift. */
 export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; here?: boolean } = {}) {
-  const r = opts.rect ?? (opts.here ? spotInView(W.L, 608) : spotBeside(null, W.L, 608)); // W.L: clamped to a phone's screen
+  const r = opts.rect ?? (opts.here ? spotInView(W.L, cardHeight()) : spotBeside(null, W.L, cardHeight())); // W.L: clamped to a phone's screen
   const close = iconButton(ICON.x, 'Close session', () => askClose(S), 'closebtn');
   // Claude Code's own resume list hides -p sessions, so this is how you open a card's session in a terminal
   const sidBtn = copyButton(() => S.sid ?? '', 'Copy session ID');
@@ -215,6 +220,7 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
     renderCard(S);
     saveSoon();
   });
+  card.addEventListener('owntab', () => stopVoice(S));
   const looked = () => {
     focus(S);
     look(S);
@@ -270,7 +276,7 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
   focus(S);
   renderCard(S);
   if (!opts.rect) {
-    if (!opts.here) centerOn(card);
+    if (!opts.here || phone.matches) centerOn(card, !opts.here);
     S.ta.focus({ preventScroll: true });
   }
   return S;
@@ -341,6 +347,7 @@ export const nothingToWorkIn = () => !cards.length && !items('terminal').length;
 /** Close a card: stop its process, take its windows and ink with it, and refresh History (a new card if it was the
  *  last). */
 export function closeSession(S: Session) {
+  conversationGone(S);
   rememberHandover(S);
   post('close', { cid: S.cid }).catch(() => {});
   moveAllOut(S.card); // the windows inside it stay, on the canvas beside where it was
@@ -356,19 +363,25 @@ export function closeSession(S: Session) {
   cards.splice(cards.indexOf(S), 1);
   attach(); // the page's stream stops reading it
   if (cur === S) cur = undefined;
-  if (nothingToWorkIn()) newSession();
+  tellOtherTab({ cid: S.cid, ended: 'closed' });
+  if (nothingToWorkIn() && !only) newSession();
   save();
   loadSessions();
 }
 
 /** /clear: a fresh conversation in this card. The CLI's own /clear does nothing in the mode the cards run it in,
- *  so the card's process is closed and its next message starts a new one; the old conversation stays in History. */
-export async function clearSession(S: Session) {
-  if (!canSendLocally(S)) return;
+ *  so the card's process is closed and its next message starts a new one; the old conversation stays in History.
+ *  `elsewhere`: it was cleared in the card's other tab (alone.ts), which has closed the process. */
+export async function clearSession(S: Session, elsewhere = false) {
+  if (!elsewhere && !canSendLocally(S)) return;
+  conversationGone(S);
   rememberHandover(S);
   S.stale = S.gen; // lines the old process still sends (a busy turn's tail, its exit) mustn't land in the cleared card
   S.log.replaceChildren(make('p', 'none', 'Clearing…')); // a send that's mid-way sees its bubble gone and stops (live.ts)
-  await post('close', { cid: S.cid }).catch(() => {});
+  if (!elsewhere) {
+    await post('close', { cid: S.cid }).catch(() => {});
+    tellOtherTab({ cid: S.cid, ended: 'cleared' });
+  }
   moveAllOut(S.card); // that conversation's windows stay, on the canvas
   bringBack(S.card);
   dropSession(S); // its Files and commands windows belonged to that conversation
@@ -400,6 +413,9 @@ export async function clearSession(S: Session) {
 }
 
 onSendKey(() => cards.forEach(renderCard)); // the placeholder names the send key
+
+/** A new card's height: on a phone, what fits between its toolbars. */
+const cardHeight = () => (phone.matches ? Math.max(300, Math.min(608, innerHeight - 2 * BARS)) : 608);
 
 /** The free spot nearest the middle of the view, without moving the view. */
 function spotInView(width: number, height: number) {

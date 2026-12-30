@@ -22,14 +22,14 @@ import {
   agentResumed,
   relayed,
 } from '../../items/agent';
-import { endState, resultState, resumedId } from '../../items/agentstate';
+import { endState, isInterrupt, resultState, resumedId } from '../../items/agentstate';
 import { AgentState } from '../../types/windows';
 import { appendToLog, follow, renderCard, seenBefore } from '../card/render';
 import { promptBubble } from '../card/turns';
 import { rewindButton } from '../card/rewind';
 import { clearSession } from '../card/session';
 import { SessionStopReason, TurnEnd, type Session, type ToolRow, type Block } from '../../types/session';
-import { approval, withdrawAsk } from './asks';
+import { approval, askSettled, withdrawAsk } from './asks';
 import { thumbnail } from '../composer/images';
 import { notify, watching } from '../card/notify';
 import { replayShell } from '../composer/shell';
@@ -140,11 +140,30 @@ function startBlock(S: Session, i: number, b: ContentBlock) {
   }
 }
 
+type ToolListener = (S: Session, act: string | undefined, name: string, arg: string) => void;
+const toolListeners: ToolListener[] = [];
+/** `fn` runs as a card's agent starts using a tool: what kind of action it is, if one of ours, the tool's name and
+ *  what it's used on. The voice deck shows it. */
+export const onToolCall = (fn: ToolListener) => void toolListeners.push(fn);
+
+type ReplyTextListener = (S: Session, block: Element, text: string, done: boolean, live: boolean) => void;
+const replyTextListeners: ReplyTextListener[] = [];
+/** `fn` runs as a card's reply text streams (not a sub-agent's): the whole Markdown of one text block so far, its
+ *  element, and `done` once that block is complete. `live` is false for the backlog a (re)attach reads at once, which
+ *  was written before this page was looking. Reading replies aloud as they're written uses it. */
+export const onReplyText = (fn: ReplyTextListener) => void replyTextListeners.push(fn);
+const replyText = (S: Session, k: Block, done: boolean) => {
+  if (S.replaying) return;
+  const live = S.n > (S.backlog ?? -1); // as graph.ts times rows: the backlog arrives all at once
+  for (const fn of replyTextListeners) fn(S, k.el!, k.buf, done, live);
+};
+
 /** More of a streaming block arrived: buffered, and redrawn at most once a frame. */
 function addDelta(S: Session, i: number, dl: { text?: string; thinking?: string; partial_json?: string }) {
   const k = S.blocks[i];
   if (!k) return;
   k.buf += dl.text ?? dl.thinking ?? dl.partial_json ?? '';
+  if (k.type === 'text') replyText(S, k, false);
   if (k.raf) return; // one repaint per frame, however many deltas arrive
   if (k.type === 'thinking')
     k.raf = requestAnimationFrame(() => {
@@ -201,6 +220,7 @@ function endBlock(S: Session, i: number) {
     cancelAnimationFrame(k.raf ?? 0);
     k.el!.innerHTML = md(k.buf);
     enhance(k.el!);
+    replyText(S, k, true);
   } else if (k.type === 'thinking') {
     cancelAnimationFrame(k.raf ?? 0);
     if (!k.buf.trim()) return k.d!.remove();
@@ -249,7 +269,9 @@ function endBlock(S: Session, i: number) {
       if (ACTS[k.name ?? ''] === 'run' && inp.command) io.append(terminal(inp));
       else io.appendChild(make('pre', '', JSON.stringify(inp, null, 2))).dataset.l = 'Input';
     }
-    groupArg(d, d.querySelector('.arg')!.textContent ?? '');
+    const arg = d.querySelector('.arg')!.textContent ?? '';
+    groupArg(d, arg);
+    if (!S.replaying) for (const fn of toolListeners) fn(S, ACTS[k.name ?? ''], k.name ?? 'Tool', arg);
   }
 }
 
@@ -265,6 +287,7 @@ function terminal(input: Record<string, any>) {
 /** A tool call's result: its row gets the output and its state, and the graph hears about it. */
 function toolResult(S: Session, r: ContentBlock) {
   const d = S.tools[r.tool_use_id!];
+  askSettled(S, r.tool_use_id!);
   const t = contentText(r.content);
   const aid = d?.classList.contains('agent') ? /(?:agentId|Task ID): ([\w-]+)/.exec(t)?.[1] : undefined;
   if (aid) agentId(r.tool_use_id!, aid); // what SendMessage addresses (live, task_started already said)
@@ -388,7 +411,11 @@ function subagent(S: Session, parent: string, m: Msg) {
   for (const c of agentMsg(parent, m)) wire(S, c.id, c.name, c.input);
   const content = m.message?.content;
   if (m.type === 'user' && Array.isArray(content))
-    for (const b of content) if (b.type === 'tool_result') settle(b.tool_use_id, !b.is_error, contentText(b.content));
+    for (const b of content) {
+      if (b.type !== 'tool_result') continue;
+      askSettled(S, b.tool_use_id);
+      settle(b.tool_use_id, !b.is_error, contentText(b.content));
+    }
 }
 
 /** Context in use = everything sent to the model for this reply (fresh input + cache reads + cache writes). */
@@ -466,7 +493,7 @@ export function handleMessage(S: Session, m: Msg) {
     if (text.startsWith('<task-notification>')) {
       notification(S, text);
       S.picked = true;
-    }
+    } else if (isInterrupt(text)) stopped(S);
     // text the CLI adds itself (an agent's report, a skill's instructions): not something you typed. The live stream
     // flags it isSynthetic in newer CLIs (the transcript still says isMeta)
     else if ((m.isMeta || m.isSynthetic) && text) {
@@ -509,10 +536,10 @@ export function handleMessage(S: Session, m: Msg) {
         button('Start a new conversation', '', () => clearSession(S)),
       );
   } else if (m.type === 'result') {
-    const stopped = m.subtype === 'error_during_execution',
-      failed = m.is_error && !stopped;
+    const cut = m.subtype === 'error_during_execution', // you stopped it
+      failed = m.is_error && !cut;
     if (failed) appendToLog(S, make('div', 'err', m.result || m.subtype));
-    if (stopped) appendToLog(S, make('p', 'note', 'Stopped.'));
+    if (cut) stopped(S);
     const denied = [
       ...new Set<string>(
         (m.permission_denials ?? []).map((p: Msg) => {
@@ -528,7 +555,8 @@ export function handleMessage(S: Session, m: Msg) {
     const how = noAsk
       ? `${who(S.backend)} can't ask for approval in Drawa, so it turned this down. ${modes.includes('bypassPermissions') ? 'Start a new session in Allow everything to let it run.' : 'Run it yourself, or use another agent.'}`
       : (DENIED_HOW[S.mode] ?? DENIED_HOW.default);
-    if (denied.length) appendToLog(S, make('div', 'err', `Not allowed: ${denied.join(', ')}. ${how}`));
+    // (the ask a stop cut off counts as denied too, but nobody refused it)
+    if (denied.length && !cut) appendToLog(S, make('div', 'err', `Not allowed: ${denied.join(', ')}. ${how}`));
     // the model's real context window, when the CLI reports it
     const windows = Object.values(m.modelUsage ?? {})
       .map((u: any) => u?.contextWindow)
@@ -539,7 +567,7 @@ export function handleMessage(S: Session, m: Msg) {
     }
     const turns = m.num_turns ?? 0;
     S.cost += m.total_cost_usd ?? 0;
-    if (!seenBefore(S)) S.news = stopped || watching(S) ? undefined : failed ? TurnEnd.Failed : TurnEnd.Done;
+    if (!seenBefore(S)) S.news = cut || watching(S) ? undefined : failed ? TurnEnd.Failed : TurnEnd.Done;
     const foot = appendToLog(
       S,
       make('p', 'foot', `${((m.duration_ms ?? 0) / 1000).toFixed(1)}s · ${turns} turn${turns === 1 ? '' : 's'}`),
@@ -568,6 +596,12 @@ export function handleMessage(S: Session, m: Msg) {
   }
 }
 
+/** Say once that you stopped the turn: the marker in the conversation and the turn's result both report it. */
+function stopped(S: Session) {
+  const last = S.log.lastElementChild;
+  if (!last?.matches('.note.stopped')) appendToLog(S, make('p', 'note stopped', 'Stopped.'));
+}
+
 /** Rebuild a saved transcript through the same start/delta/stop path the live stream uses (so the graph rebuilds too). */
 export function replay(
   S: Session,
@@ -584,6 +618,7 @@ export function replay(
       const b = block.type === 'text' && block.text ? { ...block, text: hideHandover(block.text) } : block;
       if (b.type === 'tool_result') toolResult(S, b);
       else if (b.type === 'text' && b.text!.startsWith('<task-notification>')) notification(S, b.text!);
+      else if (b.type === 'text' && isInterrupt(b.text!)) stopped(S);
       else if (b.type === 'text' && m.isMeta) {
         if (!handoff(S, b.text!)) cliNotice(S, b.text!);
       } // as live: an agent's report or a skill's instructions, not something you typed

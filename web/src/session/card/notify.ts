@@ -2,9 +2,11 @@
 // Settings: a toast while you're here, a system notification while away, or neither; attention alerts stay on.
 
 import { watched } from '../../canvas/core/items';
+import { seenInOwnTab } from '../../canvas/core/onlywindow';
 import { onWindowsChange, reveal } from '../../canvas/core/windows';
 import { who } from '../../lib/agents';
 import { button, iconButton, LUCIDE, make, notice, project } from '../../lib/dom';
+import { only } from '../../lib/only';
 import { prefs } from '../../lib/prefs';
 import { AttentionMode, CompletionMode } from '../../types/prefs';
 import { type Session, SessionStopReason } from '../../types/session';
@@ -132,6 +134,12 @@ function getHeading(session: Session, sessionStopReason: SessionStopReason, ques
   return `${name} ${question ? 'has questions' : 'needs your approval'}`;
 }
 
+type StopListener = (session: Session, reason: SessionStopReason, question: boolean) => void;
+const stopListeners: StopListener[] = [];
+/** `listener` runs whenever a card stops for you: its turn finished, or it waits on an approval, a question or a
+ *  plan (voice mode reads the reply aloud, or says what it waits on). */
+export const onStop = (listener: StopListener) => void stopListeners.push(listener);
+
 /** Are you looking at this card right now? */
 export const watching = (session: Session) => !isAway() && cur === session && watched(session.card);
 
@@ -221,6 +229,8 @@ export function lookedAt(session: Session) {
 
 /** Tell you a card finished or needs you, without changing focus until you choose its alert. */
 export function notify(session: Session, sessionStopReason: SessionStopReason, question = false) {
+  for (const listener of stopListeners) listener(session, sessionStopReason, question);
+  if (only || seenInOwnTab(session.cid)) return; // the canvas tab tells you, unless you're at the session's own tab
   const heading = getHeading(session, sessionStopReason, question),
     message = `${heading}: ${session.title}`,
     failed = sessionStopReason === SessionStopReason.Failed,

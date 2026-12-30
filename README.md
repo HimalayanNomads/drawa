@@ -120,6 +120,7 @@ Drawa opens http://127.0.0.1:8765 in your browser, and Claude works in that fold
 drawa                  # the current folder
 drawa ~/some/project   # any other folder
 drawa --net .          # also reachable from other devices on the network
+drawa --tailscale .    # also reachable over your Tailscale network, on https (voice works there)
 drawa https://github.com/owner/repo   # clones it into a cache folder and opens it (reruns reuse the clone)
 drawa --clean          # removes cached clones (or pass one repo's URL)
 ```
@@ -128,7 +129,7 @@ Opening a GitHub URL, or a folder inside its clone, asks on each launch whether 
 
 `--clean` keeps any clone with uncommitted, unpushed, stashed or ignored files. Don't run it while a Drawa is open on that clone. A GitHub folder link (`/tree/main/docs`) opens the repo on its default branch.
 
-In the message box, `/` opens skills and slash commands and `@` references files or canvas items. The toolbar picks the model and permission mode.
+In the message box, `/` opens skills and slash commands and `@` references files or canvas items. The message bar picks the permission mode, and the row under it the model and effort (on a phone, behind its **⋮**).
 
 By default Drawa only answers on localhost. Pass `--net` (in any position) and, like a Vite or Next.js dev server, it also listens on the machine's network address and prints both:
 
@@ -138,6 +139,8 @@ By default Drawa only answers on localhost. Pass `--net` (in any position) and, 
 ```
 
 It also prints a QR code of the Network link, so a phone can open it with its camera. The Network link lets another device on the same network — a laptop, a phone — open the same workspace. It only works with its `?token=` (a fresh one each run, checked once, then kept in a cookie and dropped from the address), and an address that guesses wrong 5 times locks out for a few minutes. See [Security](#security).
+
+`--tailscale` is the same over [Tailscale](https://tailscale.com), at an `https://<this machine>.<your tailnet>.ts.net` address: devices your tailnet's access rules let through reach it, on any network, and the browser allows the microphone there. That can include other people's devices, if you share your tailnet, so the token is what keeps it yours. It needs Tailscale on both devices, with MagicDNS and HTTPS Certificates on in its [DNS settings](https://login.tailscale.com/admin/dns). The link has a QR code and a token too, and the sharing ends when Drawa does, even if it crashes. Drawa won't start sharing on a port where Tailscale already shares something or has Funnel on.
 
 ## Features
 
@@ -179,14 +182,16 @@ It also prints a QR code of the Network link, so a phone can open it with its ca
 - **Terminals on the canvas.** A real shell in a window: the **Terminal** button, ``Ctrl+` `` or the right-click menu opens one in your project folder, as your own user with your aliases; its tab follows the shell's title (the folder you're in) until you rename it. Run vim, htop, tmux or a dev server; a reload replays its output and picks up the same shell. While you type in it, every key goes to the shell (the window lights up); `Ctrl+\` hands the keys back to the canvas, and `i` returns. Font, size, cursor and shell are in Settings → Terminal.
   - **Ctrl+W, Ctrl+T and Ctrl+N** never reach a web page, so in a normal tab they act on the browser (Drawa asks before the tab closes). The ⤢ button on a terminal's tab goes fullscreen with the keyboard locked (Chrome, Edge), where they reach the shell.
   - **Stuck in fullscreen?** Press and hold **Esc** until the browser leaves fullscreen (about two seconds), or click the **×** that appears at the top of the screen. `Ctrl+\`, the shell exiting and the server stopping also leave it.
+- **Talk to it.** The microphone in a message box (`Alt+V`) types what you say. Voice mode (`Alt+Shift+V`) works like a live voice model: it listens, sends when you pause, speaks the reply sentence by sentence as it's written (naming code and tables rather than reading them), then listens again. Talk over a reply, or press `Esc`, to stop it and say something new; say "stop voice mode" to end it. Settings → Voice → Read replies aloud: **Always** reads the focused card's replies after typed messages too. By default it uses the browser's own speech: Chrome and Edge can run it on your computer after a one-time language download, and Drawa asks before a browser would send your voice to its maker. For private, offline voices in any browser, install natural voices for spoken replies (Piper on Linux, 90MB; Kokoro on a Mac, 325MB, with eleven voices to pick from) and whisper.cpp (voice typing) from Settings → Voice or with `drawa --voices-install [--typing] [--tiny]`; all are free and live in `~/.drawa/voices` (`drawa --voices-remove` deletes them). The microphone works only on `localhost` or https, so to talk from your phone start Drawa with `--tailscale`, not `--net`.
 - **Picks up where you left off.** Resume past sessions from history. The whole layout survives a reload, and a reload re-attaches to sessions that are still running.
 - **All your sessions in one list.** The **Sessions** button (`Alt+W`) lists every session: the ones that need you first, then failed (its turn ended on an error), working, done and idle, each with where it left off. Click one to go to it. **Put away** hides a session with the windows it made and leaves a chip on the canvas; click the chip to bring them back where they were.
 - **Find finished work.** Settings → Notifications has separate choices for **When a turn ends** (defaults to **Show alerts**: a three-second toast with **Show** to focus and center the session while you're in Drawa, or a browser notification while you're away; sessions that fail together, as when the server restarts, share one) and **Needs you** (questions, approvals and plans: a message that stays until you answer, go to the session or dismiss it, and a browser notification while you're away), plus a per-browser **Browser notifications** switch showing the current browser permission state. Toasts skip a card already visible and focused. **Do nothing** turns those alerts off; the unread tab count and screen-reader announcements stay on.
-- **Works on your phone.** Start with `--net` and open the printed link or QR code: the same canvas, starting in Hand mode so a drag pans.
+- **A tab of its own.** Any window (a session, Git, GitHub, a plan, a terminal, a file, a scratchpad) opens in its own browser tab from its tab's button, the right-click menu (**⋮** on a touch screen) or `Shift+O`, with the whole page to itself. It stays live on the canvas too: answer in either, edits are saved.
+- **Works on your phone.** Start with `--tailscale` (or `--net` on the same Wi-Fi, without the microphone) and scan the QR code. It's the same canvas, laid out for a thumb: it opens on your last session, and one finger pans while two zoom. The **⤢** on a window's tab fills the screen with it, a tap does the same for one too small to read, and the **⋮** in the message bar opens the session's settings (model, effort, context and usage limits). Your computer's own view of the canvas stays where you left it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/phone-dark.png">
-  <img src="docs/readme/phone-light.png" width="300" alt="Drawa at phone width: a session card and its commands window">
+  <img src="docs/readme/phone-light.png" width="300" alt="Drawa on a phone: a session between a row of buttons at the top and one at the bottom">
 </picture>
 
 - **Themes.** Light and dark, with Rosé Pine, Catppuccin, Tokyo Night, Gruvbox, Nord, Kanagawa, Everforest, Solarized and GitHub color schemes.
@@ -270,8 +275,14 @@ Settings that follow you to every project and browser live in `~/.drawa/config.j
 | `terminalClipboard` | `off` | `on` lets programs in a terminal copy to your clipboard (OSC 52, as vim and tmux do). Off by default: anything a terminal prints can carry it, a file you `cat` included. |
 | `canvasBg` | `dots` | The canvas's pattern: `dots`, `grid` or `plain`. Also in Settings → Appearance and Ctrl+K. |
 | `canvasTint` | `default` | The canvas's color: `default` (your color scheme's own), `paper` (warm), `cool` (blue-grey), `sage` (soft green) or `slate` (a step darker, so windows stand out more). Each follows light and dark mode. Also in Settings → Appearance and Ctrl+K. |
+| `voiceInput` | `auto` | What turns speech into text: `auto` uses local whisper.cpp once it's installed, else the browser's; `local` or `browser` picks one. Also in Settings → Voice. |
+| `voiceOutput` | `auto` | What reads replies aloud in voice mode: `auto` uses the local voice (Piper on Linux, Kokoro on a Mac) once it's installed, else the browser's voices; `local` or `browser` picks one. |
+| `voiceName` | `af_bella` | Which of Kokoro's voices reads replies: `af_bella`, `af_nicole`, `af_sarah`, `af_sky`, `am_adam`, `am_michael`, `bf_emma`, `bf_isabella`, `bm_george`, `bm_lewis`, or `af`, a mix of Bella and Sarah. Settings → Voice plays each as you pick it. |
+| `readAloud` | `voice` | `voice` reads replies aloud in voice mode only; `always` also reads the focused card's replies after a typed message. |
+| `voiceBargeIn` | `on` | `on` stops a reply being read the moment you start talking over it (best with headphones); `off` leaves that to `Esc`. |
+| `cardContent` | `external` | Where the windows and agents a session makes open: `external` onto the canvas beside its card, `inline` as tabs inside the card (listed in its count menu, behind the chat; a plan to review shows in front). A card's right-click menu can pick its own, which wins and is saved with the layout. It only decides where new ones start: you can still pull windows in or pop them out. Also in Settings → Sessions. |
 
-Fonts and which key sends a message are kept per browser.
+Fonts, which key sends a message and the browser voice are kept per browser.
 
 The canvas itself is saved on disk, in `~/.drawa/canvas/` (one file per project folder), so every browser and device that opens the project gets the same canvas, and clearing a browser's data doesn't lose it. A canvas saved by an older Drawa in the browser is moved there the first time you open the project.
 
@@ -283,7 +294,7 @@ Shortcuts follow Excalidraw's where the tool exists, and don't fire while you're
 |---|---|
 | **Canvas** | `V`/`1` select · `H` hand (hold `Space` to pan) · `Shift+1` fit all · `Shift+2` zoom to selection · `Shift+0` zoom 100% · `F` fit · `+`/`-` zoom in/out · arrows pan (`Shift`: bigger steps; with a selection they nudge it instead) |
 | **Items** | `N` new session · `C`/`Shift+C` next/previous session (`Enter` to type) · `Alt+W` all sessions · `Alt+J` next session that needs you · `T` sticky note · `S` scratchpad · `9` insert picture · `G` Git (again to close it) · `Shift+G` GitHub · `Ctrl/Cmd+Shift+H` history (search past sessions, or continue one by its ID) · `Ctrl/Cmd+Shift+E` files (search by name or code symbol) · `Ctrl+K` find a window, file, code symbol or command · `Ctrl/Cmd+,` settings · `?` all shortcuts |
-| **Windows** | `W`/`Shift+W` next/previous window (selects it, so `Delete`, arrows and `Ctrl+G` act on it) · `M` collapse/expand · `Shift+F` full view · `F2` rename · `Shift+P` pin to the sidebar · `Shift+S` stick to the screen. They act on the selected window, else the one in front |
+| **Windows** | `W`/`Shift+W` next/previous window (selects it, so `Delete`, arrows and `Ctrl+G` act on it) · `M` collapse/expand · `Shift+F` full view · `Shift+O` open in its own browser tab · `F2` rename · `Shift+P` pin to the sidebar · `Shift+S` stick to the screen. They act on the selected window, else the one in front |
 | **Terminal** | ``Ctrl+` `` new terminal · typing in one sends every key to the shell · `Ctrl+\` back to the canvas (normal mode: `j`/`k`, `Ctrl+D`/`Ctrl+U`, `gg`/`G` scroll) · `i`, `a` or `Enter` back to the shell · stuck in fullscreen: hold `Esc` |
 | **File editor** | the pencil on a file window, a double-click on its text, or **Edit** at the top of the file inspector edits it · `Ctrl/Cmd+S` save · the pencil again stops editing (asks first if there are unsaved changes) · with Vim motions on (Settings): `:w` save · `:q` stop · `:q!` drop changes · `:wq` or `:x` save and stop · `gd` / `gD` the name's first use in the function / file (where it's declared), `Ctrl+O` back · `Esc` then `Tab` leaves the editor |
 | **Draw** | `D` toggle Draw mode · `P`/`7` pen · `A`/`5` arrow between items · `E`/`0` eraser · `T`/`8` text · `R`/`2` rectangle · `3` diamond · `O`/`4` ellipse · `L`/`6` line (`Shift` for square, circle, 45°) · after one shape, text or arrow you're back to selecting it, `Q` keeps the tool on · double-click a shape to label it · `Ctrl+Z` undo · `Ctrl+Shift+Z`/`Ctrl+Y` redo · `Esc` stop |
@@ -296,12 +307,12 @@ Shortcuts follow Excalidraw's where the tool exists, and don't fire while you're
 
 Drawa is built to run locally for one user:
 
-- The server listens on `127.0.0.1` only, unless you pass `--net` (see [Quick start](#quick-start)), and checks the `Host` header on every request either way.
-- With `--net`, the network address additionally needs its one-time `?token=`; wrong guesses lock that address out after 5 tries. Still only pass `--net` on a network you trust, and treat the printed link like a password — don't post it anywhere public.
+- The server listens on `127.0.0.1` only, unless you pass `--net` (see [Quick start](#quick-start); `--tailscale` keeps it so, with Tailscale passing requests to a second port on `127.0.0.1`, where every request needs the token), and checks the `Host` header on every request either way.
+- With `--net` or `--tailscale`, the shared address additionally needs its one-time `?token=`; wrong guesses lock that address out after 5 tries. Still only pass `--net` on a network you trust, and treat the printed link like a password — don't post it anywhere public.
 - Changing requests must come from Drawa's own page (a matching `Origin`).
 - File access is confined to the project folder you opened.
 - Claude's canvas tools use a per-process token, so only that session's own `claude` process can call them.
-- Terminals run as you, in the project folder, with no extra rights. With `--net` they open only on the machine running Drawa, and a shell never sees the `--net` token.
+- Terminals run as you, in the project folder, with no extra rights. With `--net` or `--tailscale` they open only on the machine running Drawa, and a shell never sees the `--net` token.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md): please open a [private security advisory](https://github.com/HimalayanNomads/drawa/security/advisories/new) rather than a public issue.
 

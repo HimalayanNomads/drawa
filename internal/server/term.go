@@ -27,7 +27,7 @@ func termRoute(q url.Values) (any, int, error) {
 // --net, a device holding the network link may drive agents (each asks before it acts), but a raw shell is a step
 // further than that link was meant to give.
 func termOp(w http.ResponseWriter, r *http.Request, body map[string]any) {
-	if config.Net && !loopback(r) {
+	if !loopback(r) {
 		sendJSON(w, map[string]any{"error": "terminals open only on the machine running drawa"}, 403)
 		return
 	}

@@ -62,7 +62,7 @@ func TestBrowserGuards(t *testing.T) {
 	h := Handler()
 	do := func(method, path, ctype, fetchSite, body string) *http.Response {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Host = selfHost
+		req.Host, req.RemoteAddr = selfHost, "127.0.0.1:5000"
 		if method == "POST" {
 			req.Header.Set("Origin", selfOrigin)
 			req.Header.Set("Content-Type", ctype)
@@ -124,7 +124,7 @@ func TestRawServesOnlyProjectImages(t *testing.T) {
 		want int
 	}{{"a.png", 200}, {"../out.png", 404}, {"a.html", 415}, {"d.png", 404}, {"missing.png", 404}} {
 		req := httptest.NewRequest("GET", "/api/raw?path="+url.QueryEscape(c.path), nil)
-		req.Host = selfHost
+		req.Host, req.RemoteAddr = selfHost, "127.0.0.1:5000"
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != c.want {

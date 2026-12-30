@@ -6,11 +6,11 @@
 /* the window you're typing in lights up, one purple for every kind (the kind colors are for Ctrl+K and the minimap;
    a state, e.g. asking, still wins) */
 .win:focus-within{--edge:var(--focus)}
-.win:not(.min)>.win-h:is(:has(.win-x .copybtn),:has(.win-x .pullbtn)){max-width:calc(100% - var(--r-tab) - 122px)} /* one more button in the strip */
-.win:not(.min)>.win-h:has(.win-x .copybtn):has(.win-x .pullbtn){max-width:calc(100% - var(--r-tab) - 150px)} /* two more */
+.win:not(.min)>.win-h:is(:has(.win-x .copybtn),:has(.win-x .pullbtn)){max-width:calc(100% - var(--r-tab) - 146px)} /* one more button in the strip */
+.win:not(.min)>.win-h:has(.win-x .copybtn):has(.win-x .pullbtn){max-width:calc(100% - var(--r-tab) - 174px)} /* two more */
 
 .win-h{position:relative;z-index:var(--z-sticky);display:flex;align-items:center;gap:2px;align-self:flex-start;flex:none;
-  min-width:min(180px,100%);max-width:calc(100% - var(--r-tab) - 94px); /* room for the .win-x strip */height:var(--tab-h);padding:0 3px 0 10px;
+  min-width:min(180px,100%);max-width:calc(100% - var(--r-tab) - 118px); /* room for the .win-x strip */height:var(--tab-h);padding:0 3px 0 10px;
   background:var(--rail);border:var(--hair,1px) solid var(--edge);border-bottom:0;border-radius:var(--r-tab) var(--r-tab) 0 0;
   cursor:grab;user-select:none;transition:box-shadow .25s,opacity .2s,visibility .2s}
 /* the minimal interface (lib/prefs.ts): only the hovered or focused window shows its tab; selected/dragging ones,
@@ -31,21 +31,37 @@
 .win-h .m{flex:0 4 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:4px;font:11px var(--mono);color:var(--muted)}
 .win-h .icon{width:22px;height:22px;flex:none}
 .win-h .spacer{flex:1 1 0} /* pushes the window controls to the tab's end, whichever of them are showing */
-.win-h :is(.floatbtn,.pinbtn,.fullbtn) svg{width:14px;height:14px}
+.win-h :is(.floatbtn,.pinbtn,.fullbtn,.ownbtn) svg{width:14px;height:14px}
 .win-h .pullbtn{font-size:13px} /* into its card (canvas/core/cardtabs.ts): a glyph, not an svg */
 .win-h :is(.floatbtn,.pinbtn,.fullbtn).on{color:var(--accent-text)}
-/* stick to screen, pin to sidebar and full view: a strip just right of the tab (past its shoulder), shown when you
+/* stick to screen, pin to sidebar, full view and its own tab: a strip just right of the tab (past its shoulder), shown when you
    reach for the tab (or always, for one that's on). Its padding bridges the gap so the hover isn't lost on the way. */
 .win-x{position:absolute;left:100%;top:0;height:100%;display:flex;align-items:center;padding-left:calc(var(--r-tab) + 2px);cursor:default}
 .win-x>span{display:flex;gap:2px;padding:0 2px;background:var(--rail);border-radius:var(--r-ctl)}
 .win:not(.min)>.win-h.x-in{max-width:100%}.win-h.x-in>.win-x{position:static;height:auto;padding-left:0} /* window.ts: the strip would be hidden past the window's edge */
-.win-h :is(.floatbtn,.pinbtn,.fullbtn,.pullbtn):not(.on){display:none}
+.win-h :is(.floatbtn,.pinbtn,.fullbtn,.ownbtn,.pullbtn):not(.on){display:none}
 /* in full view the tab's × would delete what you're looking at: leaving is Esc or ⤢ (× buttons inside the window stay) */
 .fullview>.win>.win-h .closebtn{display:none}
-.win-h:is(:hover,:focus-within) :is(.floatbtn,.pinbtn,.fullbtn,.pullbtn){display:inline-grid}
+.win-h:is(:hover,:focus-within) :is(.floatbtn,.pinbtn,.fullbtn,.ownbtn,.pullbtn){display:inline-grid}
 .win.refocus>.win-h .fullbtn{display:inline-grid} /* exitFull() focuses ⤢ through these */
 .win:not(.refocus)>.win-h:not(:hover,:focus-within) .win-x:not(:has(.on)){display:none}
 .win-h .icon svg{width:14px;height:14px}
+.win-h .menubtn{display:none}
+.win-h .menubtn svg{width:16px;height:16px;stroke-width:3.2} /* three dots are fainter than the lines beside them */
+@media (hover:none){.win-h>.menubtn{display:inline-grid;width:32px;height:100%}} /* touch: no right-click, so the menu gets a button */
+/* a phone's tab: what you press most (its menu, full view, close), a thumb wide and reaching past the tab above and
+   below; the rest is in the menu. Not a taller tab: the layout is the computer's too, and its lanes count on --tab-h */
+@media (max-width:480px){
+  :is(#world,.floats) .win:not(.min)>.win-h{max-width:calc(100% - var(--r-tab));padding-right:0}
+  :is(#world,.floats) .win>.win-h .icon{position:relative;width:40px;height:100%}
+  :is(#world,.floats) .win>.win-h .icon::after{content:"";position:absolute;inset:-8px 0}
+  :is(#world,.floats) .win:not(.min)>.win-h :is(.minbtn,.copybtn,.sidbtn,.pinbtn,.ownbtn,.pullbtn,.floatbtn:not(.on)){display:none!important} /* (a finger counts as hovering) */
+  :is(#world,.floats) .win:not(.min)>.win-h>.win-x{position:static;order:1;display:flex!important;height:100%;padding:0}
+  :is(#world,.floats) .win:not(.min)>.win-h .win-x>span{height:100%;padding:0;background:none}
+  :is(#world,.floats) .win:not(.min)>.win-h .fullbtn{display:inline-grid}
+  :is(#world,.floats) .win>.win-h>.closebtn{order:2}
+  .win>.grip{display:none!important} /* sized for a finger, the corner one covers a message box's Send; sizes are set on a computer */
+}
 /* a tab's own buttons show when you reach for the window (hover, or keyboard focus inside it); one that's on stays */
 /* and while they're hidden they take no room: the tab may then reach the window's full width (the .win-x strip
    beside it only shows on hover too), so the title fills the space instead of ending in "…" */

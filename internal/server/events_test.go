@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,5 +94,36 @@ func TestOpenAskResent(t *testing.T) {
 		if json.Unmarshal([]byte(line), &d) != nil || d["type"] != want {
 			t.Fatalf("want %s, got %q", want, line)
 		}
+	}
+}
+
+// A browser tab showing one window (only=1) reads a card's output but has no canvas: tool calls that draw on it must
+// keep going to the canvas tab, however new the other one is.
+func TestOnlyTabIsNoReader(t *testing.T) {
+	const cid = "eeeeeeee-0000-0000-0000-000000000000"
+	lv := live.NewForTest("", "g1")
+	live.Mu.Lock()
+	live.Registry[cid] = lv
+	live.Mu.Unlock()
+	t.Cleanup(func() { live.Mu.Lock(); delete(live.Registry, cid); live.Mu.Unlock() })
+
+	srv := httptest.NewServer(Handler())
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for _, page := range []string{"aaaa1111", "bbbb2222&only=1"} {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/events?page="+page+"&c="+cid+":-1:", nil)
+		req.Host = selfHost
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if line, err := bufio.NewReader(resp.Body).ReadString('\n'); err != nil || !strings.Contains(line, `"attach"`) {
+			t.Fatalf("page %s: %q, %v", page, line, err)
+		}
+	}
+	if r := lv.Readers(); len(r) != 1 || r[0] != "aaaa1111" {
+		t.Fatalf("readers %v, want the canvas tab alone", r)
 	}
 }

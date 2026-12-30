@@ -4,9 +4,13 @@
 // switch to, or the one you send from: it holds the `drawa:events` Web Lock, and taking the lock is taking over.
 // A tab whose canvas another tab has saved over since (stale) can't take over as it is: it would save its outdated
 // copy over those changes. It reloads instead.
+// A tab showing one window (lib/only.ts) is outside all that: it streams what it shows, but only while you can see it or talk to it
+// (or a few of them would use up the browser's connections), and never saves.
+// ponytail: five or more of them visible at once, in separate browser windows, would still use them all up.
 import { button, notice } from './dom';
+import { only } from './only';
 
-let owner = !navigator.locks,
+let owner = only ? !document.hidden : !navigator.locks,
   stale = false,
   waiting = false; // no Web Locks (very old browser): every tab streams, as before
 const listeners: ((on: boolean) => void)[] = [];
@@ -15,13 +19,13 @@ export const onOwner = (f: (on: boolean) => void) => listeners.push(f);
 /** Is this the tab that owns the server (streams and saves)? */
 export const ownsServer = () => owner;
 /** Whether this tab may save the layout. */
-export const saving = () => owner && !stale;
+export const saving = () => owner && !stale && !only;
 
 const use = button('Use here', '', () => (stale ? location.reload() : claim(true)));
 const away = notice('', use);
 /** Show or hide the "open in another tab" notice to match this tab's state. */
 function showNotice() {
-  away.hidden = owner && !stale;
+  away.hidden = !!only || (owner && !stale);
   away.firstChild!.textContent = stale
     ? 'The canvas was changed in another tab or on another device. Reload to pick that up: changes here aren’t saved.'
     : 'Drawa is open in another tab. This one isn’t updating or saving.';
@@ -33,6 +37,18 @@ function setOwner(on: boolean) {
   owner = on;
   showNotice();
   listeners.forEach(f => f(on));
+}
+
+let unseen = false;
+/** In a window's own tab: stream while it's on screen, or while voice mode needs the reply wherever you look. */
+function streamAlone() {
+  const on = !document.hidden || unseen;
+  if (on !== owner) setOwner(on);
+}
+/** Voice mode started or ended here: a tab showing one window keeps its stream meanwhile, hidden or not. */
+export function streamUnseen(on: boolean) {
+  unseen = on;
+  if (only) streamAlone();
 }
 
 /** Ask for the server's lock (the events stream); `steal` takes it from the tab that has it. */
@@ -56,21 +72,22 @@ function claim(steal = false) {
 
 /** Another tab or device saved this project's layout: this tab's copy is out of date. */
 export function markStale() {
-  if (stale) return;
+  if (stale || only) return;
   stale = true;
   showNotice();
 }
 
 /** Before a send: replies go to the owner, so sending from here takes over first, or says why it can't. */
 export function takeOver() {
-  if (owner) return;
+  if (owner || only) return;
   if (stale)
     throw new Error('Drawa is open in another tab, and the canvas changed there. Reload this tab to send from it.');
   claim(true);
 }
 
 showNotice();
-if (!owner) claim(!document.hidden); // a new tab (drawa opens one per start) is the one you're looking at
+if (!owner && !only) claim(!document.hidden); // a new tab (drawa opens one per start) is the one you're looking at
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && !stale) claim(true);
+  if (only) streamAlone();
+  else if (!document.hidden && !stale) claim(true);
 });

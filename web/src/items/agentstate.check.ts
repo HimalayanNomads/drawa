@@ -1,6 +1,6 @@
 // How a sub-agent's end is read. Run: cd web && pnpm dlx tsx src/items/agentstate.check.ts
 import { AgentState } from '../types/windows';
-import { endState, resultState, resumedId } from './agentstate';
+import { endState, isInterrupt, resultState, resumedId } from './agentstate';
 
 /** Throw unless `got` equals `want`. */
 const eq = (got: unknown, want: unknown, what: string) => {
@@ -21,4 +21,7 @@ eq(
   'a SendMessage result names the agent it resumed',
 );
 eq(resumedId('{"success":true,"message":"Message sent"}'), undefined, 'a plain message resumes nothing');
+eq(isInterrupt('[Request interrupted by user]'), true, 'the CLI marks a stopped turn');
+eq(isInterrupt('Why does it say [Request interrupted by user]?'), false, 'your own words about it are yours');
+
 console.log('agentstate: ok');

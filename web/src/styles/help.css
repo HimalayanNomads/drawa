@@ -35,6 +35,7 @@ body:has(#conn:not([hidden]),.notices>.toast:not([hidden])) .launch-tip{display:
 /* a window pinned to the sidebar moves #nav left of it (panels.css): the tip centres in what's left (narrower, the
    sidebar ends above the bottom rows instead: chrome.css) */
 @media (min-width:821px){body.has-dock .launch-tip{left:calc((100vw - var(--dock-w,420px) - 24px) / 2)}}
+@media (max-width:480px){.launch-tip{display:none}} /* it would cover a card's message box */
 @media (hover:none){html:not([data-keys]) .launch-tip{display:none}} /* every tip is about keys: none on a touch screen until a hardware key is pressed (main.ts) */
 .kh-r .combo+.combo::before{content:"or";margin-right:8px;color:var(--muted);font-size:11px} /* alternatives, not one combo */
 

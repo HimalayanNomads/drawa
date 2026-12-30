@@ -3,6 +3,7 @@
 
 import { asOneUndoStep } from '../../lib/actions';
 import { EDITABLE, make, perFrame } from '../../lib/dom';
+import { only } from '../../lib/only';
 import { positionAndSizeStyles, recordItemMoves, recordItemResize } from './itemactions';
 import { bringToFront, onCanvas, place, rect } from './items';
 import { snap } from './placegeom';
@@ -234,6 +235,7 @@ export function dragOut(
   create: (x: number, y: number) => HTMLElement,
   grab = { x: 60, y: 17 },
 ) {
+  if (only) return; // nothing to drag it onto
   let node: HTMLElement | undefined;
   track(
     handle,

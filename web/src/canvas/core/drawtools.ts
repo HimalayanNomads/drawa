@@ -4,7 +4,7 @@
 // which you approve. Drawings go by their own id or
 // their group's. canvas/core/tools.ts runs the tools; drawfind.ts finds drawings, drawshapes.ts reads the shapes, drawpicture.ts takes pictures.
 import { asOneUndoStep } from '../../lib/actions';
-import { button, ICON, iconButton, notice, uuid } from '../../lib/dom';
+import { button, ICON, iconButton, notice, phone, uuid } from '../../lib/dom';
 import { isDark, type Mode } from '../../lib/theme';
 import type { Session } from '../../types/session';
 import { eraseStrokes, recordStrokesAdded, startStrokeChange } from '../ink/inkactions';
@@ -40,7 +40,7 @@ function freeSpot(card: HTMLElement, box: Box): Box {
   const spot = spotBeside(card, box.w, box.h);
   if (spot.w >= box.w) return spot;
   // spotBeside narrows windows on a phone; a drawing keeps its size, so it may need a wider spot
-  const follow = shareInView(rect(card)) > 0,
+  const follow = !phone.matches && shareInView(rect(card)) > 0,
     wide = nearestFree({ ...spot, w: box.w }, rect(card));
   if (follow) revealRect(wide);
   return wide;
