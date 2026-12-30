@@ -7,6 +7,7 @@ import { button, ICON, make, reducedMotion } from '../../lib/dom';
 import { openSettings } from '../../lib/settings';
 import { localVoices, nowSaying, speaksLocally } from '../../lib/speech';
 import { micLevel } from '../../lib/speechlocal';
+import { onTheme } from '../../lib/theme';
 import type { Session } from '../../types/session';
 import { VoiceState } from '../../types/voice';
 import { focus } from '../card/session';
@@ -177,11 +178,18 @@ function tick() {
   draw();
 }
 
-/** A token as a color the canvas can paint with: tokens are mixes, which only the page's own CSS resolves. */
+/** A token as a color the canvas can paint with: tokens are mixes, which only the page's own CSS resolves. Asked once
+ *  per theme, since asking makes the page work out its layout. */
 const color = (token: string) => {
+  const known = colors.get(token);
+  if (known) return known;
   tape.style.color = `var(${token})`;
-  return getComputedStyle(tape).color;
+  const now = getComputedStyle(tape).color;
+  colors.set(token, now);
+  return now;
 };
+const colors = new Map<string, string>();
+onTheme(() => colors.clear());
 const TOOL_COLOR: Record<string, string> = {
   read: '--read-hue',
   edit: '--edit-hue',
@@ -190,10 +198,16 @@ const TOOL_COLOR: Record<string, string> = {
   other: '--muted',
 };
 
+let w = 0, // the tape's size, told when it changes rather than asked on every tick
+  h = 0;
+new ResizeObserver(([entry]) => {
+  w = Math.round(entry.contentRect.width);
+  h = Math.round(entry.contentRect.height);
+}).observe(tape);
+
 function draw() {
+  if (!w) return;
   const ratio = devicePixelRatio || 1,
-    w = tape.clientWidth,
-    h = tape.clientHeight,
     middle = Math.round(h / 2),
     room = middle - 4; // a track's height, clear of the panel's edge
   if (tape.width !== Math.round(w * ratio) || tape.height !== Math.round(h * ratio)) {

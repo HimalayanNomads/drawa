@@ -101,6 +101,7 @@ async function openMic(onBlock: Mic['onBlock'], autoGainControl = true): Promise
     stream.getTracks().forEach(track => track.stop());
     audio.close();
   };
+  void audio.resume().catch(() => {}); // Safari may start it paused, this long after your tap: it would hear nothing
   workletUrl ??= URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
   try {
     await audio.audioWorklet.addModule(workletUrl);

@@ -13,6 +13,7 @@ import { onConversationGone } from '../card/gone';
 import { onStop } from '../card/notify';
 import { cur } from '../card/session';
 import { onReplyText } from '../stream/stream';
+import { talksElsewhere } from './dictate';
 import { voiceModeOf } from './voicemode';
 
 const MAX_SPOKEN = 1500; // about a minute and a half: past that it's quicker to read the screen
@@ -66,16 +67,35 @@ export function finishReply(S: Session): Promise<void> {
 /** Did this reply say anything aloud yet? */
 export const spokeReply = (S: Session) => !!readings.get(S)?.voice;
 
-/** A reply read aloud without voice mode: the focused card's, when you've asked for that in Settings. A card open in
- *  a browser tab of its own is read by the tab you're at, not by both. */
-const readsTyped = (S: Session) =>
-  prefs().readAloud === 'always' && S === cur && !voiceModeOf(S) && (only ? document.hasFocus() : !seenInOwnTab(S.cid));
+/** Is it this tab that reads this card? One open in a browser tab of its own is read by the tab you're at, or by the one
+ *  where voice mode is on for it, not by both. */
+const readsHere = (S: Session) => !talksElsewhere(S) && (only ? document.hasFocus() : !seenInOwnTab(S.cid));
+/** A reply read aloud without voice mode: the focused card's, when you've asked for that in Settings. */
+const readsTyped = (S: Session) => prefs().readAloud === 'always' && S === cur && !voiceModeOf(S) && readsHere(S);
+
+const passed = new WeakMap<Element, number>(); // how much of a block came while it wasn't this tab's, or card's, to read
 
 onReplyText((S, block, markdown, done, live) => {
-  const reading = readings.get(S) ?? (readsTyped(S) ? beginReply(S) : undefined);
+  let reading = readings.get(S);
+  if (!voiceModeOf(S) && prefs().readAloud === 'always') {
+    if (reading && !reading.quiet && !reading.voice?.stopped && !reading.finishing && !readsHere(S)) {
+      // you went to its other tab, which reads on from here
+      for (const [element, upTo] of reading.said) passed.set(element, upTo);
+      reading.voice?.stop();
+      readings.delete(S);
+      reading = undefined;
+    }
+    if (!reading) {
+      if (!readsTyped(S)) {
+        const text = speakable(markdown, done);
+        return void passed.set(block, done ? text.length : lastSentenceEnd(text, 0));
+      }
+      reading = beginReply(S);
+    }
+  }
   if (!reading || reading.finishing) return;
   const text = speakable(markdown, done),
-    from = reading.said.get(block) ?? 0,
+    from = reading.said.get(block) ?? passed.get(block) ?? 0,
     upTo = done ? text.length : lastSentenceEnd(text, from);
   if (upTo <= from) return;
   reading.said.set(block, upTo);

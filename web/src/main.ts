@@ -144,13 +144,15 @@ for (const b of document.querySelectorAll<HTMLElement>('[data-r]'))
   b.onclick = () => showTab(b.dataset.r as 'changes' | 'viewer');
 
 // a phone shares the layout but not the view: the computer's would open it on an empty part of the canvas, and saving
-// its own would move the computer's. It opens on the session you were in (session/card/saved.ts).
+// its own would move the computer's. It opens on the session you were in (session/card/saved.ts). It's
+// one or the other from load on: a window made narrow later still holds the computer's view, and a turned phone its own.
+const onPhone = phone.matches;
 let computerView: typeof camera | undefined;
 persist(
   'view',
-  () => (phone.matches ? computerView : { ...camera }),
+  () => (onPhone ? computerView : { ...camera }),
   v => {
-    if (phone.matches) computerView = v;
+    if (onPhone) computerView = v;
     else Object.assign(camera, v);
   },
   0,

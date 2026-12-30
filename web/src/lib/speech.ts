@@ -294,6 +294,7 @@ export const speaking = () => speakers.size > 0;
 export function hush() {
   for (const voice of [...speakers]) voice.stop();
   if ('speechSynthesis' in window) speechSynthesis.cancel();
+  holdSpeech(false); // with nothing left to stop too, or what's read next would wait for ever
 }
 
 /* ---------- what to read aloud ---------- */

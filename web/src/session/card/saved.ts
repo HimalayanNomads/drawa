@@ -7,22 +7,27 @@ import { openedAlone } from '../../canvas/core/owntab';
 import { centerOn, fit } from '../../canvas/core/placement';
 import { referable } from '../../canvas/core/refs';
 import { removable } from '../../canvas/core/select';
+import { setTitle } from '../../canvas/core/window';
 import { itemLinks, link } from '../../canvas/graph/graph';
 import { who } from '../../lib/agents';
 import { api } from '../../lib/api';
 import { phone } from '../../lib/dom';
-import { each, persist } from '../../lib/store';
+import { only } from '../../lib/only';
+import { each, onSave, persist, saveSoon } from '../../lib/store';
+import { saving } from '../../lib/tabs';
 import { type Session, TurnEnd } from '../../types/session';
 import type { CardContent } from '../../types/windows';
 import { hasDraft } from '../composer/drafts';
 import { reportOf } from '../stream/notices';
+import { type CardSettings, onCardNews, tellOtherTab } from './alone';
 import { refreshFallbackPicker } from './backendpicker';
 import { setEffort, setModel } from './gen';
+import { selectBackend } from './handover';
 import { loadSessions, restoreSegments, resume, sessionPath } from './history';
 import { attach, endedWhileClosed } from './live';
 import { setMode } from './mode';
 import { renderCard } from './render';
-import { cards, closeSession, cur, focus, newSession } from './session';
+import { cards, clearSession, closeSession, cur, focus, newSession } from './session';
 
 /* ---------- saved with the canvas: open cards (by transcript id) and which one had focus ---------- */
 // A card still waiting for its first reply has no transcript id yet: it's saved by its process (cid) alone and, after a
@@ -131,10 +136,55 @@ persist(
     const last = f ?? cards.at(-1);
     if (phone.matches && last && onCanvas(last.card)) centerOn(last.card, false);
     else if (!all.view) fit(false);
+    for (const S of cards) told.set(S, settingsOf(S));
     if (bad) throw bad;
   },
 );
 persist('focus', () => cur?.cid ?? undefined);
+
+/* ---------- a card also open in its own tab (alone.ts): what's done to it in one is done in the other ---------- */
+const settingsOf = ({ title, backend, mode, model, effort, fallback }: Session): CardSettings => ({
+  title,
+  backend,
+  mode,
+  model,
+  effort,
+  fallback,
+});
+const told = new WeakMap<Session, CardSettings>(); // the settings the other tab has, as far as this one knows
+onSave(() => {
+  for (const S of cards) {
+    const before = told.get(S),
+      now = settingsOf(S);
+    told.set(S, now);
+    if (!before) continue;
+    // only what changed: the rest may have changed there since
+    const changes = Object.entries(now).filter(([key, value]) => value !== before[key as keyof CardSettings]);
+    if (changes.length) tellOtherTab({ cid: S.cid, backend: S.backend, settings: Object.fromEntries(changes) });
+  }
+});
+onCardNews(news => {
+  const S = cards.find(card => card.cid === news.cid);
+  if (!S || !(only || saving())) return; // a second canvas tab isn't up to date anyway
+  if ('ended' in news) return void (news.ended === 'closed' ? closeSession(S) : clearSession(S, true));
+  const { backend, settings } = news,
+    { title, mode, model, effort } = settings;
+  if (backend !== S.backend) {
+    // picked before the first message; later it's the canvas moving the conversation on at a usage limit, which a tab
+    // follows by reloading (live.ts), and until then these aren't settings for its agent
+    if (S.sid || S.pending) return;
+    selectBackend(S, backend, model ?? '');
+  }
+  if (title !== undefined) setTitle(S.card, title);
+  if (mode) setMode(S, mode, false); // (that tab has told the agent)
+  if (model !== undefined) setModel(S, model);
+  if (effort !== undefined) setEffort(S, effort);
+  if ('fallback' in settings) S.fallback = settings.fallback;
+  told.set(S, settingsOf(S));
+  refreshFallbackPicker(S);
+  renderCard(S);
+  saveSoon();
+});
 
 /** How its turn ended, if you haven't looked yet, and since when: a reload keeps both. */
 function setState(S: Session, saved: SavedCard) {

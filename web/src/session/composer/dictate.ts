@@ -1,6 +1,6 @@
 // Voice typing: the message box's microphone button. Press it and talk; your words go into the box at the cursor
 // (live, with the browser's engine), and you send as usual. Press it again, or Escape, to stop. One microphone at a
-// time across the page: starting here stops voice mode or dictation elsewhere.
+// time across the page and its other tabs: starting here stops voice mode or dictation elsewhere.
 
 import { ICON, iconButton, pressed, toast } from '../../lib/dom';
 import { command } from '../../lib/keys';
@@ -10,6 +10,7 @@ import { VoiceState } from '../../types/voice';
 import { onConversationGone } from '../card/gone';
 import { renderCard } from '../card/render';
 import { cur } from '../card/session';
+import { quietReply } from './readaloud';
 import { endVoiceMode, finishVoice, sentByHand, voiceModeOf } from './voicemode';
 
 let active: { S: Session; hearing?: Hearing; button: HTMLButtonElement; sent?: boolean; sentAt?: number } | undefined;
@@ -55,6 +56,35 @@ function drop() {
   showVoice(S);
 }
 
+/** Stop using the microphone and reading aloud for this card: it's now open in a tab of its own, where you can talk to it. */
+export function stopVoice(S: Session) {
+  if (active?.S === S) drop();
+  if (voiceModeOf(S)) endVoiceMode();
+  quietReply(S);
+}
+
+// one microphone at a time across Drawa's tabs too, or both would hear you and both send it
+const microphone = new BroadcastChannel('drawa:microphone');
+let elsewhere = ''; // the card another tab has voice mode on for
+microphone.onmessage = ({ data }: MessageEvent<{ taken: boolean; voice: string }>) => {
+  elsewhere = data.voice;
+  if (!data.taken) return;
+  stopDictation();
+  endVoiceMode();
+};
+/** About to listen in this tab, in voice mode for the card `voice` if there is one: whatever was listening, here or in
+ *  another tab, stops. */
+export function takeMicrophone(voice = '') {
+  stopDictation();
+  endVoiceMode();
+  elsewhere = '';
+  microphone.postMessage({ taken: true, voice });
+}
+/** Voice mode ended in this tab. */
+export const voiceOver = () => microphone.postMessage({ taken: false, voice: '' });
+/** Is voice mode on for this card in another tab? That one reads its replies. */
+export const talksElsewhere = (S: Session) => elsewhere === S.cid;
+
 /** Stop dictating, wherever it is; what was said so far still arrives. Not listening yet (the speech pack is still
  *  downloading): it's called off. */
 export function stopDictation() {
@@ -89,8 +119,7 @@ export function boxSent(S: Session) {
 }
 
 async function start(S: Session, button: HTMLButtonElement) {
-  stopDictation();
-  endVoiceMode();
+  takeMicrophone();
   const type = typer(S.ta),
     mine = { S, button } as NonNullable<typeof active>;
   active = mine;

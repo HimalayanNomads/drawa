@@ -89,7 +89,8 @@ export function onlyPart(all: Record<string, unknown>) {
 const WAIT = 8000; // a card with no transcript yet is rebuilt from its live output: its windows turn up a little later
 /** Show the window in this tab, once it's there; say so if it isn't, or when it goes. */
 export function showOnly() {
-  let el: HTMLElement | undefined;
+  let el: HTMLElement | undefined,
+    shown = new AbortController(); // ends what's listening for the window shown now
   const missing = () => {
     document.body.append(gone());
   };
@@ -98,6 +99,7 @@ export function showOnly() {
     if (el) {
       if (!el.isConnected) {
         el = undefined;
+        shown.abort();
         missing();
       }
       return;
@@ -108,15 +110,18 @@ export function showOnly() {
     document.querySelector('.only-gone')?.remove();
     unhide(el);
     if (!isFull(el)) toggleFull(el);
+    shown = new AbortController(); // (it can come back: a card rebuilt, an undo)
     followTitle(el);
-    keepInput(el);
-    syncEdits(el);
+    keepInput(el, shown.signal);
+    syncEdits(el, shown.signal);
   };
   onChange(show);
   show();
   const look = () => tell({ id: onlyCard || only, looking: document.hasFocus() && !document.hidden });
   for (const event of ['focus', 'blur']) addEventListener(event, look);
   addEventListener('pagehide', () => tell({ id: onlyCard || only, looking: false }));
+  // a canvas tab that has just loaded doesn't know yet
+  channel.addEventListener('message', ({ data }: MessageEvent<Message>) => 'awake' in data && look());
   look();
 }
 
@@ -139,7 +144,7 @@ function followTitle(el: HTMLElement) {
 
 /** Text typed here and not sent (a message, a commit message, a comment) isn't in the saved layout: closing the tab asks
  *  first. A terminal and the code editors look after their own. */
-function keepInput(el: HTMLElement) {
+function keepInput(el: HTMLElement, signal: AbortSignal) {
   if (updaterOf(el.dataset.kind!)) return; // saved through the canvas tab
   const typed = new Set<HTMLTextAreaElement>();
   el.addEventListener(
@@ -149,13 +154,17 @@ function keepInput(el: HTMLElement) {
     },
     true,
   );
-  addEventListener('beforeunload', event => {
-    if ([...typed].some(field => field.isConnected && field.value.trim())) event.preventDefault();
-  });
+  addEventListener(
+    'beforeunload',
+    event => {
+      if ([...typed].some(field => field.isConnected && field.value.trim())) event.preventDefault();
+    },
+    { signal },
+  );
 }
 
 /** Keep the window's text the same here and on the canvas, which saves it. */
-function syncEdits(el: HTMLElement) {
+function syncEdits(el: HTMLElement, signal: AbortSignal) {
   const window = editable(el);
   if (!window) return;
   let agreed = window.read(), // the text the canvas tab last said it holds
@@ -166,6 +175,11 @@ function syncEdits(el: HTMLElement) {
     button('Open the canvas', '', () => void globalThis.open('/', '_blank')),
   );
   unsaved.hidden = true;
+  signal.addEventListener('abort', () => {
+    clearTimeout(timer);
+    clearTimeout(unanswered);
+    unsaved.remove();
+  });
   /** Send this tab's text if it changed, else ask for the canvas's. */
   const send = () => {
     const text = window.read(),
@@ -178,8 +192,8 @@ function syncEdits(el: HTMLElement) {
     if (window.read() === agreed) return;
     clearTimeout(timer);
     timer = globalThis.setTimeout(send, 200); // as you type: the last of a burst
-  });
-  channel.onmessage = ({ data }: MessageEvent<Message>) => {
+  }, signal);
+  const hear = ({ data }: MessageEvent<Message>) => {
     if ('awake' in data) return send();
     if (!('held' in data) || data.id !== only) return;
     const mine = window.read(),
@@ -192,8 +206,7 @@ function syncEdits(el: HTMLElement) {
     if (dirty) return send();
     void window.write(data.held);
   };
-  addEventListener('beforeunload', event => {
-    if (window.read() !== agreed) event.preventDefault();
-  });
+  channel.addEventListener('message', hear, { signal });
+  addEventListener('beforeunload', event => window.read() !== agreed && event.preventDefault(), { signal });
   send();
 }

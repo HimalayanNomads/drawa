@@ -11,12 +11,13 @@ import { command } from '../../lib/keys';
 import { prefs } from '../../lib/prefs';
 import { type Hearing, hear, holdSpeech, hush, readable, speak } from '../../lib/speech';
 import { type Overheard, watchForVoice } from '../../lib/speechlocal';
+import { streamUnseen } from '../../lib/tabs';
 import { type Session, SessionStopReason } from '../../types/session';
 import { VoiceState } from '../../types/voice';
 import { onConversationGone } from '../card/gone';
 import { onStop } from '../card/notify';
 import { cur } from '../card/session';
-import { finishThenSend, showVoice, stopDictation, typer } from './dictate';
+import { finishThenSend, showVoice, takeMicrophone, typer, voiceOver } from './dictate';
 import { beginReply, finishReply, quietReply, spokeReply } from './readaloud';
 import { closeDeck, deckState, deckWords, openDeck } from './voicedeck';
 
@@ -59,6 +60,8 @@ export function endVoiceMode() {
   const { S, hearing } = on;
   unwatch();
   on = undefined;
+  streamUnseen(false);
+  voiceOver();
   hearing?.abort();
   quietReply(S);
   hush();
@@ -74,6 +77,7 @@ export function endVoiceMode() {
 onConversationGone(S => {
   if (on?.S === S) endVoiceMode();
 });
+addEventListener('pagehide', endVoiceMode); // the card's other tab reads it again
 
 /** Still on, for this card, and the card still open? Ends it when the card has gone. */
 function still(S: Session) {
@@ -242,9 +246,9 @@ onStop(async (S, reason, question) => {
 });
 
 async function start(S: Session) {
-  endVoiceMode();
-  stopDictation();
+  takeMicrophone(S.cid);
   on = { S, state: VoiceState.Listening, empty: 0 };
+  streamUnseen(true);
   const button = buttons.get(S);
   if (button) {
     pressed(button, true);

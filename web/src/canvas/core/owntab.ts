@@ -1,6 +1,6 @@
 // "Open in its own tab": a window also shown on its own in another browser tab, live, with the whole tab to itself. It
 // stays on the canvas too. The other end, in that tab, is onlywindow.ts.
-import { save } from '../../lib/store';
+import { onDisk, save } from '../../lib/store';
 import { ownerOf } from '../graph/graph';
 
 export const OWN_TAB = 'Open in its own tab';
@@ -12,14 +12,17 @@ const FROM_CARD = ['agent', 'plan', 'files', 'run'];
 export const openedAlone = new Set<string>();
 
 /** Show `el` in a browser tab of its own (the one it already has, if it's open). Call it from a click or a key: browsers
- *  block a page opening tabs by itself. */
-export function openInOwnTab(el: HTMLElement) {
+ *  block a page opening tabs by itself. The window hears of it (`owntab`), so a card can stop using the microphone here. */
+export async function openInOwnTab(el: HTMLElement) {
   openedAlone.add(el.dataset.id!);
-  save(); // that tab reads the saved layout: what you just did here is in it
+  el.dispatchEvent(new Event('owntab'));
   const id = el.dataset.id!,
     kind = el.dataset.kind!,
     card = kind === 'session' ? el : FROM_CARD.includes(kind) ? ownerOf(el) : undefined;
   const query = new URLSearchParams({ only: id });
   if (card) query.set('card', card.dataset.id!);
-  window.open(`/?${query}`, `drawa:${id}`);
+  const tab = window.open('', `drawa:${id}`); // now, in the click, and empty until there's something for it to read:
+  save(); // it loads the saved layout, so what you just did here has to be in it
+  await onDisk;
+  if (tab) tab.location.href = `/?${query}`;
 }

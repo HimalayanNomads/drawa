@@ -4,7 +4,7 @@
 // switch to, or the one you send from: it holds the `drawa:events` Web Lock, and taking the lock is taking over.
 // A tab whose canvas another tab has saved over since (stale) can't take over as it is: it would save its outdated
 // copy over those changes. It reloads instead.
-// A tab showing one window (lib/only.ts) is outside all that: it streams what it shows, but only while you can see it
+// A tab showing one window (lib/only.ts) is outside all that: it streams what it shows, but only while you can see it or talk to it
 // (or a few of them would use up the browser's connections), and never saves.
 // ponytail: five or more of them visible at once, in separate browser windows, would still use them all up.
 import { button, notice } from './dom';
@@ -37,6 +37,18 @@ function setOwner(on: boolean) {
   owner = on;
   showNotice();
   listeners.forEach(f => f(on));
+}
+
+let unseen = false;
+/** In a window's own tab: stream while it's on screen, or while voice mode needs the reply wherever you look. */
+function streamAlone() {
+  const on = !document.hidden || unseen;
+  if (on !== owner) setOwner(on);
+}
+/** Voice mode started or ended here: a tab showing one window keeps its stream meanwhile, hidden or not. */
+export function streamUnseen(on: boolean) {
+  unseen = on;
+  if (only) streamAlone();
 }
 
 /** Ask for the server's lock (the events stream); `steal` takes it from the tab that has it. */
@@ -76,6 +88,6 @@ export function takeOver() {
 showNotice();
 if (!owner && !only) claim(!document.hidden); // a new tab (drawa opens one per start) is the one you're looking at
 document.addEventListener('visibilitychange', () => {
-  if (only) setOwner(!document.hidden);
+  if (only) streamAlone();
   else if (!document.hidden && !stale) claim(true);
 });

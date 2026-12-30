@@ -29,10 +29,13 @@ import {
   toast,
   uuid,
 } from '../../lib/dom';
+import { only } from '../../lib/only';
 import { onSendKey } from '../../lib/sendkey';
 import { save, saveSoon } from '../../lib/store';
 import { composer } from '../composer/composer';
+import { stopVoice } from '../composer/dictate';
 import { keepImages } from '../composer/drafts';
+import { tellOtherTab } from './alone';
 import { lastEffort, lastModel, seedInfo } from './gen';
 import { conversationGone } from './gone';
 import { loadSessions, rememberHandover } from './history';
@@ -217,6 +220,7 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
     renderCard(S);
     saveSoon();
   });
+  card.addEventListener('owntab', () => stopVoice(S));
   const looked = () => {
     focus(S);
     look(S);
@@ -359,20 +363,25 @@ export function closeSession(S: Session) {
   cards.splice(cards.indexOf(S), 1);
   attach(); // the page's stream stops reading it
   if (cur === S) cur = undefined;
-  if (nothingToWorkIn()) newSession();
+  tellOtherTab({ cid: S.cid, ended: 'closed' });
+  if (nothingToWorkIn() && !only) newSession();
   save();
   loadSessions();
 }
 
 /** /clear: a fresh conversation in this card. The CLI's own /clear does nothing in the mode the cards run it in,
- *  so the card's process is closed and its next message starts a new one; the old conversation stays in History. */
-export async function clearSession(S: Session) {
-  if (!canSendLocally(S)) return;
+ *  so the card's process is closed and its next message starts a new one; the old conversation stays in History.
+ *  `elsewhere`: it was cleared in the card's other tab (alone.ts), which has closed the process. */
+export async function clearSession(S: Session, elsewhere = false) {
+  if (!elsewhere && !canSendLocally(S)) return;
   conversationGone(S);
   rememberHandover(S);
   S.stale = S.gen; // lines the old process still sends (a busy turn's tail, its exit) mustn't land in the cleared card
   S.log.replaceChildren(make('p', 'none', 'Clearing…')); // a send that's mid-way sees its bubble gone and stops (live.ts)
-  await post('close', { cid: S.cid }).catch(() => {});
+  if (!elsewhere) {
+    await post('close', { cid: S.cid }).catch(() => {});
+    tellOtherTab({ cid: S.cid, ended: 'cleared' });
+  }
   moveAllOut(S.card); // that conversation's windows stay, on the canvas
   bringBack(S.card);
   dropSession(S); // its Files and commands windows belonged to that conversation
