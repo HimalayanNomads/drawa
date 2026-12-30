@@ -129,9 +129,11 @@ async function start(S: Session, button: HTMLButtonElement) {
       if (active === mine) active = undefined;
       pressed(button, false);
       showVoice(S);
-      // back to the box, unless you've gone elsewhere meanwhile: your next keys would go to this card
-      const at = document.activeElement;
-      if (!mine.taken && (!at || at === document.body || S.card.contains(at))) S.ta.focus();
+      // back to the box, unless you've gone elsewhere meanwhile (another card, a window inside this one, or Esc out of
+      // another box with this card no longer the current one): your next keys would go here
+      const at = document.activeElement,
+        nowhere = !at || at === document.body;
+      if (!mine.taken && (S.ta.form?.contains(at) || (nowhere && cur === S))) S.ta.focus();
       // later, since a form ignores a submit from inside its own
       if (mine.sentAt && !error) setTimeout(() => S.ta.form?.requestSubmit());
     },

@@ -122,7 +122,7 @@ async function sayInBrowser(text: string, stopped: () => boolean) {
     // reading's time
     let quiet = 0,
       spent = 0; // time spent on it, not counting holds
-    const most = 5000 + text.length * 150;
+    const most = SILENT_CHECKS * 500 + 5000 + text.length * 150; // (the time an online voice may take to start, too)
     const watch = setInterval(() => {
       quiet = speechSynthesis.speaking || speechSynthesis.pending || hold ? 0 : quiet + 1;
       if (!hold) spent += 500;
