@@ -327,7 +327,7 @@ async function returnedConversation(path: string) {
   const field = make('div');
   if (!file?.text || file.cut) {
     field.append(make('p', 'share-hint', `The guest’s whole conversation can’t be shown here. It’s saved in ${path}.`));
-    return { field, allowed: () => false };
+    return { field, shown: false, allowed: () => false };
   }
   const allow = make('input');
   allow.type = 'checkbox';
@@ -339,7 +339,7 @@ async function returnedConversation(path: string) {
   conversation.value = file.text;
   conversation.setAttribute('aria-label', 'The guest’s whole conversation');
   field.append(conversation, row);
-  return { field, allowed: () => allow.checked };
+  return { field, shown: true, allowed: () => allow.checked };
 }
 
 onFeed('handback', line => {
@@ -350,7 +350,7 @@ onFeed('handback', line => {
       const share = line.transcript ? await returnedConversation(line.transcript) : undefined;
       reviewMarkdown(
         'Review returned progress',
-        'Review this brief from your guest before sending it to your agent.',
+        `${share?.shown ? 'The guest’s whole conversation is first, then the brief. ' : ''}Review the brief from your guest before sending it to your agent.`,
         String(line.markdown),
         'Send to my agent',
         async markdown => {
