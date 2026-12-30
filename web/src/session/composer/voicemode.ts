@@ -12,12 +12,13 @@ import { prefs } from '../../lib/prefs';
 import { type Hearing, hear, holdSpeech, hush, readable, speak } from '../../lib/speech';
 import { type Overheard, watchForVoice } from '../../lib/speechlocal';
 import { streamUnseen } from '../../lib/tabs';
+import { typer } from '../../lib/typer';
 import { type Session, SessionStopReason } from '../../types/session';
 import { VoiceState } from '../../types/voice';
 import { onConversationGone } from '../card/gone';
 import { onStop } from '../card/notify';
 import { cur } from '../card/session';
-import { finishThenSend, showVoice, takeMicrophone, typer, voiceOver } from './dictate';
+import { finishThenSend, showVoice, takeMicrophone, voiceOver } from './dictate';
 import { beginReply, finishReply, quietReply, spokeReply } from './readaloud';
 import { closeDeck, deckState, deckWords, openDeck } from './voicedeck';
 
@@ -39,6 +40,8 @@ const buttons = new WeakMap<Session, HTMLButtonElement>();
 
 /** Is voice mode on for this card? */
 export const voiceModeOf = (S: Session) => on?.S === S;
+/** Is it on for any card? */
+export const voiceModeOn = () => !!on;
 
 function set(state: VoiceState) {
   if (!on) return;
@@ -211,9 +214,13 @@ export function notSent(S: Session) {
   couldNotSend(S);
 }
 
+let sorry = false; // saying so already (at a usage limit both send() and the composer notice)
 function couldNotSend(S: Session) {
+  if (sorry) return;
+  sorry = true;
   set(VoiceState.Speaking);
   void speak("I couldn't send that. It's still in the message box.").then(() => {
+    sorry = false;
     if (still(S) && !withYou()) void listen(S);
   });
 }

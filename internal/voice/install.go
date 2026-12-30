@@ -425,7 +425,7 @@ func (c *counter) Write(p []byte) (int, error) {
 
 // A download that has stopped coming in is given up, rather than holding the install (and its lock) for ever. Big
 // files get no overall deadline, since a slow line can take minutes over one; they're cut off when they stall.
-const stallTimeout = time.Minute
+var stallTimeout = time.Minute // (a test makes it short)
 
 var client = &http.Client{Transport: &http.Transport{
 	Proxy:                 http.ProxyFromEnvironment,

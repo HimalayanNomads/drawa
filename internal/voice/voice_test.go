@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // inTemp points Dir at a fresh folder for one test.
@@ -183,6 +184,38 @@ func TestDownloadChecksSha(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(Dir, ".download-*")); len(left) != 1 {
 		t.Errorf("the refused download was left behind: %v", left)
+	}
+}
+
+// A server that stops sending ends the download, and one that's only slow doesn't.
+func TestDownloadStalls(t *testing.T) {
+	inTemp(t)
+	os.MkdirAll(Dir, 0o755)
+	was := stallTimeout
+	stallTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { stallTimeout = was })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for range 6 {
+			w.Write([]byte("x"))
+			w.(http.Flusher).Flush()
+			if r.URL.Path == "/slow" {
+				time.Sleep(stallTimeout / 4)
+				continue
+			}
+			<-r.Context().Done()
+			return
+		}
+	}))
+	defer srv.Close()
+	if _, err := download(asset{srv.URL + "/stops", "", 6}, "test", func(string) {}); err == nil || !strings.Contains(err.Error(), "giving up") {
+		t.Errorf("stalled: err = %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(Dir, ".download-*")); len(left) != 0 {
+		t.Errorf("the stalled download was left behind: %v", left)
+	}
+	sum := sha256.Sum256([]byte("xxxxxx"))
+	if _, err := download(asset{srv.URL + "/slow", hex.EncodeToString(sum[:]), 6}, "test", func(string) {}); err != nil {
+		t.Errorf("slow: %v", err)
 	}
 }
 

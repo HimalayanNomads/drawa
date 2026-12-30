@@ -14,7 +14,7 @@ import { onStop } from '../card/notify';
 import { cur } from '../card/session';
 import { onReplyText } from '../stream/stream';
 import { talksElsewhere } from './dictate';
-import { voiceModeOf } from './voicemode';
+import { voiceModeOf, voiceModeOn } from './voicemode';
 
 const MAX_SPOKEN = 1500; // about a minute and a half: past that it's quicker to read the screen
 
@@ -70,10 +70,11 @@ export function finishReply(S: Session): Promise<void> {
 export const spokeReply = (S: Session) => !!readings.get(S)?.voice;
 
 /** Is it this tab that reads this card? One open in a browser tab of its own is read by the tab you're at, or by the one
- *  where voice mode is on for it, not by both. */
-const readsHere = (S: Session) => !talksElsewhere(S) && (only ? document.hasFocus() : !seenInOwnTab(S.cid));
+ *  where voice mode is on for it, not by both. (The tab of one of its windows, a sub-agent's say, doesn't read it.) */
+const readsHere = (S: Session) =>
+  !talksElsewhere(S) && (only ? only === S.cid && document.hasFocus() : !seenInOwnTab(S.cid));
 /** A reply read aloud without voice mode: the focused card's, when you've asked for that in Settings. */
-const readsTyped = (S: Session) => prefs().readAloud === 'always' && S === cur && !voiceModeOf(S) && readsHere(S);
+const readsTyped = (S: Session) => prefs().readAloud === 'always' && S === cur && !voiceModeOn() && readsHere(S);
 
 const passed = new WeakMap<Element, number>(); // how much of a block came while it wasn't this tab's, or card's, to read
 
@@ -93,6 +94,7 @@ onReplyText((S, block, markdown, done, live) => {
         const text = speakable(markdown, done);
         return void passed.set(block, done ? text.length : lastSentenceEnd(text, 0));
       }
+      if (!reading) hush(); // another card's reply: one voice at a time
       reading = beginReply(S, undefined, reading?.finishing);
     }
   }

@@ -4,7 +4,8 @@
 
 import { ICON, iconButton, pressed, toast } from '../../lib/dom';
 import { command } from '../../lib/keys';
-import { type Hearing, hear } from '../../lib/speech';
+import { type Hearing, hear, hush } from '../../lib/speech';
+import { typer } from '../../lib/typer';
 import type { Session } from '../../types/session';
 import { VoiceState } from '../../types/voice';
 import { onConversationGone } from '../card/gone';
@@ -23,51 +24,6 @@ export function showVoice(S: Session, state?: VoiceState) {
   if (state) form.dataset.voice = state;
   else delete form.dataset.voice;
   renderCard(S); // the placeholder says it
-}
-
-/** Words typed into the box where the cursor was when listening started, replacing the last words each time:
- *  `type(words)` puts the latest guess there. What you type or change in the box meanwhile stays: an edit before or
- *  after the words moves them along, and an edit inside them makes them yours, with what you say next typed where
- *  the cursor is then. */
-export function typer(ta: HTMLTextAreaElement) {
-  let start = 0,
-    length = 0, // of the box's text the words stand in: at first what was selected, then the words typed
-    gap = '',
-    typed = '',
-    mine = '', // the guess already given back to you: later guesses type only what follows it
-    heard = '', // the last guess
-    last = ''; // the box as it was left
-  const anchor = () => {
-    start = ta.selectionStart;
-    length = ta.selectionEnd - start;
-    gap = start && !/\s$/.test(ta.value.slice(0, start)) ? ' ' : '';
-    typed = '';
-    last = ta.value;
-  };
-  anchor();
-  return (words: string) => {
-    if (ta.value !== last) {
-      const shift = ta.value.length - last.length;
-      if (ta.value.slice(start, start + length) === typed) {
-        // changed after the words
-      } else if (ta.value.slice(start + shift, start + shift + length) === typed) start += shift;
-      else {
-        // changed inside the words, or on both sides: they're yours now
-        mine = heard;
-        anchor();
-      }
-    }
-    heard = words;
-    if (mine) words = words.startsWith(mine) ? words.slice(mine.length).trim() : words;
-    const end = start + length,
-      follow = ta.selectionEnd === end; // the cursor is after the words (or the selection they replace)
-    typed = words ? gap + words : '';
-    ta.value = ta.value.slice(0, start) + typed + ta.value.slice(end);
-    length = typed.length;
-    last = ta.value;
-    if (follow || document.activeElement !== ta) ta.setSelectionRange(start + length, start + length);
-    ta.dispatchEvent(new Event('input')); // the box grows to fit, and the draft is saved (composer.ts)
-  };
 }
 
 // a closed or cleared card's dictation is thrown away, not typed into a box that's gone or a conversation that ended
@@ -101,12 +57,14 @@ microphone.onmessage = ({ data }: MessageEvent<{ taken: boolean; voice: string }
   if (!data.taken) return;
   stopDictation();
   endVoiceMode();
+  hush();
 };
 /** About to listen in this tab, in voice mode for the card `voice` if there is one: whatever was listening, here or in
- *  another tab, stops. */
+ *  another tab, stops, and so does anything read aloud: the microphone would hear it. */
 export function takeMicrophone(voice = '') {
   stopDictation();
   endVoiceMode();
+  hush();
   elsewhere = '';
   microphone.postMessage({ taken: true, voice });
 }
