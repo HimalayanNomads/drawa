@@ -127,8 +127,8 @@ func unpackOffline(archive []byte, id, card string) (*OfflineWork, error) {
 			transcript = data
 		case strings.HasPrefix(name, "files/"):
 			rel, ok := safeRel(strings.TrimPrefix(name, "files/"))
-			if !ok {
-				continue
+			if !ok || matchAny(BuiltinDeny, rel, true) || matchAny(BuiltinWriteDeny, rel, true) {
+				continue // the host's agent and editor config would run its hooks and servers on this machine
 			}
 			abs := filepath.Join(dir, filepath.FromSlash(rel))
 			if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
@@ -201,7 +201,8 @@ func commitSnapshot(dir string, info SnapshotInfo) (string, error) {
 	if _, err := gitIn(dir, "init", "-q"); err != nil {
 		return "", err
 	}
-	if _, err := gitIn(dir, "add", "-A"); err != nil {
+	// -f: a file the host tracks although its .gitignore matches it belongs in the commit too
+	if _, err := gitIn(dir, "add", "-A", "-f", "--", ".", ":(exclude).drawa"); err != nil {
 		return "", err
 	}
 	message := "Snapshot of " + cleanName(info.Project) + " from the host"
@@ -274,6 +275,10 @@ func (work *OfflineWork) Changes() ([]OfflineChange, error) {
 	os.Remove(scratch.Name()) // git makes it; an empty file isn't an index
 	defer os.Remove(scratch.Name())
 	env := append(os.Environ(), "GIT_INDEX_FILE="+scratch.Name())
+	// from the snapshot, so its tracked-but-ignored files stay tracked here
+	if _, err := gitEnv(work.Dir, env, "read-tree", work.Base); err != nil {
+		return nil, err
+	}
 	if _, err := gitEnv(work.Dir, env, "add", "-A"); err != nil {
 		return nil, err
 	}

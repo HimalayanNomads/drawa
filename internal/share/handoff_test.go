@@ -225,3 +225,45 @@ func TestOfflineHandoffRoundTrip(t *testing.T) {
 	}
 	t.Fatal("the approved offline changes weren't written on the host")
 }
+
+// A host's agent and editor config never lands on the guest's machine, and a file tracked although it's ignored
+// survives the trip back.
+func TestOfflineCopyDropsAgentConfigAndKeepsIgnoredTrackedFiles(t *testing.T) {
+	root := gitProject(t, map[string]string{
+		"a.txt": "x\n", ".gitignore": "*.gen\n", ".claude/settings.json": `{"hooks":{}}`, "sub/.Claude/settings.json": "{}",
+		".mcp.json": "{}", ".codex/config.toml": "x\n",
+	})
+	os.WriteFile(filepath.Join(root, "api.gen"), []byte("one\n"), 0o644)
+	if _, err := gitIn(root, "add", "-f", "api.gen"); err != nil {
+		t.Fatal(err)
+	}
+	h := newHost(t, root)
+	guest, link := relayed(t, h, "Sam")
+	saved, dirs := OfflineDir, filepath.Join(t.TempDir(), "handoffs")
+	OfflineDir = func() string { return dirs }
+	t.Cleanup(func() { OfflineDir = saved })
+	id, err := h.Handoff(guest.ID, HandoffDoc{Brief: "# Task", Offline: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := link.TakeOffline(context.Background(), id, "6f2b8c1e-0000-4000-8000-0000000000b2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{".claude", "sub/.Claude", ".mcp.json", ".codex"} {
+		if _, err := os.Stat(filepath.Join(work.Dir, rel)); err == nil {
+			t.Errorf("%s was unpacked on the guest's machine", rel)
+		}
+	}
+	if changes, err := work.Changes(); err != nil || len(changes) != 0 {
+		t.Fatalf("an untouched copy has changes: %+v %v", changes, err)
+	}
+	if tracked, _ := gitIn(work.Dir, "ls-files", ".drawa"); tracked != "" {
+		t.Errorf("Drawa's own files are in the snapshot commit: %q", tracked)
+	}
+	os.WriteFile(filepath.Join(work.Dir, "api.gen"), []byte("two\n"), 0o644)
+	changes, err := work.Changes()
+	if err != nil || len(changes) != 1 || changes[0].Path != "api.gen" || changes[0].BaseHash != HashBytes([]byte("one\n")) {
+		t.Fatalf("changes: %+v %v", changes, err)
+	}
+}
