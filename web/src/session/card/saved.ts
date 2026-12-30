@@ -15,7 +15,7 @@ import { reportOf } from '../stream/notices';
 import { refreshFallbackPicker } from './backendpicker';
 import { setEffort, setModel } from './gen';
 import { loadSessions, restoreSegments, resume, sessionPath } from './history';
-import { attach } from './live';
+import { attach, endedWhileClosed } from './live';
 import { setMode } from './mode';
 import { renderCard } from './render';
 import { cards, closeSession, cur, focus, newSession } from './session';
@@ -119,9 +119,10 @@ persist('focus', () => cur?.cid ?? undefined);
 
 /** Finished and not looked at yet, and since when: a reload keeps both. */
 function setState(S: Session, saved: SavedCard) {
-  S.done = saved.state === 'done';
+  S.done ||= saved.state === 'done'; // (or its turn ended while the transcript loaded)
   S.savedState = saved.state;
   if (saved.at) S.card.dataset.at = String(saved.at);
+  if (S.gen || S.gone) endedWhileClosed(S); // the stream was quicker than the transcript
 }
 function setRouting(S: Session, routing: Routing) {
   Object.assign(S, {

@@ -9,7 +9,7 @@ import type { Session } from '../../types/session';
 import { refreshFallbackPicker, refreshProviderPicker } from './backendpicker';
 import { modelName, renderInfo } from './gen';
 
-const atWork = (state?: string) => state === 'busy' || state === 'asking';
+export const atWork = (state?: string) => state === 'busy' || state === 'asking';
 /** Is this line one a reload reads again (no transcript yet, so from the process's first line), of a session saved at
  *  rest? Its turns had ended by then: the saved state and its time stand. */
 // `n` already counts the line being handled, so the last buffered one is n === backlog
