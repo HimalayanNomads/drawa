@@ -11,7 +11,7 @@ import { redraw, forget } from '../graph/graph';
 import { dropLinks } from '../graph/links';
 import { toggleDock, toggleFloat, syncPin } from './dock';
 import { toggleFull, syncFull } from './fullview';
-import { openInOwnTab, OWN_TAB } from './owntab';
+import { openInOwnTab, OWN_TAB, ownTabbable } from './owntab';
 import { refIcon, refOf, winTitle, copyOf } from './refs';
 import { tipText } from '../../lib/tooltip';
 import { only } from '../../lib/only';
@@ -256,7 +256,7 @@ export function makeWindow(o: WindowOpts): Win {
     iconButton(ICON.float, '', () => toggleFloat(el), 'floatbtn'),
     iconButton(ICON.pin, '', () => toggleDock(el), 'pinbtn'),
     iconButton(ICON.full, '', () => toggleFull(el), 'fullbtn'),
-    iconButton(ICON.ownTab, `${OWN_TAB} (Shift+O)`, () => openInOwnTab(el), 'ownbtn'),
+    ...(ownTabbable(el) ? [iconButton(ICON.ownTab, `${OWN_TAB} (Shift+O)`, () => openInOwnTab(el), 'ownbtn')] : []),
   ];
   // a mouse click leaves focus where it was: typing in the window (a file being edited) carries on wherever it goes
   for (const b of moves) b.onmousedown = e => e.preventDefault();

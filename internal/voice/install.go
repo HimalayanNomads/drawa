@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -364,7 +365,13 @@ func unpack(a asset, what, name string, say func(string)) error {
 // download fetches a into Dir under a temporary name and checks its SHA-256; the caller renames it into place.
 func download(a asset, what string, say func(string)) (string, error) {
 	say("Downloading " + what)
-	resp, err := http.Get(a.url)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.url, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("downloading %s: %w", what, err)
 	}
@@ -380,7 +387,12 @@ func download(a asset, what string, say func(string)) (string, error) {
 	hash := sha256.New()
 	counted := &counter{total: a.size, report: func(pct int) { say(fmt.Sprintf("Downloading %s: %d%%", what, pct)) }}
 	// a release file far past its expected size isn't the file we pinned: stop reading rather than fill the disk
-	_, err = io.Copy(io.MultiWriter(f, hash, counted), io.LimitReader(resp.Body, a.size*2+(1<<20)))
+	body := &stallReader{r: resp.Body, timer: time.AfterFunc(stallTimeout, cancel)}
+	_, err = io.Copy(io.MultiWriter(f, hash, counted), io.LimitReader(body, a.size*2+(1<<20)))
+	body.timer.Stop()
+	if err != nil && ctx.Err() != nil {
+		err = fmt.Errorf("downloading %s: no data for %s, giving up", what, stallTimeout)
+	}
 	f.Close()
 	if err == nil && hex.EncodeToString(hash.Sum(nil)) != a.sha {
 		err = fmt.Errorf("%s doesn't match its pinned checksum: not installing it", what)
@@ -411,8 +423,35 @@ func (c *counter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// A download that has stopped coming in is given up, rather than holding the install (and its lock) for ever. Big
+// files get no overall deadline, since a slow line can take minutes over one; they're cut off when they stall.
+const stallTimeout = time.Minute
+
+var client = &http.Client{Transport: &http.Transport{
+	Proxy:                 http.ProxyFromEnvironment,
+	DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
+	TLSHandshakeTimeout:   30 * time.Second,
+	ResponseHeaderTimeout: 30 * time.Second,
+}}
+
+// stallReader cancels the download (via timer) when no data arrives for stallTimeout.
+type stallReader struct {
+	r     io.Reader
+	timer *time.Timer
+}
+
+func (s *stallReader) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if n > 0 {
+		s.timer.Reset(stallTimeout)
+	}
+	return n, err
+}
+
 func fetchSmall(url string, limit int64) ([]byte, error) {
-	resp, err := http.Get(url)
+	small := *client
+	small.Timeout = time.Minute
+	resp, err := small.Get(url)
 	if err != nil {
 		return nil, err
 	}

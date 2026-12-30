@@ -7,7 +7,7 @@ import { docked, floating, toggleDock, toggleFloat } from './dock';
 import { anyFull, exitFull, isFull, toggleFull } from './fullview';
 import { bringToFront, hidden, items, onCanvas } from './items';
 import { menuSection } from './menu';
-import { OWN_TAB, openInOwnTab } from './owntab';
+import { OWN_TAB, openInOwnTab, ownTabbable } from './owntab';
 import { centerOn } from './placement';
 import { selected, selectOnly } from './select';
 import { rename, toggleCollapse } from './window';
@@ -65,7 +65,7 @@ const fullActive = () => {
 /** Shift+O: the window in full view, else the active one, in a browser tab of its own. */
 const openActive = () => {
   const el = items().find(isFull) ?? activeWin();
-  if (el) openInOwnTab(el);
+  if (el && ownTabbable(el)) openInOwnTab(el);
 };
 /** F2: rename the active window. */
 const renameActive = () => {
@@ -141,7 +141,7 @@ menuSection('Window', els => {
       keys: 'Shift+F',
       run: () => toggleFull(el),
     },
-    { label: OWN_TAB, icon: ICON.ownTab, keys: 'Shift+O', run: () => openInOwnTab(el) },
+    ...(ownTabbable(el) ? [{ label: OWN_TAB, icon: ICON.ownTab, keys: 'Shift+O', run: () => openInOwnTab(el) }] : []),
     { label: 'Rename', icon: ICON.pencil, keys: 'F2', run: () => rename(el) },
     {
       label: docked(el) ? 'Unpin from the sidebar' : 'Pin to the sidebar',

@@ -204,7 +204,7 @@ export function holdSpeech(on: boolean) {
 }
 
 /** A new Speaker; `onStart` runs when it first makes a sound. */
-export function speaker(onStart?: () => void): Speaker {
+export function speaker(onStart?: () => void, after?: Promise<void>): Speaker {
   const queue: string[] = [];
   let ended = false,
     running = false,
@@ -253,6 +253,7 @@ export function speaker(onStart?: () => void): Speaker {
     if (running) return;
     running = true;
     useLocal = await local;
+    await after; // the reading before this one says its last sentences first
     while (!self.stopped && queue.length) {
       const text = queue.shift()!,
         made = useLocal ? (next ?? synthesize(text)) : null;

@@ -169,6 +169,7 @@ body.has-dock #hint{display:none}
 .only .fullview{padding:8px;background:var(--canvas);animation:none}
 .only .win-h :is(.floatbtn,.pinbtn,.fullbtn,.ownbtn,.minbtn,.menubtn){display:none!important}
 .only .btn.draw{display:none} /* the pen's tools are the canvas's */
+.only .crop-btn{display:none} /* a crop changes the picture this tab doesn't save, and the canvas tab never hears of it */
 .only .tbanner .btn{display:none} /* a new shell is the canvas tab's to start: it saves which one the window has */
 .only :is(.pinsel,.dtools [aria-label="Pin to canvas"]){display:none}
 /* a whole browser tab is wider than text reads well at: what you read and write keeps to a column in the middle */

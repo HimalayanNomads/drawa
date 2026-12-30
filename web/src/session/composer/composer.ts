@@ -30,7 +30,7 @@ import { command } from '../../lib/keys';
 import { saveSoon } from '../../lib/store';
 import { keepImages } from './drafts';
 import { boxSent, finishSpeech, micButton } from './dictate';
-import { voiceModeButton } from './voicemode';
+import { notSent, voiceModeButton } from './voicemode';
 import { settingsButton } from './sheet';
 
 command({
@@ -156,6 +156,7 @@ export function composer(S: Session, body: HTMLElement) {
       refs,
       images,
     ).then(ok => {
+      if (!ok) notSent(S); // voice mode stops waiting for a reply
       if (ok || ta.value || S.refs.length || S.images.length) return; // sent, or you've started the next one: keep that
       putBack(S, p, refs, images); // not sent: put it back to try again
     });

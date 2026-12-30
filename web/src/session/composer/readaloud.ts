@@ -25,17 +25,19 @@ interface Reading {
   capped: boolean;
   voice?: Speaker;
   onStart?: () => void;
+  after?: Promise<void>; // the reading before, still saying its last sentences: this one starts once it's done
   finishing?: Promise<void>;
 }
 const readings = new Map<Session, Reading>();
 
-/** Start reading this card's reply as it streams; `onStart` runs when it first makes a sound. */
-export function beginReply(S: Session, onStart?: () => void) {
+/** Start reading this card's reply as it streams; `onStart` runs when it first makes a sound. `after`: the reading
+ *  before is finishing (its turn is over), so it's left to end and this one follows it. */
+export function beginReply(S: Session, onStart?: () => void, after?: Promise<void>) {
   const prior = readings.get(S);
-  prior?.voice?.stop();
+  if (!after) prior?.voice?.stop();
   // blocks a reading you talked over already started on are passed over: their rest stays on screen
   const said = new Map([...(prior?.said.keys() ?? [])].map(block => [block, Number.POSITIVE_INFINITY]));
-  const reading: Reading = { said, total: 0, quiet: false, capped: false, onStart };
+  const reading: Reading = { said, total: 0, quiet: false, capped: false, onStart, after };
   readings.set(S, reading);
   return reading;
 }
@@ -85,12 +87,13 @@ onReplyText((S, block, markdown, done, live) => {
       readings.delete(S);
       reading = undefined;
     }
-    if (!reading) {
+    if (!reading || reading.finishing) {
+      // a new turn (one sent while the last reply's end was still being said starts a reading that follows it)
       if (!readsTyped(S)) {
         const text = speakable(markdown, done);
         return void passed.set(block, done ? text.length : lastSentenceEnd(text, 0));
       }
-      reading = beginReply(S);
+      reading = beginReply(S, undefined, reading?.finishing);
     }
   }
   if (!reading || reading.finishing) return;
@@ -110,7 +113,7 @@ onReplyText((S, block, markdown, done, live) => {
     reading.capped = true;
   }
   reading.total += piece.length;
-  reading.voice ??= speaker(reading.onStart);
+  reading.voice ??= speaker(reading.onStart, reading.after);
   reading.voice.add(piece);
 });
 

@@ -21,7 +21,8 @@ import { finishThenSend, showVoice, takeMicrophone, typer, voiceOver } from './d
 import { beginReply, finishReply, quietReply, spokeReply } from './readaloud';
 import { closeDeck, deckState, deckWords, openDeck } from './voicedeck';
 
-const STOP_WORDS = /^(please )?(stop|end|exit|quit|turn off)( voice| listening)?( mode)?[.!]?$/i;
+// the mode has to be named: a bare "stop" is as likely meant for the agent ("stop, that's the wrong file")
+const STOP_WORDS = /^(please )?(stop|end|exit|quit|turn off)( the)? (voice|listening|voice mode|listening mode)[.!]?$/i;
 const MAX_EMPTY = 12; // listening turns in a row that heard nothing before voice mode ends by itself
 
 let on:
@@ -199,7 +200,18 @@ function send(S: Session) {
   on!.turn = undefined; // this turn is done: sentByHand() is for sends that aren't ours
   S.ta.form?.requestSubmit();
   if (S.pending > before) return thinking(S);
-  // not sent (the card can't take a message now): say so, and listen again
+  couldNotSend(S); // the card can't take a message now
+}
+
+/** A message from the box didn't reach the agent, and is back in the box (composer.ts). In voice mode, say so and
+ *  listen again, rather than wait for a reply that isn't coming. */
+export function notSent(S: Session) {
+  if (!still(S) || withYou() || S.pending) return; // another turn is still running: its reply is read as usual
+  quietReply(S);
+  couldNotSend(S);
+}
+
+function couldNotSend(S: Session) {
   set(VoiceState.Speaking);
   void speak("I couldn't send that. It's still in the message box.").then(() => {
     if (still(S) && !withYou()) void listen(S);

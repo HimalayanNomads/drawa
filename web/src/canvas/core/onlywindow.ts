@@ -117,9 +117,9 @@ export function showOnly() {
   };
   onChange(show);
   show();
-  const look = () => tell({ id: onlyCard || only, looking: document.hasFocus() && !document.hidden });
+  const look = () => tell({ id: only, looking: document.hasFocus() && !document.hidden });
   for (const event of ['focus', 'blur']) addEventListener(event, look);
-  addEventListener('pagehide', () => tell({ id: onlyCard || only, looking: false }));
+  addEventListener('pagehide', () => tell({ id: only, looking: false }));
   // a canvas tab that has just loaded doesn't know yet
   channel.addEventListener('message', ({ data }: MessageEvent<Message>) => 'awake' in data && look());
   look();

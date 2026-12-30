@@ -28,6 +28,7 @@ import (
 
 	"drawa/internal/config"
 	"drawa/internal/live"
+	"drawa/internal/tailnet"
 	"drawa/internal/term"
 	"drawa/internal/voice"
 )
@@ -388,6 +389,7 @@ func Restart() {
 	live.KillAll()
 	term.CloseAll()
 	voice.StopPiper()
+	tailnet.Stop() // the new process shares the same port again, which it finds taken while the old share lingers
 	err := syscall.Exec(exe, append([]string{exe}, os.Args[1:]...), os.Environ())
 	fmt.Println("restart after update failed:", err)
 }
