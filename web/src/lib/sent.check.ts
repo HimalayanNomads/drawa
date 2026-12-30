@@ -1,5 +1,5 @@
 // Which device reads a reply aloud. Run: cd web && pnpm dlx tsx src/lib/sent.check.ts
-import { markSent, sentHere } from './sent';
+import { markSent, sentHere, turnIsOurs } from './sent';
 
 const store = new Map<string, string>();
 Object.assign(globalThis, {
@@ -16,4 +16,7 @@ eq(sentHere(theirs, mine), false, "another device's message, whatever this page 
 eq(sentHere('msg_0e1d', mine), true, 'an agent with ids of its own: the queued bubble decides');
 eq(sentHere(undefined, mine), true, 'an agent that gives no id');
 eq(sentHere('msg_0e1d', undefined), false, "that agent, another device's message");
+eq(turnIsOurs(true, false), true, "another device's message joining my turn");
+eq(turnIsOurs(false, true), true, "my message joining another device's turn");
+eq(turnIsOurs(false, false), false, "another device's turn");
 console.log('sent: ok');

@@ -29,3 +29,7 @@ export function sentHere(echoed: string | undefined, queued: string | undefined)
   const id = echoed && OURS.test(echoed) ? echoed : queued;
   return !!id && list().includes(id);
 }
+
+/** Is the turn this device's to read? A message picked up mid-turn joins the reply being written, so one from another
+ *  device doesn't silence a reply this one already asked for. `before`: what the turn was so far, if it's under way. */
+export const turnIsOurs = (before: boolean, here: boolean) => before || here;
