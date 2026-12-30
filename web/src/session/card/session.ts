@@ -7,7 +7,7 @@ import { bringToFront, items, onCanvas, type Rect } from '../../canvas/core/item
 import { W } from '../../canvas/core/placegeom';
 import { centerOn, spotAt, spotBeside } from '../../canvas/core/placement';
 import { viewCenter } from '../../canvas/core/view';
-import { expand, makeWindow, toggleCollapse } from '../../canvas/core/window';
+import { expand, makeWindow, RENAME_TIP, toggleCollapse } from '../../canvas/core/window';
 import { moveAllOut, reveal } from '../../canvas/core/windows';
 import { bringBack, dropSession, redraw } from '../../canvas/graph/graph';
 import { clearInk } from '../../canvas/ink/stroke';
@@ -240,6 +240,7 @@ export function newSession(opts: { rect?: Rect; cid?: string; backend?: string; 
       done = !min && !!S.foldedDone;
     S.foldedDone = min && S.done;
     if (min || done) S.done = done;
+    if (!min) title.title = RENAME_TIP; // the pointer may still be on it, so no pointerenter to say so
     renderCard(S);
   });
   // a waiting permission prompt answers to Enter / Esc from the card, but never from a control of the card's own:

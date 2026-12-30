@@ -25,9 +25,10 @@ const waitingFor = (card: HTMLElement) =>
 /** Where it left off: what it waits for, else the start of its last reply, step or error. */
 export function leftOff(card: HTMLElement) {
   if (card.dataset.state === 'asking') return waitingFor(card);
-  const last = [...(card.querySelector('.log[data-ink^="c:"]')?.children ?? [])]
-    .reverse()
-    .find(row => row.matches('.md, .err, details.tool') && row.textContent?.trim());
+  // back from the end, not over a copy of every row: the list asks each second for each working session
+  let last = card.querySelector('.log[data-ink^="c:"]')?.lastElementChild;
+  while (last && !(last.matches('.md, .err, details.tool') && last.textContent?.trim()))
+    last = last.previousElementSibling;
   const said = last?.matches('.md') ? last.firstElementChild : last?.querySelector('summary');
   // a tool's summary is its name, argument and state side by side, with no space of their own
   const text = said?.matches('summary')

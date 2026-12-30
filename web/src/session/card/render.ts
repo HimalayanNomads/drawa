@@ -10,6 +10,11 @@ import { refreshFallbackPicker, refreshProviderPicker } from './backendpicker';
 import { modelName, renderInfo } from './gen';
 
 const atWork = (state?: string) => state === 'busy' || state === 'asking';
+/** Is this line one a reload reads again (no transcript yet, so from the process's first line), of a session saved at
+ *  rest? Its turns had ended by then: the saved state and its time stand. */
+// `n` already counts the line being handled, so the last buffered one is n === backlog
+export const seenBefore = (S: Session) =>
+  S.backlog !== undefined && S.n <= S.backlog && (S.savedState === 'idle' || S.savedState === 'done');
 
 /** Header, status classes and composer placeholder from the session's current state. */
 export function renderCard(S: Session) {
@@ -22,7 +27,7 @@ export function renderCard(S: Session) {
   if (was !== state) {
     S.card.dataset.state = state;
     // since when, for the Sessions pane: not for a look at a finished one, nor for output from before the page attached
-    if ((atWork(was) || atWork(state)) && S.n >= (S.backlog ?? -1)) {
+    if ((atWork(state) || (atWork(was) && !seenBefore(S))) && S.n >= (S.backlog ?? -1)) {
       const back = atWork(state) && atWork(S.savedState); // after a reload, still at it
       if (!back || !S.card.dataset.at) S.card.dataset.at = String(Date.now());
       if (!back || state === S.savedState) S.savedState = undefined;

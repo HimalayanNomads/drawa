@@ -24,7 +24,7 @@ import {
 } from '../../items/agent';
 import { endState, resultState, resumedId } from '../../items/agentstate';
 import { AgentState } from '../../types/windows';
-import { appendToLog, follow, renderCard } from '../card/render';
+import { appendToLog, follow, renderCard, seenBefore } from '../card/render';
 import { promptBubble } from '../card/turns';
 import { clearSession } from '../card/session';
 import { SessionStopReason, type Session, type ToolRow, type Block } from '../../types/session';
@@ -534,7 +534,7 @@ export function handleMessage(S: Session, m: Msg) {
     }
     const turns = m.num_turns ?? 0;
     S.cost += m.total_cost_usd ?? 0;
-    S.done = !m.is_error && !watching(S);
+    if (!seenBefore(S)) S.done = !m.is_error && !watching(S);
     const foot = appendToLog(
       S,
       make('p', 'foot', `${((m.duration_ms ?? 0) / 1000).toFixed(1)}s · ${turns} turn${turns === 1 ? '' : 's'}`),
