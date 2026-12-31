@@ -7,7 +7,7 @@ import { save } from '../../lib/store';
 import { ownsServer } from '../../lib/tabs';
 import type { Session } from '../../types/session';
 import type { FeedLine, ShareGuest } from '../../types/share';
-import { refreshFallbackPicker } from '../card/backendpicker';
+import { offerGuests, refreshFallbackPicker } from '../card/backendpicker';
 import { getResetTime } from '../card/handoverPolicy';
 import { reload, worksElsewhere } from '../card/history';
 import { onUsageLimit, send } from '../card/live';
@@ -50,7 +50,10 @@ function handoffButton(session: Session) {
 
 export function startHandoff() {
   addSessionHeaderAction(handoffButton);
-  onShareChange(refreshButtons);
+  onShareChange(() => {
+    refreshButtons();
+    offerGuests(hosting(), cards);
+  });
 }
 
 function refreshButtons() {
@@ -194,7 +197,10 @@ function offerHandoff(session: Session, text: string, until = 0) {
 }
 
 onUsageLimit((session, resetsAt, switched) => {
-  if (switched || !canHandOffToGuest(session)) return;
+  if (switched) return;
+  if (session.guestFallback && !worksElsewhere(session) && !firstGuest())
+    return toast(`“${session.title}” reached its limit, and no guest is connected to hand it to.`);
+  if (!canHandOffToGuest(session)) return;
   offerHandoff(
     session,
     `${who(session.backend)} reached its usage limit on “${session.title}”.`,

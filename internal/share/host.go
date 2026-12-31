@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -145,18 +146,26 @@ func NewHost(root string, feed *Feed) (*Host, error) {
 	if info, err := os.Stat(filepath.Join(guard.Root(), ConfigFile)); err == nil {
 		h.cfgStamp = info.ModTime()
 	}
-	ignoreAudit(guard.Root())
+	h.ignoreAudit()
 	return h, nil
 }
 
-// ignoreAudit keeps the audit log out of git: a .drawa/.gitignore naming it, unless one exists already.
-func ignoreAudit(root string) {
-	dir := filepath.Join(root, ".drawa")
-	if _, err := os.Stat(filepath.Join(dir, ".gitignore")); err == nil {
+// ignoreAudit keeps the audit log out of git, with a line in .drawa/.gitignore unless the project ignores it already.
+func (h *Host) ignoreAudit() {
+	if _, err := h.git(4<<10, "check-ignore", "-q", "--", ".drawa/audit.jsonl"); err == nil {
 		return
 	}
+	dir := filepath.Join(h.Root(), ".drawa")
+	name := filepath.Join(dir, ".gitignore")
+	own, err := os.ReadFile(name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) || slices.Contains(strings.Fields(string(own)), "audit.jsonl") {
+		return
+	}
+	if len(own) > 0 && !strings.HasSuffix(string(own), "\n") {
+		own = append(own, '\n')
+	}
 	if os.MkdirAll(dir, 0o755) == nil {
-		os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("audit.jsonl\n"), 0o644)
+		os.WriteFile(name, append(own, "audit.jsonl\n"...), 0o644)
 	}
 }
 
@@ -641,7 +650,7 @@ func (h *Host) Call(ctx context.Context, token, tool string, args map[string]any
 	fail := func(err error) {
 		entry.Result = err.Error()
 		h.guard.Record(entry)
-		emit(Chunk{Text: err.Error(), Error: true, Done: true})
+		emit(Chunk{Text: pathless(err).Error(), Error: true, Done: true})
 	}
 	if !ok {
 		fail(fmt.Errorf("the role %q is no longer in %s", guest.Role, ConfigFile))
@@ -679,6 +688,19 @@ func (h *Host) Call(ctx context.Context, token, tool string, args map[string]any
 		h.guard.Record(entry)
 	}
 	emit(Chunk{Done: true})
+}
+
+// pathless is err without the host's own folders in it (their user name is in there): the audit log has it whole.
+func pathless(err error) error {
+	var file *fs.PathError
+	if errors.As(err, &file) {
+		return fmt.Errorf("the host couldn't use that file or folder: %w", file.Err)
+	}
+	var link *os.LinkError
+	if errors.As(err, &link) {
+		return fmt.Errorf("the host couldn't use that file or folder: %w", link.Err)
+	}
+	return err
 }
 
 // safely runs a tool, turning a panic into an error: the call is still answered and audited.

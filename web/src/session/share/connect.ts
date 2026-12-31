@@ -2,7 +2,7 @@ import { post } from '../../lib/api';
 import { toast } from '../../lib/dom';
 import { onOwner, ownsServer } from '../../lib/tabs';
 import { type InviteCode, ShareTransport } from '../../types/share';
-import { decodeCode } from './codes';
+import { decodeCode, encodeCode } from './codes';
 import {
   acceptReply,
   answerInvite,
@@ -34,12 +34,16 @@ export interface CodeView {
 }
 
 /** Host: invite one guest, or (`guest`) one already invited whose connection is gone. Resolves once the guest's reply
- *  is in; the channel opens on its own after that. */
+ *  is in; the channel opens on its own after that. False: no reply will come, they join over Tailscale. */
 export async function invite(name: string, role: string, view: CodeView, guest?: string) {
   const made = await post('share', { op: 'invite', name, role, guest });
   const sdp = await offerFor(made.guest, made.token, {
     ready: () => void refreshShare(),
     gone: () => void dropped(made.guest),
+  }).catch(async error => {
+    if (made.tailnet) return ''; // WebRTC is off in this browser
+    if (!guest) await post('share', { op: 'kick', guest: made.guest }).catch(() => {}); // or their name stays taken
+    throw error;
   });
   const code: InviteCode = {
     v: 1,
@@ -52,8 +56,13 @@ export async function invite(name: string, role: string, view: CodeView, guest?:
     tailnet: made.tailnet ?? '',
     sdp,
   };
+  if (!sdp) {
+    view.show(await encodeCode(code));
+    return false;
+  }
   const reply = await copyPaste(view.show, view.ask).offer(code);
   await acceptReply(made.guest, reply.sdp);
+  return true;
 }
 
 let waiting: number | undefined;
@@ -69,6 +78,7 @@ export async function join(pasted: string, show: (code: string) => void) {
   tried = { webrtc: false, tailnet: false };
   const failed = (why: string) => void webrtcFailed(why);
   await refreshShare(); // a failure below is this link's
+  if (!code.sdp) return webrtcFailed('the host’s browser has WebRTC off');
   const answering = answerInvite(code.sdp, code.token, {
     welcomed: token => {
       clearTimeout(waiting);

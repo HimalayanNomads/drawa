@@ -365,6 +365,8 @@ const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 
 /* ---------- a guest's windows ---------- */
 
+let listing: number | undefined; // asking for the list again
+
 /** The guest link connected (or reconnected): learn which windows are shared with this guest, and catch up. */
 export async function guestChanged() {
   if (!reachable(SharedSide.Guest)) {
@@ -373,8 +375,18 @@ export async function guestChanged() {
       for (const copy of [...copies.values()]) if (copy.side === SharedSide.Guest) windowHooks.gone(copy.id, '');
     return;
   }
+  for (const copy of copies.values())
+    if (copy.side === SharedSide.Guest) {
+      copy.needFetch = true; // changes made while the link was down
+      settle(copy);
+    }
+  schedule(SharedSide.Guest);
+  clearTimeout(listing);
   const [reply] = await send(SharedSide.Guest, [{ op: SharedOp.List }]).catch(() => [null]);
-  if (!reply?.windows) return;
+  if (!reply?.windows) {
+    listing = window.setTimeout(guestChanged, RETRY_MS);
+    return;
+  }
   const listed = new Set(reply.windows.map(info => info.win));
   for (const copy of [...copies.values()])
     if (copy.side === SharedSide.Guest && !listed.has(copy.id)) windowHooks.gone(copy.id, copy.title);

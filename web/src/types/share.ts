@@ -86,6 +86,7 @@ export interface HostState {
   commands?: string[];
   checks?: string[];
   sandbox?: string; // '' when named commands can't run here
+  sandboxError?: string; // why the one that's installed doesn't work
   tailnet?: string;
   configError?: string; // why the latest share.json isn't in force ('' when it is)
   returned?: FeedLine | null; // a conversation a guest gave back, until you've dealt with it
@@ -100,6 +101,7 @@ export interface GuestState {
   tailnet: boolean; // the invite offered a tailnet address
   autoAccept: boolean;
   failures: string[] | null;
+  ended?: string; // why the host ended it ('': it didn't)
   cards: string[];
   holding: boolean;
   card: string; // the card that took the host's work over

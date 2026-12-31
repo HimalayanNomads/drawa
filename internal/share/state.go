@@ -38,7 +38,12 @@ func (h *Host) State() map[string]any {
 	}
 	return map[string]any{
 		"sharing": true, "name": h.Name, "guests": guests, "proposals": proposals, "active": h.active,
-		"roles": cfg.RoleNames(), "commands": commands, "checks": cfg.Checks, "sandbox": h.runner.Name(),
+		"roles": cfg.RoleNames(), "commands": commands, "checks": cfg.Checks, "sandbox": h.runner.Name(), "sandboxError": h.sandboxError(),
 		"tailnet": tailnet, "configError": h.cfgError, "returned": h.returned, "reviewer": h.review != nil && (CanReview == nil || CanReview()),
 	}
+}
+
+func (h *Host) sandboxError() string {
+	none, _ := h.runner.(noRunner)
+	return none.why
 }

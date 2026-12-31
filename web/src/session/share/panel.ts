@@ -175,7 +175,14 @@ async function makeInvite(name: string, role: string, guest?: string) {
           flow.append(button('Connect', 'primary', () => void read(reply.value).then(resolve, wrong)));
         }),
     };
-    await invite(name, role, view, guest);
+    if (!(await invite(name, role, view, guest))) {
+      reply.remove();
+      flow.append(
+        make('p', 'share-hint', 'This browser has WebRTC off, so they join over Tailscale: there’s no reply to paste.'),
+      );
+      flow.dataset.done = '1';
+      return void refreshShare();
+    }
     flow.replaceChildren(
       make('p', 'share-hint', `Reply accepted: ${name} shows as connected below once the link is up.`),
     );
@@ -195,7 +202,9 @@ function hostLive() {
     host.tailnet ? `Tailscale address ${host.tailnet}.` : 'Not on a tailnet: direct connections only.',
     host.sandbox
       ? `Named commands run in ${host.sandbox}.`
-      : 'No sandbox found (bubblewrap or sandbox-exec): named commands and checks are off.',
+      : host.sandboxError
+        ? `The sandbox (bubblewrap) doesn’t work on this machine, so named commands and checks are off: ${host.sandboxError}`
+        : 'No sandbox found (bubblewrap or sandbox-exec): named commands and checks are off.',
   ].join(' ');
   const guests = make('section', 'share-section');
   guests.append(make('h3', '', 'Guests'));
@@ -257,13 +266,15 @@ function guestRow(guest: ShareGuest, index: number, list: ShareGuest[]) {
 function guestLive() {
   const guest = shareState!.guest!;
   const facts = make('p', 'share-hint');
-  facts.textContent = guest.transport
-    ? `Joined ${guest.project} as ${guest.role}, over ${TRANSPORT_WORDS[guest.transport]}.`
-    : guest.failures?.length
-      ? `Not connected to ${guest.project}. Leave, then join with a new code from the host (New code, on your row in their panel).`
-      : `Joining ${guest.project} as ${guest.role}…`;
+  facts.textContent = guest.ended
+    ? `${guest.ended} Leave, then join with a new code to work on ${guest.project} again.`
+    : guest.transport
+      ? `Joined ${guest.project} as ${guest.role}, over ${TRANSPORT_WORDS[guest.transport]}.`
+      : guest.failures?.length
+        ? `Not connected to ${guest.project}. Leave, then join with a new code from the host (New code, on your row in their panel).`
+        : `Joining ${guest.project} as ${guest.role}…`;
   const parts: HTMLElement[] = [facts];
-  if (guest.failures?.length) {
+  if (guest.failures?.length && !guest.ended) {
     const failures = make('ul', 'share-error');
     for (const failure of guest.failures) failures.append(make('li', '', failure));
     parts.push(make('p', 'share-error', 'What failed:'), failures);
@@ -283,7 +294,7 @@ function guestLive() {
         void hostCard().catch(error => toast((error as Error).message));
       }),
     );
-  else if (guest.tailnet) actions.append(button('Try Tailscale now', '', () => void tryTailnet()));
+  else if (guest.tailnet && !guest.ended) actions.append(button('Try Tailscale now', '', () => void tryTailnet()));
   if (actions.childElementCount) parts.push(actions);
   if (guest.holding) parts.push(make('p', 'share-hint', 'You hold the host’s work right now.'));
   parts.push(offlineWorks(!!guest.transport));

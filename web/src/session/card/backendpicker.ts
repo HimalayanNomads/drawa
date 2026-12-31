@@ -89,13 +89,21 @@ export function fallbackPicker(S: Session): HTMLElement {
   return root;
 }
 
+let sharing = false;
+/** Whether this project is shared: only then can a card fall back to a guest. */
+export function offerGuests(on: boolean, cards: Session[]) {
+  if (sharing === on) return;
+  sharing = on;
+  cards.forEach(refreshFallbackPicker);
+}
+
 /** Reflect restored preferences, catalog updates and an active backend change. */
 export function refreshFallbackPicker(S: Session) {
   const control = controls.get(S);
   if (!control) return;
   const { root, select, status } = control;
   const backend = standbyBackend(S);
-  const allowsGuest = !worksElsewhere(S);
+  const allowsGuest = !worksElsewhere(S) && (sharing || !!S.guestFallback);
   root.hidden = !backend && !allowsGuest;
   if (root.hidden) return;
 

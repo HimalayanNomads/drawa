@@ -45,6 +45,7 @@ type Link struct {
 	card       string            // the card that took it over, once one did
 	pending    map[string]any    // a takeover or release the page hasn't dealt with: a reloaded page asks again
 	polling    int               // counts tailnet connections, so an older one's reader stops
+	ended      string            // why the host ended it ("": it didn't)
 	sentBack   map[string]string // proposals from offline work not decided yet -> their handoff (offline.go)
 	decided    map[string]Event  // decisions heard before the proposal they're for was known
 	returns    map[string]int    // offline work's files on their way back: which send is the latest (offline.go)
@@ -128,7 +129,7 @@ func (l *Link) State() map[string]any {
 	}
 	return map[string]any{
 		"project": l.Project, "host": l.Host, "role": l.Role, "transport": l.transport, "tailnet": l.tailnet != "",
-		"autoAccept": l.autoAccept, "failures": l.failures, "cards": cards, "holding": l.holding, "card": l.card, "pending": l.pending,
+		"autoAccept": l.autoAccept, "failures": l.failures, "ended": l.ended, "cards": cards, "holding": l.holding, "card": l.card, "pending": l.pending,
 	}
 }
 
@@ -360,7 +361,7 @@ func (l *Link) Event(event Event) {
 			l.pending = maps.Clone(line)
 		}
 	case "kicked":
-		l.transport = ""
+		l.transport, l.ended = "", cleanItem(event.Reason)
 		l.dropCallsLocked()
 		l.holding, l.pending = false, nil
 		line = map[string]any{"type": "kicked", "reason": cleanItem(event.Reason)}

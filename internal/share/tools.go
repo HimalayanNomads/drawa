@@ -257,7 +257,8 @@ func (c *call) grep(ctx context.Context, args map[string]any) error {
 	}
 	under := "."
 	if p := str(args, "path"); p != "" {
-		if _, under, err = c.host.guard.Path(c.role, p, false); err != nil {
+		// where the folder really is: git lists its files there, not under a link to it
+		if _, _, under, err = c.host.guard.Paths(c.role, p, false); err != nil {
 			return err
 		}
 	}
@@ -535,7 +536,7 @@ func (c *call) gitDiff(args map[string]any) error {
 	}
 	under := "" // "": every changed file; otherwise only this file, or the files in this folder
 	if p := str(args, "path"); p != "" {
-		_, rel, err := c.host.guard.Path(c.role, p, false)
+		_, _, rel, err := c.host.guard.Paths(c.role, p, false)
 		if err != nil {
 			return err
 		}
@@ -601,7 +602,7 @@ func (h *Host) files() []string {
 			}
 		}
 		sort.Strings(files)
-		return files
+		return slices.Compact(files) // in a merge conflict git lists a file once per side
 	}
 	root := h.guard.Root()
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {

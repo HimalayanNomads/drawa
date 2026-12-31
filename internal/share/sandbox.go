@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"drawa/internal/procx"
 )
 
 var errNoSandbox = errors.New("named commands need a sandbox: install bubblewrap (bwrap) on Linux; macOS has sandbox-exec built in")
@@ -161,6 +163,11 @@ func detectRunner() Runner {
 	switch runtime.GOOS {
 	case "linux":
 		if bin, err := exec.LookPath("bwrap"); err == nil {
+			// some systems have it and forbid it (Ubuntu's limit on user namespaces): every command would seem to fail
+			result, err := procx.RunLimitIn("/", 10*time.Second, 4<<10, "", nil, bin, "--unshare-all", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "/bin/sh", "-c", ":")
+			if err != nil || result.Code != 0 {
+				return noRunner{why: strings.TrimSpace(limitText(result.Stderr, 300))}
+			}
 			return &sandboxRunner{name: "bwrap", bin: bin}
 		}
 	case "darwin":
@@ -171,7 +178,7 @@ func detectRunner() Runner {
 	return noRunner{}
 }
 
-type noRunner struct{}
+type noRunner struct{ why string } // why: a sandbox is there but doesn't work
 
 func (noRunner) Name() string { return "" }
 func (noRunner) Run(context.Context, RunSpec) (RunResult, error) {

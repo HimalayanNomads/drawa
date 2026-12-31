@@ -172,6 +172,13 @@ func (h *Host) reviewEdit(p *Proposal, backend string) {
 	case <-h.stopped:
 		return
 	}
+	h.mu.Lock()
+	guest := h.guests[p.Guest]
+	wanted := p.State == StatePending && guest != nil && guest.Approval == p.mode
+	h.mu.Unlock()
+	if !wanted { // decided, kicked or switched while it queued: each review costs the host
+		return
+	}
 	boundary := "----- " + randomHex(16) + " -----"
 	text := fmt.Sprintf("%s\nfile: %s\n%s\n%s\n", boundary, p.Path, p.Diff, boundary)
 	ok, answer := h.review(backend, fmt.Sprintf(reviewPrompt, boundary), text)

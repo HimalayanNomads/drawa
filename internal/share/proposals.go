@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -613,9 +614,14 @@ func (h *Host) copyProject(dir string) (map[string]string, error) {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return nil, err
 		}
-		if hashes[rel], err = copyFile(src, dst, info.Mode().Perm()); err != nil {
+		hash, err := copyFile(src, dst, info.Mode().Perm())
+		if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) {
+			continue // one the host can't read either (a container's), or that has just gone
+		}
+		if err != nil {
 			return nil, err
 		}
+		hashes[rel] = hash
 	}
 	return hashes, nil
 }
