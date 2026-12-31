@@ -18,7 +18,7 @@ import {
   peerReady,
   relayToHost,
 } from './rtc';
-import { copyPaste } from './signal';
+import { type AskForCode, copyPaste } from './signal';
 import { onFeed, onShareChange, refreshShare, shareState } from './state';
 
 // The two ends of connecting: the host invites (a code out, a reply back), the guest joins (a code in, a reply out).
@@ -30,7 +30,7 @@ const CONNECT_WAIT_MS = 120_000; // after the reply code is shown: long enough t
 /** What the dialog shows for one connection being set up: the code to send, and the box to paste the answer in. */
 export interface CodeView {
   show: (code: string) => void;
-  ask: () => Promise<string>; // the code pasted back (rejects when the person gives up)
+  ask: AskForCode;
 }
 
 /** Host: invite one guest, or (`guest`) one already invited whose connection is gone. Resolves once the guest's reply

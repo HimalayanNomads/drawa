@@ -1,6 +1,7 @@
 package share
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -195,33 +196,37 @@ func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
 		h.mu.Unlock()
 		return ErrUnknown
 	}
-	open := 0
+	open, again := 0, false
 	for _, other := range h.proposals {
 		if other.Guest == c.guest.ID && (other.State == StatePending || other.State == StateChecking) {
 			open++
+			if other.Path == rel && other.BaseHash == base && bytes.Equal(other.content, p.content) {
+				p, again = other, true // sent again while it waits: one edit, one decision
+			}
 		}
 	}
-	if open >= maxOpenPerGuest {
+	if !again && open >= maxOpenPerGuest {
 		h.mu.Unlock()
 		return errTooManyEdits
 	}
-	p.mode = c.guest.Approval
 	// a guest on WebRTC holds one of the host page's few connections for as long as this call runs (its relay is a
 	// fetch): it hears "pending" soon, and the decision as an event, so its edits can't block the host's own requests
 	wait := decisionWait
 	if c.guest.Transport == "webrtc" {
 		wait = relayedWait
 	}
-	h.proposed++
-	p.n = h.proposed
-	h.proposals[p.ID] = p
-	h.trimDecided()
-	if len(checks) == 0 {
-		h.readyLocked(p)
+	if !again {
+		h.proposed++
+		p.n, p.mode = h.proposed, c.guest.Approval
+		h.proposals[p.ID] = p
+		h.trimDecided()
+		if len(checks) == 0 {
+			h.readyLocked(p)
+		}
+		h.changed()
 	}
-	h.changed()
 	h.mu.Unlock()
-	if len(checks) > 0 {
+	if len(checks) > 0 && !again {
 		h.spawn(func() { h.runChecks(p, checks) })
 	}
 	select {

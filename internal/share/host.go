@@ -286,7 +286,7 @@ func (h *Host) Reinvite(id string) (Guest, string, error) {
 	}
 	token := randomHex(maxTokenBytes)
 	guest.hash, guest.bound = sha256.Sum256([]byte(token)), false
-	if guest.Transport == "tailnet" { // still queued: not fetched yet
+	if guest.Transport != "" { // still queued, or sent down a connection that may have been gone already
 		guest.miss(guest.events...)
 	}
 	guest.Transport, guest.invited = "", time.Now()
@@ -419,6 +419,7 @@ func (h *Host) Dropped(id string) {
 	defer h.mu.Unlock()
 	if guest := h.guests[id]; guest != nil && guest.Transport == "webrtc" {
 		guest.Transport = ""
+		guest.miss(guest.events...) // it may have gone before these: told twice is better than never
 		h.changed()
 	}
 }
@@ -546,11 +547,12 @@ func (h *Host) pushLocked(guest *Guest, event Event) {
 // miss keeps a decision nobody was there to hear, for when the guest is back with a new code (heldLocked).
 func (guest *Guest) miss(events ...Event) {
 	for _, event := range events {
-		if event.Type == "proposal" && len(guest.missed) < maxOpenPerGuest {
+		if event.Type == "proposal" {
 			event.Seq = 0 // it gets a new one
 			guest.missed = append(guest.missed, event)
 		}
 	}
+	guest.missed = guest.missed[max(0, len(guest.missed)-maxOpenPerGuest):]
 }
 
 // broadcast sends an event to every guest.

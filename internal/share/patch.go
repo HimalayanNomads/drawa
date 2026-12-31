@@ -180,8 +180,8 @@ func parseHunks(diff string) ([]hunk, error) {
 		if !inCount && (strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "diff ")) {
 			// a file header: once the counts are used up, these can't be the hunk's own lines
 			if strings.HasPrefix(line, "--- ") {
-				if headers++; headers > 1 {
-					return nil, errors.New("the diff changes more than one file: propose one file at a time")
+				if headers++; headers > 1 || len(hunks) > 0 {
+					return nil, errors.New("the diff changes more than one file (propose one at a time), or a hunk's @@ line counts too few lines")
 				}
 			}
 			current, stopped = nil, false

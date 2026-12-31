@@ -50,12 +50,14 @@ function handoffButton(session: Session) {
 
 export function startHandoff() {
   addSessionHeaderAction(handoffButton);
-  onShareChange(() => {
-    for (const session of cards) {
-      const action = actions.get(session);
-      if (action) action.hidden = !canHandOffToGuest(session);
-    }
-  });
+  onShareChange(refreshButtons);
+}
+
+function refreshButtons() {
+  for (const session of cards) {
+    const action = actions.get(session);
+    if (action) action.hidden = !canHandOffToGuest(session);
+  }
 }
 
 menuSection('Multiplayer', elements => {
@@ -104,6 +106,8 @@ function reviewMarkdown(
 }
 
 export async function handOff(session?: Session, guest?: ShareGuest, until = 0) {
+  if (session && worksElsewhere(session))
+    return toast('This conversation is about another host’s project: it stays with you.');
   const available = connectedGuests();
   if (!available.length) return toast('Connect a guest in Multiplayer before handing off.');
   dismiss();
@@ -244,8 +248,7 @@ export async function hostCard() {
   session.shared = true;
   session.host = shareState?.guest?.host;
   refreshFallbackPicker(session);
-  const action = actions.get(session);
-  if (action) action.hidden = true;
+  refreshButtons();
   session.title = `${project} (shared)`;
   session.log
     .querySelector('.empty > p')
@@ -308,6 +311,7 @@ export async function openOffline(work: { id: string; card: string; project: str
   const session = newSession({ backend: agentFor(agent => agent.ownDir, 'Claude Code') });
   session.offline = true;
   refreshFallbackPicker(session);
+  refreshButtons();
   try {
     const { sid, brief } = await post('share', { op: 'offline-open', id: work.id, cid: session.cid });
     if (sid) {
@@ -328,6 +332,7 @@ async function takeOffline(id: string, brief: string) {
   const session = newSession({ backend: agentFor(agent => agent.ownDir, 'Claude Code') });
   session.offline = true;
   refreshFallbackPicker(session);
+  refreshButtons();
   const { dir, skipped } = await post('share', { op: 'handoff-offline', id, cid: session.cid }).catch(error => {
     closeSession(session); // without the copy, there's nowhere for it to work
     throw error;

@@ -169,9 +169,10 @@ async function makeInvite(name: string, role: string, guest?: string) {
         flow.append(reply);
         flow.scrollIntoView({ block: 'nearest' });
       },
-      ask: () =>
+      ask: read =>
         new Promise(resolve => {
-          flow.append(button('Connect', 'primary', () => resolve(reply.value)));
+          const wrong = (error: Error) => toast(error.message);
+          flow.append(button('Connect', 'primary', () => void read(reply.value).then(resolve, wrong)));
         }),
     };
     await invite(name, role, view, guest);

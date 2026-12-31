@@ -87,6 +87,10 @@ var BuiltinAlwaysAsk = []string{
 	"CMakeLists.txt", "meson.build", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
 	"gradlew", "gradlew.bat", "gradle-wrapper.properties", "pom.xml", "mvnw", "mvnw.cmd", "Rakefile", "Gemfile",
 	"composer.json", "Taskfile.yml", "Taskfile.yaml", "tox.ini", "noxfile.py", "Containerfile", "Package.swift",
+	"*.lock", "go.sum", "Pipfile", "requirements*.txt", "constraints*.txt", "environment.yml", "libs.versions.toml", "*.gradle", "*.gradle.kts",
+	"*.gemspec", "Podfile", "*.podspec", "Vagrantfile", "Procfile", "Dockerfile.*", "*.dockerfile", "docker-compose*.yml",
+	"docker-compose*.yaml", "compose*.yml", "compose*.yaml", "*.cmake", "*.csproj", "*.targets", "deno.json", "deno.jsonc",
+	"*.config.js", "*.config.cjs", "*.config.mjs", "*.config.ts", "*.config.cts", "*.config.mts", "conftest.py", ".eslintrc*", ".babelrc*",
 }
 
 var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
@@ -192,6 +196,9 @@ func checkPattern(pattern string) error {
 	if strings.TrimSpace(pattern) == "" || strings.ContainsRune(pattern, 0) {
 		return errors.New("empty path pattern")
 	}
+	if strings.TrimSpace(pattern) != pattern {
+		return fmt.Errorf("pattern %q starts or ends with a space", pattern)
+	}
 	body := strings.TrimSuffix(strings.TrimPrefix(pattern, "/"), "/") // a leading "/" anchors, a trailing one is a folder
 	if body == "" {
 		return fmt.Errorf("pattern %q names no path", pattern)
@@ -200,6 +207,8 @@ func checkPattern(pattern string) error {
 		switch {
 		case part == "":
 			return fmt.Errorf("pattern %q has an empty segment", pattern)
+		case part == ".": // no path has one, so it would match nothing
+			return fmt.Errorf("pattern %q has a . segment: leave it out", pattern)
 		case part == "..":
 			return fmt.Errorf("pattern %q climbs out with ..", pattern)
 		}

@@ -103,5 +103,34 @@ func foldName(name string) string {
 		}
 		return unicode.ToLower(unicode.ToUpper(r))
 	}, name)
-	return ligatures.Replace(name)
+	return accents(ligatures.Replace(name))
 }
+
+// accents makes the two ways to write an accented letter one: a Mac's disk takes "é" and "e" with a combining accent
+// for the same name. Without Go's normalization tables (not in the standard library), both become one stand-in for "a
+// letter with an accent", so "é" and "è" are equal too: in a denylist that's the safe side.
+func accents(name string) string {
+	const accented = '\ufffd'
+	out := make([]rune, 0, len(name))
+	for _, r := range name {
+		switch {
+		case (r >= 0x300 && r <= 0x36f || r == 0x3099 || r == 0x309a) && len(out) > 0: // a combining accent
+			out[len(out)-1] = accented
+		case r > 0x7f && (unicode.Is(unicode.Latin, r) || r >= 0x1f00 && r <= 0x1fff || strings.ContainsRune(composed, r)):
+			out = append(out, accented)
+		case r >= 0xac00 && r <= 0xd7a3: // a Korean syllable: the parts it's made of
+			at := r - 0xac00
+			out = append(out, 0x1100+at/588, 0x1161+at%588/28)
+			if at%28 > 0 {
+				out = append(out, 0x11a7+at%28)
+			}
+		default:
+			out = append(out, r)
+		}
+	}
+	return string(out)
+}
+
+// composed are the Greek, Cyrillic and Japanese letters (lower case) that can also be written as a letter and an accent.
+const composed = "άέήίόύώϊϋΐΰ" + "йёїўѐѝѓќӂӑӓӗӛӝӟӣӥӧӫӭӯӱӳӵӹ" +
+	"がぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽゔゞガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポヴヷヸヹヺヾ"

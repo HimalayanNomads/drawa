@@ -57,7 +57,8 @@ type claude struct {
 func writeMCPConfig(url, shareURL string) (string, error) {
 	servers := map[string]any{"canvas": map[string]any{"type": "http", "url": url}}
 	if shareURL != "" {
-		servers["drawa_host"] = map[string]any{"type": "http", "url": shareURL}
+		servers["drawa_host"] = map[string]any{"type": "http", "url": shareURL,
+			"timeout": share.LongestCall.Milliseconds()} // else the CLI gives up on a long command: nothing comes until it ends
 	}
 	cfg, _ := json.Marshal(map[string]any{"mcpServers": servers})
 	f, err := os.CreateTemp("", "drawa-mcp-*.json")

@@ -137,3 +137,75 @@ func TestStoppedCallIsCancelled(t *testing.T) {
 		t.Errorf("the feed: %v", lines)
 	}
 }
+
+// A pattern that could never match is refused, and both spellings of an accented name are the same one.
+func TestPatternsThatMatchNothing(t *testing.T) {
+	for _, pattern := range []string{"./private/", "a/./b", ".", " private/", "private/ "} {
+		if checkPattern(pattern) == nil {
+			t.Errorf("%q is taken", pattern)
+		}
+	}
+	for _, name := range [][2]string{{"donn\u00e9es", "donne\u0301es"}, {"\u0439\u043e\u0434", "\u0438\u0306\u043e\u0434"}, {"\ud55c", "\u1112\u1161\u11ab"}, {"\u304c", "\u304b\u3099"}, {"\u1ebf", "e\u0302\u0301"}} {
+		for _, pair := range [][2]string{name, {name[1], name[0]}} {
+			if !matchAny([]string{pair[0] + "/"}, pair[1]+"/x.txt", true) {
+				t.Errorf("%+q doesn't cover %+q", pair[0], pair[1])
+			}
+		}
+	}
+	if matchAny([]string{"donn\u00e9es/", "\u5ba2\u6237/", "\u0434\u043e\u043c/"}, "donnees/\u6587\u6863/\u0441\u043e\u043d", true) {
+		t.Error("other names are covered too")
+	}
+}
+
+func TestInstallAndBuildFilesAlwaysAsk(t *testing.T) {
+	for _, rel := range []string{"requirements.txt", "requirements-dev.txt", "Pipfile.lock", "poetry.lock", "Cargo.lock", "docker-compose.override.yml", "web/vite.config.ts", "go.sum"} {
+		if !matchAny(BuiltinAlwaysAsk, rel, true) {
+			t.Errorf("%s is written without asking", rel)
+		}
+	}
+}
+
+// Lines that look like a second file's header, after a hunk whose count was too short, aren't dropped in silence.
+func TestShortCountIsRefused(t *testing.T) {
+	if got, err := ApplyPatch("a\n-- old note\n", "@@ -1 +1 @@\n-a\n+b\n--- old note\n+-- new note\n"); err == nil {
+		t.Errorf("gave %q", got)
+	}
+}
+
+// The same edit sent again while it waits is one proposal, and its decision reaches both calls.
+func TestSameEditTwiceIsOneProposal(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	_, token := invite(t, h, "Sam", "editor")
+	edit := map[string]any{"path": "a.txt", "diff": "@@ -1 +1 @@\n-a\n+b\n", "baseHash": sha("a\n")}
+	first, second := propose(t, h, token, edit), propose(t, h, token, edit)
+	time.Sleep(200 * time.Millisecond)
+	h.Decide(waitPending(t, h, 1)[0].ID, true)
+	for _, answer := range []<-chan string{first, second} {
+		if got := <-answer; !strings.Contains(got, "approved and written") {
+			t.Error(got)
+		}
+	}
+	if n := len(h.State()["proposals"].([]Proposal)); n != 1 {
+		t.Errorf("%d proposals", n)
+	}
+}
+
+// A decision made after a WebRTC guest was gone, but before anyone noticed, is told when they're back.
+func TestDecisionInADeadChannelIsToldAgain(t *testing.T) {
+	for _, noticed := range []bool{true, false} {
+		h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+		sam, _ := relayed(t, h, "Sam")
+		h.mu.Lock()
+		h.pushLocked(h.guests[sam.ID], Event{Type: "proposal", Proposal: "p-1", Path: "a.txt", State: StateApproved})
+		h.mu.Unlock()
+		if noticed {
+			h.Dropped(sam.ID)
+		}
+		if _, _, err := h.Reinvite(sam.ID); err != nil {
+			t.Fatal(err)
+		}
+		if held := h.Held(sam.ID); len(held) != 1 || held[0].Proposal != "p-1" {
+			t.Errorf("noticed %v: %v", noticed, held)
+		}
+	}
+}
