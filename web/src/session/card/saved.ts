@@ -33,7 +33,20 @@ import { cards, clearSession, closeSession, cur, focus, newSession } from './ses
 // A card still waiting for its first reply has no transcript id yet: it's saved by its process (cid) alone and, after a
 // reload, rebuilt from the process's output from the start (live.ts reads from line 0 when n is 0). So is a new card
 // with a draft in its box (drafts.ts): it has no process, and reads as such.
-type Routing = Pick<Session, 'fallback' | 'segments' | 'standbyUntil' | 'limitedUntil' | 'switching'>;
+type Routing = Pick<
+  Session,
+  | 'fallback'
+  | 'guestFallback'
+  | 'segments'
+  | 'standbyUntil'
+  | 'limitedUntil'
+  | 'switching'
+  | 'shared'
+  | 'host'
+  | 'handoff'
+  | 'handedOff'
+  | 'offline'
+>;
 type SavedCard = Rect &
   Routing & {
     id?: string;
@@ -56,7 +69,10 @@ persist(
           S.sid ||
           S.pending ||
           S.fallback ||
+          S.guestFallback ||
           S.switching ||
+          S.shared ||
+          S.offline ||
           S.segments?.length ||
           hasDraft(S) ||
           openedAlone.has(S.cid),
@@ -71,10 +87,16 @@ persist(
           effort: S.effort,
           backend: S.backend === 'claude' ? undefined : S.backend,
           fallback: S.fallback,
+          guestFallback: S.guestFallback,
           segments: S.segments,
           standbyUntil: S.standbyUntil,
           limitedUntil: S.limitedUntil,
           switching: S.switching,
+          shared: S.shared || undefined,
+          host: S.host,
+          handoff: S.handoff,
+          handedOff: S.handedOff,
+          offline: S.offline || undefined,
           content: ownCardContent(S.card),
           state: S.card.dataset.state,
           at: Number(S.card.dataset.at) || undefined,
@@ -114,7 +136,7 @@ persist(
         }
         const p = got.get(c.id);
         got.delete(c.id); // replayed cards let go of their transcript: a long restore doesn't hold every one till the end
-        await resume({ ...c, id: c.id, backend: c.backend ?? 'claude' }, c, { got: p, quiet: true });
+        await resume({ ...c, id: c.id, backend: c.backend ?? 'claude' }, c, { got: p, quiet: true, where: c });
         // layouts saved before modes were per card carry one global mode (all.mode)
         const S = cards.find(s => s.sid === c.id);
         if (S) {
@@ -143,13 +165,14 @@ persist(
 persist('focus', () => cur?.cid ?? undefined);
 
 /* ---------- a card also open in its own tab (alone.ts): what's done to it in one is done in the other ---------- */
-const settingsOf = ({ title, backend, mode, model, effort, fallback }: Session): CardSettings => ({
+const settingsOf = ({ title, backend, mode, model, effort, fallback, guestFallback }: Session): CardSettings => ({
   title,
   backend,
   mode,
   model,
   effort,
   fallback,
+  guestFallback,
 });
 const told = new WeakMap<Session, CardSettings>(); // the settings the other tab has, as far as this one knows
 onSave(() => {
@@ -180,6 +203,7 @@ onCardNews(news => {
   if (model !== undefined) setModel(S, model);
   if (effort !== undefined) setEffort(S, effort);
   if ('fallback' in settings) S.fallback = settings.fallback;
+  if ('guestFallback' in settings) S.guestFallback = settings.guestFallback;
   told.set(S, settingsOf(S));
   refreshFallbackPicker(S);
   renderCard(S);
@@ -196,10 +220,16 @@ function setState(S: Session, saved: SavedCard) {
 function setRouting(S: Session, routing: Routing) {
   Object.assign(S, {
     fallback: routing.fallback,
+    guestFallback: routing.guestFallback,
     segments: routing.segments,
     standbyUntil: routing.standbyUntil,
     limitedUntil: routing.limitedUntil,
     switching: routing.switching,
+    shared: routing.shared,
+    host: routing.host,
+    handoff: routing.handoff,
+    handedOff: routing.handedOff,
+    offline: routing.offline,
   });
   refreshFallbackPicker(S);
 }

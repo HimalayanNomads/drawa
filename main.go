@@ -244,6 +244,7 @@ func restartOnChange() {
 		}
 		fmt.Println("server changed, restarting")
 		server.StopRemoteHost()
+		server.StopSharing()
 		live.KillAll() // exec would orphan them; the page resumes each session on its next message
 		term.CloseAll()
 		voice.StopPiper() // the kept Piper process, which nothing would stop after a restart
@@ -387,6 +388,7 @@ func main() {
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		<-sig
 		server.StopRemoteHost()
+		server.StopSharing()
 		live.KillAll()
 		term.CloseAll()
 		voice.StopPiper() // the kept Piper process, which nothing would stop after a restart

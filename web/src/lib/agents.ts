@@ -20,6 +20,10 @@ export interface Agent {
   sid?: string;
   noEffort?: string;
   textOnly?: boolean;
+  /** can work on a multiplayer host's project */
+  shared?: boolean;
+  /** can work in an offline copy of one */
+  ownDir?: boolean;
 }
 export interface Model {
   value: string;

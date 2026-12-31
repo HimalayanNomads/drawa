@@ -93,6 +93,7 @@ func ok(body any, err error) (any, int, error) {
 
 var getRoutes = map[string]routeFunc{
 	"/api/remote": remoteRoute,
+	"/api/share":  shareRoute,
 	"/api/info": func(q url.Values) (any, int, error) {
 		return map[string]any{"root": config.Root, "version": config.Version}, 200, nil
 	},
@@ -214,7 +215,7 @@ func agents() []map[string]any {
 		}
 		sort.Strings(modes)
 		out = append(out, map[string]any{"name": name, "title": k.Title, "blurb": k.Blurb, "installed": err == nil, "install": k.Install,
-			"modes": modes, "canWrite": k.OneShot != nil, "canUnsend": k.Unsend, "canStop": k.Stop, "resume": k.Resume, "sid": sidPattern(k), "noEffort": k.NoEffort, "textOnly": k.TextOnly})
+			"modes": modes, "canWrite": k.OneShot != nil, "canUnsend": k.Unsend, "canStop": k.Stop, "resume": k.Resume, "sid": sidPattern(k), "noEffort": k.NoEffort, "textOnly": k.TextOnly, "shared": k.Shared, "ownDir": k.OwnDir})
 	}
 	return out
 }
@@ -337,7 +338,7 @@ func doGET(w http.ResponseWriter, r *http.Request) {
 		streamEvents(w, r)
 		return
 	}
-	if strings.HasPrefix(path, "/mcp/") {
+	if strings.HasPrefix(path, "/mcp/") || strings.HasPrefix(path, "/share-mcp/") {
 		http.Error(w, "", 405) // the canvas MCP server has no server-to-client stream
 		return
 	}
@@ -351,6 +352,10 @@ func doGET(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == "/api/raw" {
 		serveRaw(w, r, q.Get("path"))
+		return
+	}
+	if path == "/api/share" && !loopback(r) { // like its POST: guests and pending edits are for this machine only
+		sendJSON(w, map[string]any{"feed": 0, "trusted": false, "host": map[string]any{"sharing": false}, "guest": nil}, 200)
 		return
 	}
 	route, found := getRoutes[path]
@@ -492,6 +497,10 @@ func doPOST(w http.ResponseWriter, r *http.Request) {
 		handleMCP(w, r, parts[2], parts[3])
 		return
 	}
+	if len(parts) == 4 && parts[1] == "share-mcp" && config.Hosts[r.Host] { // a guest card's host tools
+		handleShareMCP(w, r, parts[2], parts[3])
+		return
+	}
 	origin := r.Header.Get("Origin")
 	if i := strings.Index(origin, "://"); i >= 0 {
 		origin = origin[i+3:]
@@ -527,8 +536,16 @@ func doPOST(w http.ResponseWriter, r *http.Request) {
 	case "/api/remote":
 		submitRemote(w, raw)
 		return
+	case "/api/share":
+		shareOp(w, r, raw)
+		return
 	case "/api/shell":
-		runShell(w, r, str(body["cmd"]))
+		dir, err := shellDir(body)
+		if err != nil {
+			sendJSON(w, map[string]any{"error": err.Error()}, http.StatusConflict)
+			return
+		}
+		runShell(w, r, str(body["cmd"]), dir)
 		return
 	case "/api/term":
 		termOp(w, r, body)
@@ -621,6 +638,7 @@ func restartNow(w http.ResponseWriter) {
 	go func() {
 		time.Sleep(300 * time.Millisecond) // let the answer reach the page first
 		StopRemoteHost()
+		StopSharing()
 		update.Restart()
 	}()
 }

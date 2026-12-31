@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -10,17 +11,35 @@ import (
 	"syscall"
 
 	"drawa/internal/config"
+	"drawa/internal/live"
 )
 
-// runShell is shell mode (! in the message box): run the command in the project folder, streaming its output.
+// shellDir is where a card's ! command runs: the folder its agent works in. A shared card's is on the host's machine.
+func shellDir(body map[string]any) (string, error) {
+	cid := str(body["cid"])
+	if truthy(body["shared"]) || (live.ShareCard != nil && live.ShareCard(cid)) {
+		return "", errors.New("this card works on the host's project, and a ! command would run in yours: ask the agent to run it there")
+	}
+	if live.CardDir != nil {
+		if dir := live.CardDir(cid); dir != "" {
+			return dir, nil
+		}
+	}
+	if truthy(body["offline"]) {
+		return "", errors.New("the offline copy this card works in isn't on this machine")
+	}
+	return config.Root, nil
+}
+
+// runShell is shell mode (! in the message box): run the command in dir, streaming its output.
 // The last chunk is NUL + {"exit": code}. Stop = the page closing the request: the command is killed at once.
-func runShell(w http.ResponseWriter, r *http.Request, cmd string) {
+func runShell(w http.ResponseWriter, r *http.Request, cmd, dir string) {
 	if strings.TrimSpace(cmd) == "" {
 		http.Error(w, "", 400)
 		return
 	}
 	c := exec.Command("bash", "-c", cmd)
-	c.Dir = config.Root
+	c.Dir = dir
 	c.Env = append(append([]string{}, os.Environ()...), "NO_COLOR=1", "TERM=dumb")
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // its own process group
 	stdout, err := c.StdoutPipe()

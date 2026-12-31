@@ -28,7 +28,7 @@ interface Saved {
   text: string;
   rect: Rect;
 }
-const MAX = 20_000; // characters kept per doc (the whole layout shares localStorage's ~5 MB)
+export const MAX = 20_000; // characters kept per doc (the whole layout shares localStorage's ~5 MB)
 
 // before any window: the tab's glyph is this icon
 referable('doc', {

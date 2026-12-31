@@ -59,6 +59,9 @@ import { refreshModels, seedInfo } from './session/card/gen';
 import { loadSessions } from './session/card/history';
 import { startHostRuns } from './session/card/remote';
 import './session/card/notifysettings'; // Settings › Notifications: the browser switch and its status
+import { startHandoff } from './session/share/handoff';
+import { startShare } from './session/share/panel';
+import './session/share/sharedwin'; // shared windows: their kind, menu entries and saved layout
 import { DrawerPane } from './types/drawer';
 import { drawerPane, drawerOpen, toggleDrawer, closeDrawer } from './panels/drawer';
 import { agentsReady, installed, lastAgent, setLastAgent, title, blurb, chooser } from './lib/agents';
@@ -412,6 +415,7 @@ api<typeof meta>('meta')
 
 await agentsReady; // which agents there are: cards restore with theirs, and the New session menu lists them
 newSessionMenu();
+startHandoff();
 await restore(only ? onlyPart : undefined);
 apply();
 if (only) {
@@ -420,6 +424,7 @@ if (only) {
 } else serveOwnTabs();
 if (!only && nothingToWorkIn()) newSession({ here: items().length > 0 }); // a canvas with windows on it: stay where you were looking
 if (!only) startHostRuns($('#bar-end')); // shown only once a host is configured
+if (!only) startShare($('#bar-end')); // shown only while sharing or joined (Ctrl+K opens it otherwise)
 document.fonts.ready.then(redraw); // card text reflow can shift edge anchors
 onChange(saveSoon);
 // server back after an outage (or a restart): pick the live streams and lists up again

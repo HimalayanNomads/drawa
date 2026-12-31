@@ -23,7 +23,7 @@ import { expireAsks } from '../stream/asks';
 import { reload } from './history';
 import { canUnsend, who } from '../../lib/agents';
 import { rewindButton } from './rewind';
-import { onOwner, ownsServer } from '../../lib/tabs';
+import { browserId, onOwner, ownsServer } from '../../lib/tabs';
 import { only } from '../../lib/only';
 import { addHandoverContext, canSendWithFallback, handoverAfterLimit } from './handover';
 import { save } from '../../lib/store';
@@ -96,6 +96,9 @@ export async function send(
       effort: S.effort,
       backend: S.backend,
       handover: S.switching,
+      shared: S.shared || undefined,
+      host: S.host,
+      offline: S.offline || undefined,
       uuid: id,
     });
     if (S.fallback)
@@ -231,6 +234,14 @@ const parts: StreamPart[] = [];
 export const streamWith = (part: StreamPart) => parts.push(part);
 export const restream = () => attach();
 
+/** What runs when a card's agent hits its usage limit (`switched`: the card already moved to its fallback agent). */
+type LimitHandler = (session: Session, resetsAt: unknown, switched: boolean) => void;
+const limitHandlers: LimitHandler[] = [];
+/** React to a card's agent reaching its usage limit (multiplayer offers a connected teammate's agent). */
+export const onUsageLimit = (handler: LimitHandler) => limitHandlers.push(handler);
+const atLimit = (session: Session, resetsAt: unknown, switched: boolean) =>
+  limitHandlers.forEach(handler => handler(session, resetsAt, switched));
+
 /** Make sure this card's output is being read (it's a no-op when the stream already covers it). */
 export function attach(_S?: Session) {
   clearTimeout(soon);
@@ -271,9 +282,12 @@ async function readStream(ctrl: AbortController) {
   try {
     const more = parts.map(part => part.query()).filter(Boolean);
     if (only) more.push('only=1'); // no canvas here: tool calls that draw on it go to the canvas tab
-    res = await fetch(`/api/events?page=${page}&c=${c}${more.map(query => `&${query}`).join('')}`, {
-      signal: ctrl.signal,
-    });
+    res = await fetch(
+      `/api/events?page=${page}&browser=${browserId}&c=${c}${more.map(query => `&${query}`).join('')}`,
+      {
+        signal: ctrl.signal,
+      },
+    );
   } catch {
     return;
   }
@@ -416,7 +430,7 @@ function line(S: Session, m: Msg | undefined, raw: string) {
       if (m.usage_limit === true && S.fallback) {
         if (only) appendToLog(S, make('p', 'note', MOVED_ON));
         else void quotaReached(S, m.resets_at, attempt);
-      }
+      } else if (m.usage_limit === true && !only) atLimit(S, m.resets_at, false);
     }
   } catch (x) {
     console.error(x, raw);
@@ -452,6 +466,7 @@ async function quotaReached(S: Session, resetsAt: unknown, attempt?: RoutedPromp
   }
   if (!S.card.isConnected || S.stale || S.gen !== interruptedGeneration) return;
   const switched = handoverAfterLimit(S, resetsAt, !attempt?.retried, !!attempt);
+  atLimit(S, resetsAt, switched);
   // (switched: the card is another agent's now, which didn't fail)
   const done = () => S.pending || notify(S, switched ? SessionStopReason.Done : SessionStopReason.Failed);
   if (!attempt) return done();

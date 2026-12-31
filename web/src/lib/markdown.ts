@@ -16,6 +16,17 @@ const mediaOk = (u: string) => {
     return false;
   }
 };
+// The SVG attributes that can load something (tried them all in Chromium; a cursor loads once you point at it). CSS has
+// many ways to name a picture there (url(), image-set(), either written with escapes), so only what can't is let through.
+const LOADS = /^(fill|stroke|filter|mask|clip-path|marker.*|cursor)$/;
+const CSS_OK =
+  /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark|var|calc|min|max|clamp|blur|brightness|contrast|drop-shadow|grayscale|hue-rotate|invert|opacity|saturate|sepia|circle|ellipse|inset|polygon|path)?$/i;
+/** Does one of those load nothing? A url() may only name a part of the same drawing. */
+const cssOk = (value: string) =>
+  !value.includes('\\') &&
+  [...value.matchAll(/([\w-]*)\s*\(\s*(["']?#)?/g)].every(
+    ([, name, own]) => CSS_OK.test(name) || (/^url$/i.test(name) && own),
+  );
 DOMPurify.addHook('afterSanitizeAttributes', n => {
   if (n.tagName === 'INPUT') {
     n.setAttribute('type', 'checkbox');
@@ -26,10 +37,15 @@ DOMPurify.addHook('afterSanitizeAttributes', n => {
     const v = n.getAttribute(a);
     if (v != null && !mediaOk(v)) n.removeAttribute(a);
   } // the alt text stays
+  if (n instanceof SVGElement)
+    // an SVG picture's address (a link only loads when it's clicked), or a paint, mask or filter from elsewhere
+    for (const { name, value } of [...n.attributes])
+      if (/^(xlink:)?href$/.test(name) ? n.tagName !== 'a' && !mediaOk(value) : LOADS.test(name) && !cssOk(value))
+        n.removeAttribute(name);
 });
 const PURIFY = {
   FORBID_TAGS: ['form', 'button', 'textarea', 'select', 'style', 'iframe', 'object', 'embed'],
-  FORBID_ATTR: ['style'],
+  FORBID_ATTR: ['style', 'background'] /* a table's background is a picture that loads by itself */,
 };
 /** Markdown to sanitized HTML. Insert it, then call enhance() for highlighting and diagrams. */
 export const md = (text: string) => DOMPurify.sanitize(marked.parse(text, { async: false }), PURIFY);

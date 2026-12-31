@@ -25,6 +25,26 @@ import (
 const ClipLen = 20_000 // the page shows at most this much of one tool output
 const clipNote = "\n… (truncated)"
 
+// Elsewhere lists the transcript folders of cards that work outside the project (multiplayer's offline copies); nil:
+// none.
+var Elsewhere func() []string
+
+// Dir is the folder holding session sid's transcript: this project's, or one of Elsewhere's.
+func Dir(sid string) string {
+	if Elsewhere == nil {
+		return config.Sessions
+	}
+	if _, err := os.Stat(filepath.Join(config.Sessions, sid+".jsonl")); err == nil {
+		return config.Sessions
+	}
+	for _, dir := range Elsewhere() {
+		if _, err := os.Stat(filepath.Join(dir, sid+".jsonl")); err == nil {
+			return dir
+		}
+	}
+	return config.Sessions
+}
+
 // truncate cuts s to n characters, adding note if it was cut.
 func truncate(s string, n int, note string) string {
 	i := 0 // byte offset of the n-th character: no []rune copy of every big output
@@ -260,7 +280,7 @@ func finishedAgents(content any) map[string]bool {
 // marked lazy.
 func Subagents(sid, only string, skip map[string]bool) []map[string]any {
 	out := []map[string]any{}
-	dir := filepath.Join(config.Sessions, sid, "subagents")
+	dir := filepath.Join(Dir(sid), sid, "subagents")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return out
@@ -345,7 +365,7 @@ func Load(sid, agent string) []map[string]any {
 	}
 	msgs := []map[string]any{}
 	done := map[string]bool{}
-	f, err := os.Open(filepath.Join(config.Sessions, sid+".jsonl"))
+	f, err := os.Open(filepath.Join(Dir(sid), sid+".jsonl"))
 	if err != nil {
 		return msgs
 	}

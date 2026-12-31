@@ -10,8 +10,8 @@ import { items, rect, shortId } from './items';
 import { readItem } from './refs';
 import { titleOf } from './window';
 
-const WATCHED = ['note', 'doc', 'diagram', 'sketch', 'snippet', 'image', 'preview', 'group', 'session'];
-const READ = ['note', 'doc', 'diagram', 'snippet']; // their text is on the page: cheap to compare
+const WATCHED = ['note', 'doc', 'diagram', 'sketch', 'snippet', 'image', 'preview', 'group', 'session', 'shared'];
+const READ = ['note', 'doc', 'diagram', 'snippet', 'shared']; // their text is on the page: cheap to compare
 const MAX_NAMED = 8; // per kind of change
 
 /** One thing on the canvas at one moment. */

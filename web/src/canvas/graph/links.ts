@@ -181,9 +181,10 @@ export function dropLinks(el: End) {
     ...((!isItem(el) && lost.get(el)?.splice(0)) || []),
   ];
   mine.forEach(l => links.includes(l) && removeLink(l));
-  return () =>
+  return (as = el) =>
     mine.forEach(l => {
-      if (endExists(l.from) && endExists(l.to)) addLink(l.from, l.to, l.label, l.color, l.id);
+      const [from, to] = [l.from, l.to].map(end => (end === el ? as : end));
+      if (endExists(from) && endExists(to)) addLink(from, to, l.label, l.color, l.id);
     });
 }
 

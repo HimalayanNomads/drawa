@@ -27,7 +27,9 @@ interface Creatable {
   size: (a: Args) => { w: number; h: number };
   create: (a: Args, r: Rect) => HTMLElement | Promise<HTMLElement>;
   /** canvas_update: change an existing item's content (`a.text`); may throw, the message goes back to Claude. */
-  update?: (el: HTMLElement, a: Args) => void | Promise<void>;
+  update?: (el: HTMLElement, a: Args, S?: Session) => void | Promise<void>;
+  /** canvas_read just gave this card's agent its text. */
+  read?: (el: HTMLElement, S: Session) => void;
 }
 const makers = new Map<string, Creatable>();
 /** Let Claude create items of this kind (canvas_create). `create` may throw: the message goes back to Claude. */
@@ -160,6 +162,7 @@ async function runTool(S: Session, tool: string, a: Args): Promise<Block[]> {
     if (drawing) return answerBlocks(drawing);
     const el = find(a.id),
       c = await readItem(el);
+    makers.get(el.dataset.kind ?? '')?.read?.(el, S);
     const drawn = await snapshot(el); // null unless there's ink on or over it
     const pic = drawn ?? c?.image ?? (a.image ? await snapshot(el, { always: true }) : null);
     const type = (!drawn && c?.image && c.imageType) || 'image/png';
@@ -219,7 +222,7 @@ async function runTool(S: Session, tool: string, a: Args): Promise<Block[]> {
         `The user is editing this ${el.dataset.kind} right now, and your change would replace what they're typing. ` +
           "Don't retry right away: tell them what you'd change, or put it in a new item with canvas_create.",
       );
-    if (a.text != null) await m.update(el, a);
+    if (a.text != null) await m.update(el, a, S);
     if (a.title != null) setTitle(el, String(a.title));
     link(S, el, 'edit'); // an edit arrow from the session, like a file it changed
     ping(el);

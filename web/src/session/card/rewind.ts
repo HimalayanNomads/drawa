@@ -19,6 +19,7 @@ interface RewindFile {
  *  comes from the transcript (a reload, another tab), where only Claude keeps the id the page sent; other agents' ids
  *  there are their own, which no checkpoint is kept under. */
 export function rewindButton(S: Session, bubble: HTMLElement, read = false) {
+  if (S.shared || S.offline) return; // its turns change another person's project, or a copy of it, not this one
   if (read && S.backend && S.backend !== 'claude') return;
   if (!bubble.dataset.uuid || bubble.querySelector(':scope > .rewind')) return;
   bubble.append(iconButton(ICON.undo, 'Undo the file changes from this message', () => rewind(S, bubble), 'rewind'));

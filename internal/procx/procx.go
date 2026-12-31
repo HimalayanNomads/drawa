@@ -40,6 +40,11 @@ func RunLimit(timeout time.Duration, limit int, stdin string, env []string, argv
 	return run(config.Root, timeout, limit, stdin, env, argv...)
 }
 
+// RunLimitIn is RunLimit in dir, a folder the caller has checked (multiplayer runs git in the shared root).
+func RunLimitIn(dir string, timeout time.Duration, limit int, stdin string, env []string, argv ...string) (*Result, error) {
+	return run(dir, timeout, limit, stdin, env, argv...)
+}
+
 func run(dir string, timeout time.Duration, limit int, stdin string, env []string, argv ...string) (*Result, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()

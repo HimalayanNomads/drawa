@@ -1,12 +1,12 @@
 // biome-ignore-all assist/source/organizeImports: import order here is evaluation order, which sets registration order (see CLAUDE.md)
 // A card's message box: the textarea with send / stop, the "/" (skills, commands) and "@" (canvas items) menu,
 // and the chips for canvas items attached to the next message (typed with @ or dropped on the box).
-import { make, ICON, ping, project, toast } from '../../lib/dom';
+import { confirmBox, make, ICON, ping, project, toast } from '../../lib/dom';
 import { api, post, q as enc } from '../../lib/api';
 import { onDrop } from '../../canvas/core/drag';
 import { reveal } from '../../canvas/core/windows';
 import { link, unlink, onForget } from '../../canvas/graph/graph';
-import { canvasRefs, refOf, refIcon, isPicture, type Ref } from '../../canvas/core/refs';
+import { canvasRefs, refOf, refIcon, isPicture, refWarnings, type Ref } from '../../canvas/core/refs';
 import { cards, focus, meta, clearSession } from '../card/session';
 import { renderCard } from '../card/render';
 import { canSendLocally } from '../card/remote';
@@ -30,7 +30,7 @@ import { command } from '../../lib/keys';
 import { saveSoon } from '../../lib/store';
 import { keepImages } from './drafts';
 import { boxSent, finishSpeech, micButton } from './dictate';
-import { notSent, voiceModeButton } from './voicemode';
+import { askedFirst, keptBack, notSent, voiceModeButton } from './voicemode';
 import { settingsButton } from './sheet';
 
 command({
@@ -117,13 +117,15 @@ export function composer(S: Session, body: HTMLElement) {
       toast(`Could not stop ${who(S.backend)}: ${(e as Error).message}`);
     });
   };
-  form.onsubmit = e => {
+  form.onsubmit = async e => {
     e.preventDefault();
     if (!canSendLocally(S) || finishSpeech(S)) return;
     const p = ta.value.trim();
     if (p.startsWith('!')) {
       // shell mode: run it here, it goes to Claude with the next message
       if (!p.slice(1).trim()) return;
+      if (S.shared)
+        return toast('A ! command would run in your own project, not the host’s: ask the agent to run it there.');
       ta.value = '';
       ta.style.height = '';
       form.classList.remove('shell');
@@ -143,6 +145,13 @@ export function composer(S: Session, body: HTMLElement) {
     if (totalPdfBytes > MAX_MESSAGE_SIZE) {
       toast('PDFs add up to over 3.5MB for one message: remove one');
       return;
+    }
+    // a shared window others are editing: your agent reads it as it is now, and may write over what they type.
+    // Advice only; nothing has been taken from the message box yet, so waiting leaves it as it was
+    const warning = refWarnings(S.refs);
+    if (warning) {
+      askedFirst(S);
+      if (!(await confirmBox('Others are editing', warning, 'Send anyway', 'Wait'))) return keptBack(S);
     }
     ta.value = '';
     ta.style.height = '';
@@ -265,6 +274,11 @@ function commandMenu(S: Session, form: HTMLFormElement) {
     typing = 0;
   /** Ask for project files matching what's typed after "@", once typing pauses. */
   const searchFiles = (q: string) => {
+    if (S.shared || S.offline) {
+      found = []; // its files are the host's (or an offline copy's), not the ones in this folder
+      fileQ = null;
+      return;
+    }
     if (q === fileQ) return;
     fileQ = q;
     clearTimeout(typing); // ask once typing pauses, not per keystroke (each ask scans every project file)

@@ -1,4 +1,4 @@
-// Shell mode: a message starting with "!" runs as a shell command in the project folder, like the terminal's
+// Shell mode: a message starting with "!" runs as a shell command in the card's folder (the project's, or its offline copy), like the terminal's
 // bash mode. Output streams into the card; command and output go to Claude with your next message, in the CLI's own
 // <bash-input> / <bash-stdout> format, unless you take them out (×).
 
@@ -32,7 +32,7 @@ function block(S: Session, cmd: string) {
   return { box: S.replaying ? box : appendToLog(S, box), head, out, note };
 }
 
-/** Run a "!" command in the project folder, streaming its output into a shell block; Claude gets the output with the
+/** Run a "!" command in the card's folder, streaming its output into a shell block; Claude gets the output with the
  *  next message. */
 export async function runShell(S: Session, cmd: string) {
   S.log.querySelector('.empty')?.remove();
@@ -47,10 +47,13 @@ export async function runShell(S: Session, cmd: string) {
     const res = await fetch('/api/shell', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cmd }),
+      body: JSON.stringify({ cmd, cid: S.cid, shared: S.shared, offline: S.offline }),
       signal: ctrl.signal,
     });
-    if (!res.ok || !res.body) throw new Error(`${res.status} ${res.statusText}`);
+    if (!res.ok || !res.body) {
+      const failure = await res.json().catch(() => undefined);
+      throw new Error(failure?.error || `${res.status} ${res.statusText}`);
+    }
     const rd = res.body.getReader(),
       dec = new TextDecoder();
     let raw = '';

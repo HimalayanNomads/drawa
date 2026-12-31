@@ -74,6 +74,7 @@ export function handoverAfterLimit(session: Session, resetsAt: unknown, canSwitc
 function switchToFallback(session: Session, probeUnknown = false) {
   const fallback = session.fallback;
   if (
+    session.guestFallback ||
     !fallback ||
     fallback.backend === session.backend ||
     !installed().some(agent => agent.name === fallback.backend) ||

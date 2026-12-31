@@ -35,7 +35,10 @@
     "marked": "^18.0.14",
     "mermaid": "^11.17.2",
     "perfect-freehand": "^1.2.3",
-    "tinykeys": "^4.0.1"
+    "tinykeys": "^4.0.1",
+    "y-codemirror.next": "^0.3.6",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@biomejs/biome": "2.2.4",

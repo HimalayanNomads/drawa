@@ -9,7 +9,7 @@ const FROM_CARD = ['agent', 'plan', 'files', 'run'];
 
 /** Can `el` open in a tab of its own? Not a group: that tab loads only the window and its card (onlywindow.ts
  *  onlyPart()), so a group's members wouldn't be there and it would say the window isn't on the canvas. */
-export const ownTabbable = (el: HTMLElement) => el.dataset.kind !== 'group';
+export const ownTabbable = (el: HTMLElement) => !['group', 'shared'].includes(el.dataset.kind!);
 
 /** Items opened in their own tab since this page loaded: a session nobody has typed in yet is otherwise not worth saving
  *  (session/card/saved.ts), and that tab would find nothing to show. */

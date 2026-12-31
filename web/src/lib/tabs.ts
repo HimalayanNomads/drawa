@@ -7,7 +7,7 @@
 // A tab showing one window (lib/only.ts) is outside all that: it streams what it shows, but only while you can see it or talk to it
 // (or a few of them would use up the browser's connections), and never saves.
 // ponytail: five or more of them visible at once, in separate browser windows, would still use them all up.
-import { button, notice } from './dom';
+import { button, notice, uuid } from './dom';
 import { only } from './only';
 
 let owner = only ? !document.hidden : !navigator.locks,
@@ -18,6 +18,17 @@ const listeners: ((on: boolean) => void)[] = [];
 export const onOwner = (f: (on: boolean) => void) => listeners.push(f);
 /** Is this the tab that owns the server (streams and saves)? */
 export const ownsServer = () => owner;
+/** Names this browser to the server (a second one can't see this one's tabs, nor what they hold open). */
+export const browserId = (() => {
+  const made = uuid().replace(/-/g, '').slice(0, 16);
+  try {
+    const kept = localStorage.getItem('drawa:browser') ?? made;
+    localStorage.setItem('drawa:browser', kept);
+    return kept;
+  } catch {
+    return made; // storage is off: this tab stands for itself
+  }
+})();
 /** Whether this tab may save the layout. */
 export const saving = () => owner && !stale && !only;
 

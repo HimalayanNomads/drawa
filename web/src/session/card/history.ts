@@ -54,8 +54,40 @@ persist(
   0,
 );
 
+// Conversations about someone else's project (multiplayer): opened again from History, a card must not go on with one
+// in this project, with this project's files.
+type Elsewhere = Pick<Session, 'shared' | 'host' | 'offline'> & { sid: string };
+const KEEP_ELSEWHERE = 300;
+let elsewhere: Elsewhere[] = [];
+persist(
+  'elsewhere',
+  () => elsewhere,
+  (saved: Elsewhere[]) => {
+    elsewhere = saved.filter(one => typeof one?.sid === 'string');
+  },
+  0,
+);
+
+/** Works on someone else's project, or on a copy of it (multiplayer). */
+export const worksElsewhere = (S: Pick<Session, 'shared' | 'offline'>) => !!(S.shared || S.offline);
+
+function rememberElsewhere({ sid, segments, shared, host, offline }: Session) {
+  if (!worksElsewhere({ shared, offline })) return;
+  const sids = [...(segments ?? []).map(segment => segment.sid), ...(sid ? [sid] : [])];
+  elsewhere = [
+    ...elsewhere.filter(one => !sids.includes(one.sid)),
+    ...sids.map(id => ({ sid: id, shared, host, offline })),
+  ].slice(-KEEP_ELSEWHERE);
+}
+
+function restoreElsewhere(S: Session, id: string) {
+  const { shared, host, offline } = elsewhere.find(one => one.sid === id) ?? {};
+  Object.assign(S, { shared, host, offline });
+}
+
 /** The CLIs retain the transcripts. Remember how to reopen them together from Drawa's History. */
 export function rememberHandover(S: Session) {
+  rememberElsewhere(S);
   const first = S.segments?.[0];
   if (!first) return;
   const { sid, backend, model, effort, mode, title, fallback, segments, standbyUntil, limitedUntil, switching } = S;
@@ -242,7 +274,7 @@ export const sessionPath = (id: string, backend = 'claude') =>
 export async function resume(
   s: { id: string; title: string; cid?: string; backend?: string; segments?: SessionSegment[] },
   at?: Rect,
-  o: { got?: Promise<unknown>; quiet?: boolean } = {},
+  o: { got?: Promise<unknown>; quiet?: boolean; where?: Pick<Session, 'shared' | 'host' | 'offline'> } = {},
 ) {
   const open = cards.find(t => matchesConversation(t, s.id));
   if (open) {
@@ -254,6 +286,7 @@ export async function resume(
     const S = newSession({ backend: routed.backend });
     const { model, effort, mode, ...conversation } = routed;
     Object.assign(S, { ...conversation, segments: routed.segments?.slice() });
+    restoreElsewhere(S, s.id);
     setModel(S, model);
     setEffort(S, effort);
     setMode(S, mode, false);
@@ -265,11 +298,18 @@ export async function resume(
     return;
   }
   const backend = s.backend ?? 'claude';
-  const blank = !at && cards.find(t => !t.sid && !t.pending && t.backend === backend && t.log.querySelector('.empty'));
+  const blank =
+    !at &&
+    cards.find(
+      t => !t.sid && !t.pending && !worksElsewhere(t) && t.backend === backend && t.log.querySelector('.empty'),
+    );
   const S = blank || newSession(at ? { rect: at, cid: s.cid, backend } : { backend });
   S.sid = s.id;
   S.segments = s.segments;
   S.title = s.title.slice(0, 48);
+  // before the wait for its transcript: a message sent meanwhile must go to the project the card works on
+  if (o.where) Object.assign(S, { shared: o.where.shared, host: o.where.host, offline: o.where.offline });
+  else if (!at) restoreElsewhere(S, s.id);
   await fill(S, o.got ?? api(sessionPath(s.id, backend)), !!(at && s.cid));
   redraw();
   if (!at) centerOn(S.card);

@@ -208,6 +208,23 @@ export function clearInk(host: HTMLElement) {
   unwatch(host);
 }
 
+/** Take the ink off a window that's about to go, for inkOnto() to put on the one made in its place. */
+export function takeInk(el: HTMLElement) {
+  const own = strokes.filter(s => s.host && el.contains(s.host));
+  const data = own.map(strokeData);
+  remove(...own);
+  return data;
+}
+/** Put a replaced window's ink on `host` (it has a data-ink key). */
+export function inkOnto(host: HTMLElement, data: Saved[]) {
+  for (const saved of data) {
+    const stroke: Stroke = { ...saved, h: host.dataset.ink, host };
+    strokes.push(stroke);
+    paint(stroke);
+  }
+  if (data.length) changed();
+}
+
 /* ---------- persistence (saved with the canvas layout) ---------- */
 /** A stroke as data: what's saved with the layout, and what actions carry (canvas/ink/inkactions.ts). */
 export type Saved = Omit<Stroke, 'el' | 'host' | 'row' | 'bb' | 'sel' | 'dx' | 'dy'>;

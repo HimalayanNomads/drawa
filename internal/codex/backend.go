@@ -32,7 +32,7 @@ func init() {
 		Bin: "codex", Label: "codex (Codex CLI)", Install: "install it: https://developers.openai.com/codex/cli", Title: "Codex",
 		Blurb: "Your ChatGPT plan or OpenAI API key", Resume: "codex resume",
 		Modes: modes, Sid: config.UUIDRe,
-		Spawn: spawn, Meta: models, History: history{}, OneShot: oneShot, Warn: versionWarning,
+		Spawn: spawn, Meta: models, History: history{}, OneShot: oneShot, Warn: versionWarning, Shared: true,
 	})
 }
 
@@ -60,6 +60,7 @@ type server struct {
 	stdin io.WriteCloser
 	wmu   sync.Mutex // one message at a time on stdin
 	mcp   string
+	share string // a guest card's drawa_host server (multiplayer)
 	sink  live.Sink
 
 	mu           sync.Mutex
@@ -96,9 +97,9 @@ func spawn(s live.Spec, sink live.Sink) (live.Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	srv := &server{cid: s.Cid, tr: newTranslator("", s.Model), pending: map[int]chan reply{}, mode: s.Mode, model: s.Model, effort: s.Effort, mcp: s.MCPURL, sink: sink}
+	srv := &server{cid: s.Cid, tr: newTranslator("", s.Model), pending: map[int]chan reply{}, mode: s.Mode, model: s.Model, effort: s.Effort, mcp: s.MCPURL, share: s.ShareURL, sink: sink}
 	srv.tr.SetSid(s.Sid) // a saved thread is resumed on the first message, so opening a card doesn't start anything
-	p, stdin, err := live.StartProc(append([]string{"codex", "app-server"}, args...), nil, sink.Exited)
+	p, stdin, err := live.StartProcIn(s.Dir, append([]string{"codex", "app-server"}, args...), nil, sink.Exited)
 	if err != nil {
 		return nil, err
 	}

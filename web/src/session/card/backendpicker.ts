@@ -1,8 +1,9 @@
-import { agentMeta, installed, type Model, metaNow, title } from '../../lib/agents';
+import { type Agent, agentMeta, installed, type Model, metaNow, title } from '../../lib/agents';
 import { make } from '../../lib/dom';
 import { enhance } from '../../lib/select';
 import { saveSoon } from '../../lib/store';
 import type { Session } from '../../types/session';
+import { worksElsewhere } from './history';
 import { meta } from './session';
 
 type FallbackControl = {
@@ -12,15 +13,20 @@ type FallbackControl = {
   backend?: string;
   models?: Model[];
   requestedCodexModels?: boolean;
+  allowsGuest?: boolean;
 };
 
 const controls = new WeakMap<Session, FallbackControl>();
 const providerControls = new WeakMap<Session, HTMLSelectElement>();
 const modelPrefix = 'model:';
+const guestFallback = 'guest';
+
+/** Whether this agent can run the card: a multiplayer card needs one that can work on the host's project, or its copy. */
+const canRun = (S: Session, agent: Agent) => !(S.shared && !agent.shared) && !(S.offline && !agent.ownDir);
 
 function standbyBackend(S: Session) {
   if (S.backend !== 'claude' && S.backend !== 'codex') return;
-  const agents = installed();
+  const agents = installed().filter(agent => canRun(S, agent));
   if (agents.some(agent => agent.name === 'claude') && agents.some(agent => agent.name === 'codex'))
     return S.backend === 'claude' ? 'codex' : 'claude';
 }
@@ -49,6 +55,10 @@ export function refreshProviderPicker(S: Session) {
   const select = providerControls.get(S);
   if (!select) return;
   if (select.value !== S.backend) select.value = S.backend;
+  for (const agent of installed()) {
+    const option = [...select.options].find(({ value }) => value === agent.name);
+    if (option) option.disabled = !canRun(S, agent);
+  }
   const locked = !!(S.sid || S.pending || S.switching || S.segments?.length || (S.gen && !S.gone));
   if (select.disabled !== locked) select.disabled = locked;
   const label = locked ? 'Provider running this conversation' : 'Choose which provider starts this conversation';
@@ -66,7 +76,11 @@ export function fallbackPicker(S: Session): HTMLElement {
   controls.set(S, { root, select, status });
   select.onchange = () => {
     const backend = standbyBackend(S);
-    S.fallback = backend && select.value ? { backend, model: select.value.slice(modelPrefix.length) } : undefined;
+    S.guestFallback = select.value === guestFallback || undefined;
+    S.fallback =
+      backend && select.value.startsWith(modelPrefix)
+        ? { backend, model: select.value.slice(modelPrefix.length) }
+        : undefined;
     saveSoon();
     refreshFallbackPicker(S);
   };
@@ -75,37 +89,54 @@ export function fallbackPicker(S: Session): HTMLElement {
   return root;
 }
 
+let sharing = false;
+/** Whether this project is shared: only then can a card fall back to a guest. */
+export function offerGuests(on: boolean, cards: Session[]) {
+  if (sharing === on) return;
+  sharing = on;
+  cards.forEach(refreshFallbackPicker);
+}
+
 /** Reflect restored preferences, catalog updates and an active backend change. */
 export function refreshFallbackPicker(S: Session) {
   const control = controls.get(S);
   if (!control) return;
   const { root, select, status } = control;
   const backend = standbyBackend(S);
-  root.hidden = !backend;
-  if (!backend) return;
+  const allowsGuest = !worksElsewhere(S) && (sharing || !!S.guestFallback);
+  root.hidden = !backend && !allowsGuest;
+  if (root.hidden) return;
 
-  const name = title(backend);
+  const name = backend ? title(backend) : '';
   const locked = !!(S.pending || S.bg || S.transferring || S.asks.size);
   if (select.disabled !== locked) select.disabled = locked;
-  const catalog = backend === 'claude' ? meta.models : metaNow(backend).models;
+  const catalog = backend === 'claude' ? meta.models : backend ? metaNow(backend).models : [];
   const models = catalog.length ? catalog : undefined;
-  const selected = S.fallback?.backend === backend ? S.fallback.model : undefined;
-  const value = selected === undefined ? '' : modelPrefix + selected;
-  if (control.backend !== backend || control.models !== models || select.value !== value) {
-    const options = [
-      make('option', '', 'Fallback off'),
-      modelOption('', `Fallback · ${backend === 'claude' ? 'Claude' : name}`),
-      ...(models ?? [])
-        .filter(model => model.value && model.value !== 'default')
-        .map(model => modelOption(model.value, `Fallback · ${model.displayName}`, model.description)),
-    ];
-    options[0].value = '';
-    if (selected && !options.some(option => option.value === value))
-      options.push(modelOption(selected, `Fallback · ${selected}`));
+  const selected = S.fallback?.backend === backend ? S.fallback?.model : undefined;
+  const value = allowsGuest && S.guestFallback ? guestFallback : selected === undefined ? '' : modelPrefix + selected;
+  if (
+    control.backend !== backend ||
+    control.models !== models ||
+    control.allowsGuest !== allowsGuest ||
+    select.value !== value
+  ) {
+    const options = [Object.assign(make('option', '', 'Fallback off'), { value: '' })];
+    if (backend) {
+      options.push(
+        modelOption('', `Fallback · ${backend === 'claude' ? 'Claude' : name}`),
+        ...(models ?? [])
+          .filter(model => model.value && model.value !== 'default')
+          .map(model => modelOption(model.value, `Fallback · ${model.displayName}`, model.description)),
+      );
+      if (selected && !options.some(option => option.value === value))
+        options.push(modelOption(selected, `Fallback · ${selected}`));
+    }
+    if (allowsGuest)
+      options.push(Object.assign(make('option', '', 'Fallback · Hand off to a guest'), { value: guestFallback }));
     select.replaceChildren(...options);
     select.value = value;
-    select.title = `Continue this conversation with ${name} if ${title(S.backend)} reaches its usage limit.`;
-    Object.assign(control, { backend, models });
+    select.title = `Choose what happens when ${title(S.backend)} reaches its usage limit.`;
+    Object.assign(control, { backend, models, allowsGuest });
   }
 
   const until = S.standbyUntil;

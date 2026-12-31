@@ -76,6 +76,22 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 			sendJSON(w, map[string]any{"error": err.Error()}, 400)
 			return
 		}
+		if truthy(body["shared"]) { // a guest card: its agent works on the host's project (see share.go)
+			link := currentLink()
+			if link == nil {
+				sendJSON(w, map[string]any{"error": "This card works on a shared project, and this Drawa isn't joined to its host. Join again from Multiplayer."}, http.StatusConflict)
+				return
+			}
+			if link.Host != str(body["host"]) { // its conversation holds that project: it isn't this host's to see
+				sendJSON(w, map[string]any{"error": "This card works on another host's project. Join that one again, or start a new session for this one from Multiplayer."}, http.StatusConflict)
+				return
+			}
+			link.MarkCard(cid)
+		}
+		if truthy(body["offline"]) && live.CardDir(cid) == "" { // it would work in this project instead
+			sendJSON(w, map[string]any{"error": "The offline copy this card works in isn't on this machine: open it from Multiplayer (Work you took offline) if it's listed there."}, http.StatusConflict)
+			return
+		}
 		var err error
 		if lv, err = live.Start(cid, kindName, sid, str(body["mode"]), model, effort, truthy(body["handover"])); err != nil {
 			if errors.Is(err, live.ErrBackendConflict) {
@@ -123,7 +139,7 @@ func handleCardOp(w http.ResponseWriter, r *http.Request, cid string, body map[s
 			lv.ChangeModel(model)
 			lv.SetModel(model)
 		}
-		if id != "" {
+		if id != "" && !live.Elsewhere(cid) { // elsewhere, only your own edits would change here: not the turn's to undo
 			checkpoint.Start(cid, id) // what the files were before this message: Rewind takes them back to it
 		}
 		if err = lv.Send(content, id); err != nil && id != "" {
