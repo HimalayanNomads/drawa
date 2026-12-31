@@ -96,6 +96,7 @@ type Host struct {
 	Name    string // the project's folder name, shown to guests
 	feed    *Feed  // lines for the host's own page: state changes, and events for guests on WebRTC
 	stopped chan struct{}
+	copies  map[string]bool // temp copies of the project in use (tempCopy)
 
 	bg sync.WaitGroup // work started in the background (decisions, reviews, checks, the watcher)
 
@@ -187,6 +188,7 @@ func (h *Host) Stop() {
 	h.mu.Unlock()
 	h.edits.Lock() // Drawa may be about to exit: a write to the project that has begun finishes first
 	h.edits.Unlock()
+	h.dropCopies()
 	for _, also := range onStop {
 		also(h)
 	}

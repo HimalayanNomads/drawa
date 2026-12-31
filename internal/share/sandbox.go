@@ -497,15 +497,11 @@ func (c *call) runNamed(ctx context.Context, args map[string]any) error {
 		h.mu.Unlock()
 	}()
 	started := time.Now()
-	source, err := os.MkdirTemp("", "drawa-write-*")
+	source, before, done, err := h.tempCopy()
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(source)
-	before, err := h.copyProject(source)
-	if err != nil {
-		return err
-	}
+	defer done()
 	spec, err := runSpecFor(h.Root(), source, command, cfg)
 	if err != nil {
 		return err

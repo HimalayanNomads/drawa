@@ -1,3 +1,4 @@
+import { isInterrupt } from '../../items/agentstate';
 import { api, type SavedMessage } from '../../lib/api';
 import type { Session } from '../../types/session';
 import { hideHandover } from '../card/handoverPolicy';
@@ -29,6 +30,8 @@ async function savedTurns(session: Session) {
                 .filter(block => block.type === 'text')
                 .map(block => block.text ?? '')
                 .join('\n\n');
+        // the CLI's own words, sent as yours: a stopped turn's marker, a background task's report
+        if (message.role === 'user' && (isInterrupt(text) || text.startsWith('<task-notification>'))) return [];
         return [{ role: message.role, text: hideHandover(text) }];
       });
     }),

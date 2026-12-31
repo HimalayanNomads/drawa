@@ -77,7 +77,9 @@ func (c *call) bringBack(name string, command Command, dir string, before map[st
 				return err
 			}
 			if statErr != nil && mode&0o111 != 0 {
-				return os.Chmod(abs, 0o755)
+				if info, err := os.Stat(abs); err == nil { // whoever may read it may run it
+					return os.Chmod(abs, info.Mode().Perm()|info.Mode().Perm()&0o444>>2)
+				}
 			}
 			return nil
 		})

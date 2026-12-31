@@ -457,20 +457,20 @@ var writeEdit = writeAtomic
 
 // writeAtomic replaces abs through a temp file in its folder, keeping an existing file's mode.
 func writeAtomic(abs string, data []byte) error {
-	mode := os.FileMode(0o644)
+	mode, keep := os.FileMode(0o644), false // a new file's, less what the host's umask takes off
 	if info, err := os.Stat(abs); err == nil {
-		mode = info.Mode().Perm()
+		mode, keep = info.Mode().Perm(), true
 	}
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(abs), ".drawa-edit-*")
+	tmp, err := os.OpenFile(filepath.Join(filepath.Dir(abs), ".drawa-edit-"+randomHex(8)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode&0o666|0o200)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(data)
-	if err == nil {
+	if err == nil && keep {
 		err = tmp.Chmod(mode)
 	}
 	if closeErr := tmp.Close(); err == nil {
@@ -537,31 +537,16 @@ func (h *Host) checkCopy(p *Proposal, content []byte, names []string) []CheckRes
 	if h.runner.Name() == "" {
 		return fail("not run: " + errNoSandbox.Error())
 	}
-	dir, err := os.MkdirTemp("", "drawa-check-*")
+	dir, done, err := h.editedCopy(p, content)
 	if err != nil {
 		return fail("not run: " + err.Error())
 	}
-	defer os.RemoveAll(dir)
-	if _, err := h.copyProject(dir); err != nil {
-		return fail("not run: " + err.Error())
-	}
-	// where approving writes: a link isn't copied, so writing its own name would leave what it points at unchanged
-	target := filepath.Join(dir, filepath.FromSlash(cmp.Or(p.real, p.Path)))
-	err = os.MkdirAll(filepath.Dir(target), 0o755)
-	if info, statErr := os.Stat(target); statErr == nil {
-		os.Chmod(target, info.Mode()|0o200) // approving replaces a read-only file; here it's written over
-	}
-	if err == nil {
-		err = writeCheckFile(target, content, 0o644)
-	}
-	if err != nil { // the checks would run on the old code and could pass
-		return fail("not run: couldn't put the edit in the copy: " + err.Error())
-	}
+	defer func() { done() }()
 	ctx := p.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cfg, deps := h.guard.config(), h.dependencies()
+	cfg, deps, wrote := h.guard.config(), h.dependencies(), false
 	var out []CheckResult
 	for _, name := range names {
 		command, ok := cfg.Commands[name]
@@ -569,6 +554,14 @@ func (h *Host) checkCopy(p *Proposal, content []byte, names []string) []CheckRes
 			out = append(out, CheckResult{Name: name, Output: "not run: share.json no longer has this command"})
 			continue
 		}
+		if wrote { // a formatter's fixes aren't in the edit: the next check mustn't pass on them
+			done()
+			if dir, done, err = h.editedCopy(p, content); err != nil {
+				out = append(out, CheckResult{Name: name, Output: "not run: " + err.Error()})
+				continue
+			}
+		}
+		wrote = command.Write
 		spec, err := runSpecFor(h.Root(), dir, command, cfg)
 		spec.Deps = deps
 		var result RunResult
@@ -584,6 +577,75 @@ func (h *Host) checkCopy(p *Proposal, content []byte, names []string) []CheckRes
 		out = append(out, check)
 	}
 	return out
+}
+
+// editedCopy is a copy of the project with p's edit in it. done removes it.
+func (h *Host) editedCopy(p *Proposal, content []byte) (dir string, done func(), err error) {
+	dir, _, done, err = h.tempCopy()
+	if err != nil {
+		return "", done, err
+	}
+	// where approving writes: a link isn't copied, so writing its own name would leave what it points at unchanged
+	target := filepath.Join(dir, filepath.FromSlash(cmp.Or(p.real, p.Path)))
+	err = os.MkdirAll(filepath.Dir(target), 0o755)
+	if info, statErr := os.Stat(target); statErr == nil {
+		os.Chmod(target, info.Mode()|0o200) // approving replaces a read-only file; here it's written over
+	}
+	if err == nil {
+		err = writeCheckFile(target, content, 0o644)
+	}
+	if err != nil { // the checks would run on the old code and could pass
+		done()
+		return "", func() {}, fmt.Errorf("couldn't put the edit in the copy: %w", err)
+	}
+	return dir, done, nil
+}
+
+// tempCopy copies the project into a temp folder of its own. done removes it.
+func (h *Host) tempCopy() (dir string, before map[string]string, done func(), err error) {
+	done = func() {}
+	if dir, err = os.MkdirTemp("", "drawa-copy-*"); err != nil {
+		return "", nil, done, err
+	}
+	h.mu.Lock()
+	if h.copies == nil {
+		h.copies = map[string]bool{}
+	}
+	h.copies[dir] = true
+	h.mu.Unlock()
+	done = func() {
+		os.RemoveAll(dir)
+		h.mu.Lock()
+		delete(h.copies, dir)
+		h.mu.Unlock()
+	}
+	if before, err = h.copyProject(dir); err != nil {
+		done()
+		return "", nil, func() {}, err
+	}
+	return dir, before, done, nil
+}
+
+// dropCopies waits for the runs sharing's end has just stopped to remove their copies: Drawa may be about to exit, and
+// nothing would remove them after that.
+func (h *Host) dropCopies() {
+	for end := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		h.mu.Lock()
+		var left []string
+		for dir := range h.copies {
+			left = append(left, dir)
+		}
+		h.mu.Unlock()
+		if len(left) == 0 {
+			return
+		}
+		if time.Now().After(end) {
+			for _, dir := range left {
+				os.RemoveAll(dir)
+			}
+			return
+		}
+	}
 }
 
 // writeCheckFile writes the edit into the check copy (a variable so a test can make it fail).
