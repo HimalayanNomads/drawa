@@ -82,6 +82,9 @@ const (
 
 var eventsBackoff = 3 * time.Second
 
+// joinLoopback is for tests: a real invite naming this machine would have Drawa post to whatever listens here.
+var joinLoopback = false
+
 // Join starts a link from an invite. Nothing is connected yet: the page tries WebRTC, then the tailnet.
 func Join(info JoinInfo, feed *Feed) (*Link, error) {
 	if !tokenRe.MatchString(info.Token) {
@@ -89,7 +92,7 @@ func Join(info JoinInfo, feed *Feed) (*Link, error) {
 	}
 	if info.Tailnet != "" {
 		addrPort, err := netip.ParseAddrPort(info.Tailnet)
-		if err != nil || !(tailnet.Contains(addrPort.Addr()) || addrPort.Addr().IsLoopback()) {
+		if err != nil || !(tailnet.Contains(addrPort.Addr()) || (joinLoopback && addrPort.Addr().IsLoopback())) {
 			return nil, errors.New("the invite's tailnet address isn't a Tailscale address")
 		}
 	}

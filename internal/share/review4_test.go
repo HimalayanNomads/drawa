@@ -80,7 +80,7 @@ func TestIgnoredFilesInAFolderOfRepositories(t *testing.T) {
 	if out, err := exec.Command("git", "-C", filepath.Join(root, "api"), "init", "-q").CombinedOutput(); err != nil {
 		t.Fatal(string(out))
 	}
-	if files := newHost(t, root).files(); slices.Contains(files, "api/local.db") || !slices.Contains(files, "api/a.go") || !slices.Contains(files, "notes.txt") {
+	if files, _ := newHost(t, root).files(); slices.Contains(files, "api/local.db") || !slices.Contains(files, "api/a.go") || !slices.Contains(files, "notes.txt") {
 		t.Errorf("%v", files)
 	}
 }

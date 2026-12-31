@@ -223,7 +223,7 @@ var systemDirs = []string{"/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "
 // denied paths masked, an empty environment but for PATH,
 // HOME=/tmp and the language.
 func BwrapArgv(bin string, spec RunSpec) []string {
-	argv := []string{bin, "--die-with-parent", "--new-session", "--unshare-all", "--clearenv"}
+	argv := []string{bin, "--die-with-parent", "--new-session", "--unshare-all"} // (Run gives it an empty environment: --clearenv is newer than some systems' bwrap)
 	for _, dir := range systemDirs {
 		argv = append(argv, "--ro-bind-try", dir, dir)
 	}

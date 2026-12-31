@@ -131,13 +131,16 @@ export async function handOff(session?: Session, guest?: ShareGuest, until = 0) 
     'I’m going offline: give the guest a copy of the files their role can read (never denied files or git history), to work on without me',
   );
   const fields = make('div');
-  const holder = shareState?.host.guests?.find(member => member.id === shareState?.host.active);
+  const { active, returning, guests } = shareState!.host;
+  const holder = guests?.find(member => member.id === (active || returning));
   if (holder)
     fields.append(
       make(
         'p',
         'share-error',
-        `${holder.name} is still working on what you handed off before. Handing this off replaces it, and their progress can’t come back. To keep it, take the work back first and wait for their progress.`,
+        active
+          ? `${holder.name} is still working on what you handed off before. Handing this off replaces it, and their progress can’t come back. To keep it, take the work back first and wait for their progress.`
+          : `${holder.name} hasn’t sent their progress on what you took back. Hand this off now, and it can’t come any more.`,
       ),
     );
   fields.append(select, offlineRow);
@@ -431,11 +434,13 @@ function offerTakeover(line: FeedLine) {
 onFeed('takeover', offerTakeover);
 
 let released = '';
+let asksProgress: HTMLElement | undefined;
 function offerRelease(line: FeedLine) {
   if (line.id && released === line.id) return;
   released = String(line.id ?? '');
   incoming = undefined;
   incomingOffer?.remove();
+  asksProgress?.remove();
   // this page may have reloaded, and the link may be a new one that knows no card
   const session =
     (line.id && cards.find(card => card.handoff === line.id)) ||
@@ -468,6 +473,7 @@ function offerRelease(line: FeedLine) {
       handled(line.id);
     }),
   );
+  asksProgress = asking;
 }
 onFeed('release', offerRelease);
 

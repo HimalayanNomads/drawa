@@ -673,14 +673,19 @@ function presence(copy: Copy, by: string, data: string) {
 /** A cursor from another page, rebuilt from plain numbers (or dropped) so a strange one can't break the editor. */
 function cursorOf(cursor: unknown) {
   const position = (raw: unknown) => {
-    const json = raw as { type?: { client?: unknown; clock?: unknown }; item?: { client?: unknown; clock?: unknown } };
+    const json = raw as {
+      type?: { client?: unknown; clock?: unknown };
+      item?: { client?: unknown; clock?: unknown };
+      tname?: unknown;
+    };
     const id = (part?: { client?: unknown; clock?: unknown }) =>
       part && Number.isInteger(part.client) && Number.isInteger(part.clock) ? part : null;
-    if (!json || typeof json !== 'object' || (!id(json.item) && !id(json.type))) return null;
+    if (!json || typeof json !== 'object' || (!id(json.item) && !id(json.type) && json.tname !== 'text')) return null;
     try {
       return Y.createRelativePositionFromJSON({
         item: id(json.item) ?? undefined,
         type: id(json.type) ?? undefined,
+        tname: json.tname === 'text' ? 'text' : undefined, // the end of the text is named by it alone
         assoc: (json as { assoc?: unknown }).assoc === -1 ? -1 : 0,
       });
     } catch {

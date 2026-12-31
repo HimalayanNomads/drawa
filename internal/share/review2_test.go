@@ -19,6 +19,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("HOME", home)
+	joinLoopback = true
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)

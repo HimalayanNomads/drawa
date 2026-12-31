@@ -82,6 +82,7 @@ export interface HostState {
   guests?: ShareGuest[];
   proposals?: ShareEdit[];
   active?: string; // the guest holding the work after a handoff
+  returning?: string; // the guest asked for their progress on it, which hasn't come yet
   roles?: string[];
   commands?: string[];
   checks?: string[];

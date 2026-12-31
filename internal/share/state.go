@@ -37,7 +37,7 @@ func (h *Host) State() map[string]any {
 		tailnet = h.tailnet.addr
 	}
 	return map[string]any{
-		"sharing": true, "name": h.Name, "guests": guests, "proposals": proposals, "active": h.active,
+		"sharing": true, "name": h.Name, "guests": guests, "proposals": proposals, "active": h.active, "returning": h.returnTo,
 		"roles": cfg.RoleNames(), "commands": commands, "checks": cfg.Checks, "sandbox": h.runner.Name(), "sandboxError": h.sandboxError(),
 		"tailnet": tailnet, "configError": h.cfgError, "returned": h.returned, "reviewer": h.review != nil && (CanReview == nil || CanReview()),
 	}

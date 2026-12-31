@@ -330,7 +330,11 @@ func (h *Host) Handoff(guestID string, doc HandoffDoc) (string, error) {
 	if h.guests[guestID] != guest {
 		return "", errors.New("that guest isn't connected")
 	}
-	if previous := h.guests[h.active]; previous != nil {
+	previous := h.guests[h.active]
+	if previous == nil { // or asked for its progress, which has nowhere to go now
+		previous = h.guests[h.returnTo]
+	}
+	if previous != nil {
 		h.pushLocked(previous, Event{Type: "release", Reason: "This handoff was replaced."})
 	}
 	h.handoffState = handoffState{active: guestID, id: id, brief: doc.Brief, transcript: doc.Transcript, offline: doc.Offline, snapshotTar: snapshot}

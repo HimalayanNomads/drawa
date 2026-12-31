@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -379,6 +378,9 @@ func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 	if err != nil {
 		return h.finish(p, StateBounced, err.Error(), nil), nil
 	}
+	if p.real != "" && realRel != p.real {
+		return h.finish(p, StateBounced, "a link in its path leads to another file than when it was proposed", nil), nil
+	}
 	current, exists, err := readCurrent(abs)
 	if err != nil {
 		return h.finish(p, StateBounced, err.Error(), nil), nil
@@ -602,32 +604,38 @@ func tail(s string, n int) string {
 // what the denylist covers: a check runs the guest's code, so it never gets the host's secrets to read. It returns the
 // hash of each file it copied.
 func (h *Host) copyProject(dir string) (map[string]string, error) {
-	files := h.files()
+	files, err := h.files()
+	if err != nil { // a check on half a project could pass for want of anything to look at
+		return nil, err
+	}
 	if len(files) > maxCheckFiles {
 		return nil, fmt.Errorf("the project has over %d files, too many to copy for a command", maxCheckFiles)
 	}
 	hashes := make(map[string]string, len(files))
 	var total int64
 	for _, rel := range files {
-		if h.guard.Denied(rel, false) {
-			continue
-		}
-		src := filepath.Join(h.Root(), filepath.FromSlash(rel))
-		info, err := os.Lstat(src)
+		info, err := os.Lstat(filepath.Join(h.Root(), filepath.FromSlash(rel)))
 		if err != nil || !info.Mode().IsRegular() {
 			continue // links and deleted files: a check that needs one fails and says so
+		}
+		// git still lists data/x once data/ has become a link, maybe to a folder outside the project
+		src, _, err := h.guard.Path(everything, rel, false)
+		if err != nil {
+			continue
 		}
 		if total += info.Size(); total > maxCheckBytes {
 			return nil, errors.New("the project is too big to copy for a command")
 		}
+		in, err := h.openGuarded(everything, rel, src)
+		if err != nil {
+			continue // one the host can't read either (a container's), or that has just gone or changed places
+		}
 		dst := filepath.Join(dir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			in.Close()
 			return nil, err
 		}
-		hash, err := copyFile(src, dst, info.Mode().Perm())
-		if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) {
-			continue // one the host can't read either (a container's), or that has just gone
-		}
+		hash, err := copyFile(in, dst, info.Mode().Perm())
 		if err != nil {
 			return nil, err
 		}
@@ -656,12 +664,8 @@ func (h *Host) dependencies() []string {
 	return found
 }
 
-// copyFile copies src to dst and returns the hash of what it copied.
-func copyFile(src, dst string, mode os.FileMode) (string, error) {
-	in, err := os.Open(src)
-	if err != nil {
-		return "", err
-	}
+// copyFile copies in to dst, closes it, and returns the hash of what it copied.
+func copyFile(in *os.File, dst string, mode os.FileMode) (string, error) {
 	defer in.Close()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {

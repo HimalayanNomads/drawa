@@ -265,7 +265,7 @@ func TestSandboxCommandLines(t *testing.T) {
 	spec := RunSpec{Root: "/work/app", Source: "/tmp/copy", Argv: []string{"go", "test", "./..."}, MemoryMB: 512, ReadOnly: []string{"/home/me/go"},
 		Hide: []string{".env", "secrets/"}}
 	argv := strings.Join(BwrapArgv("/usr/bin/bwrap", spec), " ")
-	for _, want := range []string{"--unshare-all", "--clearenv", "--ro-bind /tmp/copy /work/app", "--chdir /work/app", "--ro-bind-try /home/me/go /home/me/go", "sh 524288 go test ./...",
+	for _, want := range []string{"--unshare-all", "--ro-bind /tmp/copy /work/app", "--chdir /work/app", "--ro-bind-try /home/me/go /home/me/go", "sh 524288 go test ./...",
 		"--ro-bind /dev/null /work/app/.env", "--tmpfs /work/app/secrets --remount-ro /work/app/secrets"} {
 		if !strings.Contains(argv, want) {
 			t.Errorf("bwrap argv lacks %q:\n%s", want, argv)

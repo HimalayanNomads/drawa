@@ -283,7 +283,11 @@ func (c *call) grep(ctx context.Context, args map[string]any) error {
 		inBatch = 0
 		return c.say(text)
 	}
-	for _, rel := range c.host.files() {
+	files, err := c.host.files()
+	if err != nil { // "no matches" would be wrong
+		return err
+	}
+	for _, rel := range files {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -604,11 +608,15 @@ func (c *call) gitDiff(args map[string]any) error {
 /* ---------- the project's files, for grep ---------- */
 
 // files lists the project's files as git sees them (so .gitignore applies), or by walking a folder that isn't a repo.
-func (h *Host) files() []string {
+// One broken repository inside the project doesn't hide the rest; one that is the project does.
+func (h *Host) files() ([]string, error) {
 	var files []string
 	repos := h.repos()
 	for _, repo := range repos {
-		out, _ := h.git(32<<20, "-C", h.at(repo), "ls-files", "-co", "--exclude-standard", "-z")
+		out, err := h.git(32<<20, "-C", h.at(repo), "ls-files", "-co", "--exclude-standard", "-z")
+		if err != nil && repo == "" {
+			return nil, fmt.Errorf("couldn't list the project's files: %w", err)
+		}
 		for _, f := range strings.Split(out, "\x00") {
 			if f != "" && !strings.HasSuffix(f, "/") { // (a repository in there: listed by itself)
 				files = append(files, path.Join(repo, f))
@@ -620,10 +628,10 @@ func (h *Host) files() []string {
 		return slices.Compact(files) // in a merge conflict git lists a file once per side
 	}
 	if len(repos) > 0 && repos[0] == "" {
-		return sorted()
+		return sorted(), nil
 	}
 	files = append(files, h.looseFiles(repos)...)
-	return sorted()
+	return sorted(), nil
 }
 
 // looseFiles are the files in a shared folder that isn't a repository itself, without those of the repositories in it.
