@@ -367,12 +367,16 @@ func (h *Host) Auth(token string) (*Guest, error) {
 
 // lookup finds a token's guest; with invite set, an unused invite code that hasn't expired counts too.
 func (h *Host) lookup(token string, invite bool) (*Guest, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.lookupLocked(token, invite)
+}
+
+func (h *Host) lookupLocked(token string, invite bool) (*Guest, error) {
 	if len(token) != 2*maxTokenBytes {
 		return nil, ErrUnknown
 	}
 	sum := sha256.Sum256([]byte(token))
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	var found *Guest
 	for _, guest := range h.guests {
 		if subtle.ConstantTimeCompare(sum[:], guest.hash[:]) == 1 {
@@ -395,14 +399,11 @@ func (h *Host) lookup(token string, invite bool) (*Guest, error) {
 // Connected records the transport a guest reached the host over. The first hello swaps the invite code for a new
 // token, returned here, that the agent uses from then on; a hello with that token again (a reconnect) keeps it.
 func (h *Host) Connected(token, transport string) (Guest, string, error) {
-	guest, err := h.lookup(token, true)
+	h.mu.Lock()
+	defer h.mu.Unlock() // from here on: of two hellos with one code, the second must find it spent
+	guest, err := h.lookupLocked(token, true)
 	if err != nil {
 		return Guest{}, "", err
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.guests[guest.ID] != guest { // kicked meanwhile
-		return Guest{}, "", ErrUnknown
 	}
 	guest.Transport, guest.Seen = transport, time.Now().Unix()
 	if !guest.bound {

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,18 +60,16 @@ type handoffState struct {
 	returnTo    string // the guest allowed to send one reply after release
 }
 
-// returnedState is the last conversation a guest gave back, until the host has dealt with it: the page may be reloading
-// when it arrives, and the guest can send it only once.
-type returnedState struct{ returned map[string]any }
+// returnedState is the conversations guests gave back, until the host has dealt with each: the page may be reloading
+// when one arrives, and a guest can send it only once.
+type returnedState struct{ returned []map[string]any }
 
 // HandledReturn forgets a returned conversation the host sent to their agent or dismissed.
 func (h *Host) HandledReturn(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.returned["id"] == id {
-		h.returned = nil
-		h.changed()
-	}
+	h.returned = slices.DeleteFunc(slices.Clone(h.returned), func(one map[string]any) bool { return one["id"] == id }) // (a State may hold the old list)
+	h.changed()
 }
 
 // SnapshotInfo is the manifest at the root of an offline snapshot.
@@ -181,7 +180,7 @@ func init() {
 				os.WriteFile(filepath.Join(filepath.Dir(abs), ".gitignore"), []byte("*\n"), 0o600) // private: never in a commit
 			}
 		}
-		h.returned = maps.Clone(event) // Push writes to the one it's given
+		h.returned = append(h.returned, maps.Clone(event)) // Push writes to the one it's given
 		h.feed.Push(event)
 		return nil
 	}

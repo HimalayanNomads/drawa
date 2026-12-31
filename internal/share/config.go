@@ -91,8 +91,12 @@ var BuiltinAlwaysAsk = []string{
 	"*.lock", "go.sum", "Pipfile", "requirements*.txt", "constraints*.txt", "environment.yml", "libs.versions.toml", "*.gradle", "*.gradle.kts",
 	"*.gemspec", "Podfile", "*.podspec", "Vagrantfile", "Procfile", "Dockerfile.*", "*.dockerfile", "docker-compose*.yml",
 	"docker-compose*.yaml", "compose*.yml", "compose*.yaml", "*.cmake", "*.csproj", "*.targets", "deno.json", "deno.jsonc",
-	"*.config.js", "*.config.cjs", "*.config.mjs", "*.config.ts", "*.config.cts", "*.config.mts", "conftest.py", ".eslintrc*", ".babelrc*",
-	".*rc.js", ".*rc.cjs", ".*rc.mjs", ".*rc.ts", "gulpfile.*", "Gruntfile.*", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel", "*.bzl",
+	"*.config.js", "*.config.cjs", "*.config.mjs", "*.config.ts", "*.config.cts", "*.config.mts", "conftest.py", ".*rc", ".*rc.*", "gulpfile.*", "Gruntfile.*", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel", "*.bzl",
+	"BUILD", "Tiltfile", "Earthfile", "Snakefile", "Brewfile", "Fastfile", "Dangerfile", "Guardfile", "Capfile",
+	"*.gyp", "*.gypi", "configure", "configure.ac", "configure.in", "autogen.sh", "Makefile.*", "SConstruct", "SConscript", "wscript",
+	"build.zig", "build.zig.zon", "*.sbt", "buildSrc/", "*.nix", "*.props", "*.fsproj", "*.vbproj", "*.vcxproj", "rebar.config",
+	"pytest.ini", "jest.config.json", "angular.json", "project.json", "lerna.json", ".pnp.*", "dodo.py", "fabfile.py", ".justfile",
+	"uv.toml", "poetry.toml", "pdm.toml", "hatch.toml", "rust-toolchain", "rust-toolchain.toml", ".tool-versions", ".mise/", ".config/",
 }
 
 var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)

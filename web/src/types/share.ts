@@ -89,7 +89,7 @@ export interface HostState {
   sandboxError?: string; // why the one that's installed doesn't work
   tailnet?: string;
   configError?: string; // why the latest share.json isn't in force ('' when it is)
-  returned?: FeedLine | null; // a conversation a guest gave back, until you've dealt with it
+  returned?: FeedLine[] | null; // conversations guests gave back, until you've dealt with each
   reviewer?: boolean; // an agent here can review edits (Auto)
 }
 

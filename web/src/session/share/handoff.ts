@@ -21,7 +21,9 @@ import { handoffSize } from './transcript';
 const PREDICT_AT = 0.9;
 
 /** The card whose work was handed to a guest. It's kept with the card: the page may reload before the work is back. */
-const handedOff = (id?: unknown) => cards.find(card => card.handedOff && (!id || card.handedOff.id === id));
+const handedOff = (id?: unknown) =>
+  cards.find(card => card.handedOff && (id ? card.handedOff.id === id : !returned.has(card.handedOff.id)));
+const returned = new Set<unknown>(); // handoffs that came back: their cards are left out above until you've looked
 function settleHandoff(id?: unknown) {
   const card = handedOff(id);
   if (!card) return;
@@ -230,7 +232,7 @@ setInterval(() => {
     );
     return;
   }
-  if (shareState?.host.active || offer) return;
+  if (shareState?.host.active || offer || !firstGuest()) return;
   for (const session of cards) {
     if (worksElsewhere(session) || (session.usageUtil ?? 0) < PREDICT_AT || !session.pending) continue;
     const window5h = `${session.cid}:${session.usageResetAt ?? ''}`;
@@ -476,10 +478,9 @@ async function returnedConversation(path: string) {
   return { field, shown: true, allowed: () => allow.checked };
 }
 
-let returned = '';
 function offerReturn(line: FeedLine) {
-  if (returned === line.id) return;
-  returned = String(line.id);
+  if (returned.has(line.id)) return;
+  returned.add(line.id);
   const done = () => void post('share', { op: 'returned-handled', id: line.id }).catch(() => {});
   const asking = notice(
     `${line.guest} shared their progress.`,
@@ -515,6 +516,7 @@ ${markdown}`,
     button('Dismiss', '', () => {
       asking.remove();
       done();
+      settleHandoff(line.id);
     }),
   );
 }
@@ -531,7 +533,7 @@ onShareChange(() => {
     incoming = undefined;
   }
   if (pending?.type === 'release') offerRelease(pending);
-  if (shareState?.host.returned) offerReturn(shareState.host.returned);
+  for (const line of shareState?.host.returned ?? []) offerReturn(line);
 });
 
 // offline work sent back: each file's outcome comes on its own, so the refused ones are gathered into one notice

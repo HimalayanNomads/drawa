@@ -284,14 +284,14 @@ func TestReturnedConversationWaitsForTheHost(t *testing.T) {
 	if text, failed := run(t, h, token, "handback_context", map[string]any{"id": id, "brief": "# Progress", "transcript": "### User\n\nhi\n"}); failed {
 		t.Fatal(text)
 	}
-	if returned := h.State()["returned"].(map[string]any); returned["id"] != id || returned["markdown"] != "# Progress" {
+	if returned := h.State()["returned"].([]map[string]any); len(returned) != 1 || returned[0]["id"] != id || returned[0]["markdown"] != "# Progress" {
 		t.Fatalf("returned: %v", returned)
 	}
 	if out, _ := exec.Command("git", "-C", root, "status", "--porcelain", "--untracked-files=all").Output(); strings.Contains(string(out), "handback") {
 		t.Fatalf("git would commit it: %s", out)
 	}
 	h.HandledReturn(id)
-	if h.returned != nil {
+	if len(h.returned) != 0 {
 		t.Fatal("still there once handled")
 	}
 }

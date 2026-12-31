@@ -175,6 +175,10 @@ func (h *Host) reviewEdit(p *Proposal, backend string) {
 	h.mu.Lock()
 	guest := h.guests[p.Guest]
 	wanted := p.State == StatePending && guest != nil && guest.Approval == p.mode
+	if !wanted && p.State == StatePending { // the host decides it now: it mustn't look like a verdict is coming
+		p.Review = ""
+		h.changed()
+	}
 	h.mu.Unlock()
 	if !wanted { // decided, kicked or switched while it queued: each review costs the host
 		return

@@ -776,6 +776,8 @@ async function flush(side: SharedSide) {
   try {
     await prepareHashes(side);
     for (const copy of [...copies.values()]) if (copy.side === side) framesFor(copy, frames, handlers);
+    // nothing to say, but the last request failed: ask for anything, or it would stay offline till something changes
+    if (!frames.length && offline[side]) frames.push({ op: SharedOp.List });
     if (!frames.length) return;
     const replies = await send(side, frames);
     handlers.forEach((handler, index) => handler(replies[index] ?? null));
@@ -789,7 +791,7 @@ async function flush(side: SharedSide) {
     offline[side] = failed;
     for (const copy of copies.values()) if (copy.side === side) settle(copy);
   }
-  if ([...copies.values()].some(copy => copy.side === side && wants(copy)))
+  if ([...copies.values()].some(copy => copy.side === side && (failed || wants(copy))))
     schedule(side, failed ? RETRY_MS : BATCH_MS);
 }
 

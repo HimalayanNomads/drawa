@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 // watchState is the changed files' stamps at the Host's last scan.
 type watchState struct {
 	snapshot  map[string]fileStamp
+	heads     map[string]string // each repository's commit: a pull or a branch switch leaves a clean tree clean
 	announced map[string]string // path: the hash guests were last told, so one write isn't announced twice
 }
 
@@ -72,21 +74,37 @@ func (h *Host) scan() {
 			stamp(entry.from)
 		}
 	}
+	heads := map[string]string{}
+	for _, repo := range h.repos() {
+		if head, err := h.git(4096, "-C", h.at(repo), "rev-parse", "--verify", "-q", "HEAD"); err == nil {
+			heads[repo] = strings.TrimSpace(head)
+		}
+	}
 	h.mu.Lock()
-	before := h.snapshot
-	h.snapshot = now
+	before, was := h.snapshot, h.heads
+	h.snapshot, h.heads = now, heads
 	h.mu.Unlock()
 	if before == nil { // the first look only sets the baseline
 		return
 	}
-	for path, stamp := range now {
-		if old, ok := before[path]; !ok || old != stamp {
-			h.fileChanged(path)
+	for rel, stamp := range now {
+		if old, ok := before[rel]; !ok || old != stamp {
+			h.fileChanged(rel)
 		}
 	}
-	for path := range before {
-		if _, ok := now[path]; !ok { // left the list: committed, reverted or checked out; its content may differ
-			h.fileChanged(path)
+	for rel := range before {
+		if _, ok := now[rel]; !ok { // left the list: committed, reverted or checked out; its content may differ
+			h.fileChanged(rel)
+		}
+	}
+	for repo, head := range heads {
+		if old := was[repo]; old != "" && old != head {
+			names, _ := h.git(4<<20, "-C", h.at(repo), "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--relative", old, head)
+			for _, name := range strings.Split(names, "\x00") {
+				if name != "" {
+					h.fileChanged(path.Join(repo, name))
+				}
+			}
 		}
 	}
 }
