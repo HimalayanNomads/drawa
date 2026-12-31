@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -480,6 +482,12 @@ func relayCall(w http.ResponseWriter, r *http.Request, host *share.Host, token, 
 	})
 }
 
+// shareCalls are the guest cards' calls still running (callKey -> context.CancelFunc).
+var shareCalls sync.Map
+
+// callKey names a request of one agent process (its token); an id may be a number or a string, and 1 isn't "1".
+func callKey(token string, id any) string { return fmt.Sprintf("%s %T %v", token, id, id) }
+
 // handleShareMCP is the host's tools for one of this Drawa's guest cards (/share-mcp/<card>/<token>), as an MCP
 // server like the canvas one: only that card's agent knows the token, and a browser (it sends an Origin) can't call.
 func handleShareMCP(w http.ResponseWriter, r *http.Request, cid, token string) {
@@ -498,12 +506,17 @@ func handleShareMCP(w http.ResponseWriter, r *http.Request, cid, token string) {
 		return
 	}
 	id, hasID := req["id"]
+	method, _ := req["method"].(string)
+	params, _ := req["params"].(map[string]any)
 	if !hasID {
+		if method == "notifications/cancelled" { // the agent was stopped; its client may leave the request itself open
+			if cancel, ok := shareCalls.Load(callKey(token, params["requestId"])); ok {
+				cancel.(context.CancelFunc)()
+			}
+		}
 		w.WriteHeader(202)
 		return
 	}
-	method, _ := req["method"].(string)
-	params, _ := req["params"].(map[string]any)
 	var result any
 	switch method {
 	case "initialize":
@@ -524,7 +537,12 @@ func handleShareMCP(w http.ResponseWriter, r *http.Request, cid, token string) {
 		if !slices.ContainsFunc(share.HostTools, func(tool map[string]any) bool { return tool["name"] == name }) {
 			text = "no such tool: " + name // handoff transfers and shared windows are the page's own calls
 		} else if link != nil && link.IsCard(cid) {
-			text, isError = link.Call(r.Context(), name, args)
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			key := callKey(token, id)
+			shareCalls.Store(key, cancel)
+			defer shareCalls.Delete(key)
+			text, isError = link.Call(ctx, cid, name, args)
 		}
 		result = map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": isError}
 	default:

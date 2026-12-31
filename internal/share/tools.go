@@ -608,6 +608,13 @@ func (h *Host) files() []string {
 	if len(repos) > 0 && repos[0] == "" {
 		return sorted()
 	}
+	files = append(files, h.looseFiles(repos)...)
+	return sorted()
+}
+
+// looseFiles are the files in a shared folder that isn't a repository itself, without those of the repositories in it.
+func (h *Host) looseFiles(repos []string) []string {
+	var files []string
 	root := h.guard.Root()
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || len(files) > 50_000 {
@@ -627,5 +634,5 @@ func (h *Host) files() []string {
 		files = append(files, rel)
 		return nil
 	})
-	return sorted()
+	return files
 }

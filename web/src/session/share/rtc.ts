@@ -27,7 +27,7 @@ type BusMessage =
   | { kind: 'relayed'; id: string }
   | { kind: 'cancel'; id: string }
   | { kind: 'who'; ask: string }
-  | { kind: 'holding'; ask: string; guests: string[]; guest: boolean };
+  | { kind: 'holding'; ask: string; guests: string[]; guest: boolean; joining?: boolean };
 const bus = typeof BroadcastChannel === 'function' ? new BroadcastChannel('drawa:share') : undefined;
 const busWaiters = new Map<string, (message: BusMessage) => void>();
 const busSend = (message: BusMessage) => bus?.postMessage(message);
@@ -71,6 +71,7 @@ if (bus)
           ask: data.ask,
           guests: [...hostPeers].filter(([, peer]) => peer.ready).map(([guest]) => guest),
           guest: guestPeerOpen(),
+          joining: guestPeerWaiting(),
         });
         break;
       case 'relayed':
@@ -86,7 +87,11 @@ if (bus)
 export async function heldElsewhere() {
   const ask = Math.random().toString(36).slice(2);
   const answers = await busAsk<Extract<BusMessage, { kind: 'holding' }>>(`who:${ask}`, { kind: 'who', ask });
-  return { guests: new Set(answers.flatMap(answer => answer.guests)), guest: answers.some(answer => answer.guest) };
+  return {
+    guests: new Set(answers.flatMap(answer => answer.guests)),
+    guest: answers.some(answer => answer.guest),
+    joining: answers.some(answer => answer.joining),
+  };
 }
 
 /** Wait until the ICE candidates are all in the local description (they go in the code; no trickle). */
@@ -260,7 +265,8 @@ async function relayCall(peer: HostPeer, id: string, whole: string) {
   } catch (error) {
     if (stop?.aborted) return;
     const text = `The host couldn’t run that call: ${(error as Error).message}`;
-    sendLong(peer.channel, { answer: id }, `${JSON.stringify({ text, error: true, done: true })}\n`);
+    // (on a line of its own: part of one may have gone out already)
+    sendLong(peer.channel, { answer: id }, `\n${JSON.stringify({ text, error: true, done: true })}\n`);
   }
 }
 
@@ -411,6 +417,9 @@ export function cancelRelay(id: string) {
   if (!guestPeerOpen()) return busSend({ kind: 'cancel', id });
   if (relayed.has(id)) sendFrame(guestPeer!.channel!, { cancel: id });
 }
+
+/** Waiting for the host to paste this page's reply code, or connected. */
+export const guestPeerWaiting = () => !!guestPeer;
 
 export const guestPeerOpen = () => guestPeer?.channel?.readyState === 'open';
 

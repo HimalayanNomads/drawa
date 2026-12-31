@@ -41,7 +41,7 @@ func TestGuestOverTailnet(t *testing.T) {
 	if state := h.State()["guests"].([]Guest); len(state) != 1 || state[0].Transport != "tailnet" {
 		t.Fatalf("host sees %+v", state)
 	}
-	text, failed := link.Call(context.Background(), "read_file", map[string]any{"path": "src/a.go"})
+	text, failed := link.Call(context.Background(), "", "read_file", map[string]any{"path": "src/a.go"})
 	if failed || !strings.Contains(text, sha(original)) {
 		t.Fatalf("read over the tailnet: %v %q", failed, text)
 	}
@@ -51,7 +51,7 @@ func TestGuestOverTailnet(t *testing.T) {
 	h.scan()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		text, _ = link.Call(context.Background(), "git_status", nil)
+		text, _ = link.Call(context.Background(), "", "git_status", nil)
 		if strings.Contains(text, "src/a.go changed on the host") || time.Now().After(deadline) {
 			break
 		}
@@ -63,7 +63,7 @@ func TestGuestOverTailnet(t *testing.T) {
 	checkHandoffTransport(t, h, guest.ID, link)
 	// kicked: the next call fails and says why
 	h.Kick(guest.ID)
-	if text, failed := link.Call(context.Background(), "read_file", map[string]any{"path": "src/a.go"}); !failed {
+	if text, failed := link.Call(context.Background(), "", "read_file", map[string]any{"path": "src/a.go"}); !failed {
 		t.Fatalf("kicked guest still reads: %q", text)
 	}
 }
@@ -130,7 +130,7 @@ func TestGuestOverWebRTCRelay(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}()
-	text, failed := link.Call(context.Background(), "read_file", map[string]any{"path": "src/a.go"})
+	text, failed := link.Call(context.Background(), "", "read_file", map[string]any{"path": "src/a.go"})
 	if failed || !strings.Contains(text, "func A()") {
 		t.Fatalf("relayed read: %v %q", failed, text)
 	}
@@ -163,7 +163,7 @@ func TestReloadedPageDropsWebRTC(t *testing.T) {
 	link.UseWebRTC("")
 	link.Failed("webrtc", "this page reloaded")
 	started := time.Now()
-	text, failed := link.Call(context.Background(), "read_file", map[string]any{"path": "a.txt"})
+	text, failed := link.Call(context.Background(), "", "read_file", map[string]any{"path": "a.txt"})
 	if !failed || !strings.Contains(text, "reconnect") || time.Since(started) > time.Second {
 		t.Fatalf("call on a dropped link: %v %q after %v", failed, text, time.Since(started))
 	}

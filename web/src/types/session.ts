@@ -50,6 +50,7 @@ export interface Session {
   shared?: boolean; // works on a host's shared project (multiplayer): its agent's file tools are the host's
   host?: string; // which host (its id, from the invite): the card works with no other
   handoff?: string; // the host's handoff it took over (its id)
+  handedOff?: { id: string; until: number }; // given to a guest: the handoff's id, and when this card's limit resets
   offline?: boolean; // works in an offline copy of a host's project (multiplayer)
   transferring?: boolean; // waiting for the old CLI's send request to settle
   title: string;

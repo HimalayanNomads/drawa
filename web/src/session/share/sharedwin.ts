@@ -21,6 +21,7 @@ import { command } from '../../lib/keys';
 import { enhance, md } from '../../lib/markdown';
 import { onPrefs, prefs } from '../../lib/prefs';
 import { persist, save } from '../../lib/store';
+import { saving } from '../../lib/tabs';
 import {
   type SavedShared,
   SharedEvent,
@@ -388,6 +389,8 @@ function keepUnread(saved: SavedShared, why: string) {
   );
 }
 
+let restored = false; // the saved shared windows are on the canvas
+let checked = false;
 persist(
   'shared',
   (): SavedShared[] => [
@@ -407,7 +410,8 @@ persist(
     const mine = list.filter(saved => saved?.side === SharedSide.Host && ID.test(saved.id));
     for (const saved of list)
       if (saved?.side === SharedSide.Guest && ID.test(saved.id)) places.set(saved.id, saved.rect);
-    if (!mine.length) return;
+    restored = true;
+    if (!mine.length) return void checkShared();
     const module = await sync();
     for (const saved of mine)
       try {
@@ -426,14 +430,25 @@ persist(
       } catch (error) {
         keepUnread(saved, (error as Error).message);
       }
+    void checkShared();
   },
 );
 
 /* ---------- multiplayer's state ---------- */
 
+/** Once a load, when both the canvas and the share state are here: what the server still shares and this canvas no
+ *  longer has is taken back. Only the tab that saves the canvas asks. */
+async function checkShared() {
+  if (!restored || checked || !hosting() || !saving()) return;
+  checked = true;
+  const ids = new Set([...items('shared').map(idOf), ...unread.keys()]);
+  await sync().then(module => module.removeUnlisted(ids));
+}
+
 let wasHosting = false;
 let guestKey = '';
 onShareChange(() => {
+  void checkShared();
   if (hosting() !== wasHosting) {
     wasHosting = hosting();
     if (loaded || items('shared').length) void sync().then(module => module.hostChanged());

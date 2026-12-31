@@ -446,6 +446,7 @@ func (h *Host) Kick(id string) error {
 	guest.cancel()
 	delete(h.guests, id)
 	h.order = removeString(h.order, id)
+	h.sharedForget(guest.Name)
 	for _, also := range onKick {
 		also(h, id)
 	}

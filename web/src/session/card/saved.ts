@@ -44,6 +44,7 @@ type Routing = Pick<
   | 'shared'
   | 'host'
   | 'handoff'
+  | 'handedOff'
   | 'offline'
 >;
 type SavedCard = Rect &
@@ -94,6 +95,7 @@ persist(
           shared: S.shared || undefined,
           host: S.host,
           handoff: S.handoff,
+          handedOff: S.handedOff,
           offline: S.offline || undefined,
           content: ownCardContent(S.card),
           state: S.card.dataset.state,
@@ -226,6 +228,7 @@ function setRouting(S: Session, routing: Routing) {
     shared: routing.shared,
     host: routing.host,
     handoff: routing.handoff,
+    handedOff: routing.handedOff,
     offline: routing.offline,
   });
   refreshFallbackPicker(S);

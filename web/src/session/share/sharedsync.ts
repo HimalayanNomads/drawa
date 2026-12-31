@@ -353,12 +353,37 @@ export async function removeShared(id: string) {
   if (copy.created || copy.inflight) await revoke(id, copy.title);
 }
 
+let leaving = false;
+addEventListener(
+  'pagehide',
+  () => {
+    leaving = true;
+  },
+  true,
+);
+addEventListener('pageshow', () => {
+  leaving = false;
+});
+
+/** Stop sharing the host's windows that aren't on its canvas (`ids`) any more: the page closed before it could say so. */
+export async function removeUnlisted(ids: Set<string>) {
+  while (hosting()) {
+    const [reply] = await send(SharedSide.Host, [{ op: SharedOp.List }]).catch(() => []);
+    if (reply?.windows) {
+      for (const { win, title } of reply.windows) if (!ids.has(win) && !copies.has(win)) void revoke(win, title);
+      return;
+    }
+    await wait(RETRY_MS);
+  }
+}
+
 /** Take a window from its guests on the host's server. It goes on until the server has done it: nothing on this page
  *  shows the window any more, so nobody would see that guests still have it. */
 async function revoke(id: string, title: string) {
   for (let tries = 0; hosting(); tries++) {
-    while (busy[SharedSide.Host]) await wait(BATCH_MS); // a create still on its way would put it back
-    const [reply] = await send(SharedSide.Host, [{ op: SharedOp.Remove, win: id }]).catch(() => []);
+    // a create still on its way would put it back (a closing page can't wait: removeUnlisted makes up for it)
+    while (busy[SharedSide.Host] && !leaving) await wait(BATCH_MS);
+    const [reply] = await send(SharedSide.Host, [{ op: SharedOp.Remove, win: id }], true).catch(() => []);
     if (reply && (!reply.error || reply.error === 'no such window')) return;
     if (!tries) toast(`Guests may still see “${title}”: taking it from them failed. Trying again.`);
     await wait(RETRY_MS);
@@ -385,6 +410,7 @@ export async function guestChanged() {
     }
   schedule(SharedSide.Guest);
   clearTimeout(listing);
+  const before = new Set(copies.keys()); // one shared while the answer is on its way isn't in it
   const [reply] = await send(SharedSide.Guest, [{ op: SharedOp.List }]).catch(() => [null]);
   if (!reply?.windows) {
     listing = window.setTimeout(guestChanged, RETRY_MS);
@@ -392,7 +418,8 @@ export async function guestChanged() {
   }
   const listed = new Set(reply.windows.map(info => info.win));
   for (const copy of [...copies.values()])
-    if (copy.side === SharedSide.Guest && !listed.has(copy.id)) windowHooks.gone(copy.id, copy.title);
+    if (copy.side === SharedSide.Guest && before.has(copy.id) && !listed.has(copy.id))
+      windowHooks.gone(copy.id, copy.title);
   for (const info of reply.windows) {
     const copy = windowHooks.made(info);
     if (!copy) continue;
@@ -593,8 +620,8 @@ function schedule(side: SharedSide, wait = BATCH_MS) {
 /** One request to the host's server outside the batch (a list, a rights change). */
 export const request = (side: SharedSide, frames: SharedFrame[]) => send(side, frames);
 
-async function send(side: SharedSide, frames: SharedFrame[]): Promise<SharedReply[]> {
-  const answer = await post('share', { op: 'shared', as: side === SharedSide.Host ? 'host' : '', frames });
+async function send(side: SharedSide, frames: SharedFrame[], keepalive = false): Promise<SharedReply[]> {
+  const answer = await post('share', { op: 'shared', as: side === SharedSide.Host ? 'host' : '', frames }, keepalive);
   return Array.isArray(answer.replies) ? answer.replies : [];
 }
 

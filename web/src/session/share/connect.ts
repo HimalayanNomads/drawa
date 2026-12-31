@@ -13,6 +13,7 @@ import {
   endAllPeers,
   endPeer,
   guestPeerOpen,
+  guestPeerWaiting,
   heldElsewhere,
   offerFor,
   peerReady,
@@ -137,6 +138,9 @@ async function reconcile(state: NonNullable<typeof shareState>) {
   const elsewhere = await heldElsewhere();
   if (state.guest?.transport === ShareTransport.WebRTC && !guestPeerOpen() && !elsewhere.guest)
     void webrtcFailed('this page reloaded, which ends the direct connection: join with a new invite, or use Tailscale');
+  const guest = state.guest;
+  if (guest && !guest.transport && !guest.ended && !guest.failures?.length && !guestPeerWaiting() && !elsewhere.joining)
+    void webrtcFailed('this page reloaded before the host pasted the reply code, which ends that attempt');
   for (const guest of state.host.guests ?? [])
     if (guest.transport === ShareTransport.WebRTC && !peerReady(guest.id) && !elsewhere.guests.has(guest.id))
       void dropped(guest.id);

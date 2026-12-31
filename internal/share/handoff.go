@@ -424,9 +424,19 @@ func ownRepo(dir string) bool {
 // buildSnapshot packs what the guest's role may read: tracked and untracked files git doesn't ignore, never a denied
 // one, never a symlink, each opened the same guarded way read_file opens it. No .git: no history travels.
 func (h *Host) buildSnapshot(role Role, id string, doc HandoffDoc) ([]byte, error) {
-	files, left, err := h.snapshotFiles("", 0)
-	if err != nil {
-		return nil, err
+	var files, left []string
+	repos := h.repos()
+	if len(repos) > 0 && repos[0] == "" {
+		repos = repos[:1] // snapshotFiles finds the ones inside it
+	} else {
+		files = h.looseFiles(repos)
+	}
+	for _, repo := range repos {
+		inner, innerLeft, err := h.snapshotFiles(repo, strings.Count(repo, "/"))
+		if err != nil {
+			return nil, err
+		}
+		files, left = append(files, inner...), append(left, innerLeft...)
 	}
 	info := SnapshotInfo{Handoff: id, Project: h.Name, Created: time.Now().Unix()}
 	for _, dir := range left {

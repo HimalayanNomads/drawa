@@ -20,12 +20,14 @@ import { handoffSize } from './transcript';
 
 const PREDICT_AT = 0.9;
 
-interface Limited {
-  id: string;
-  session?: Session;
-  until: number;
+/** The card whose work was handed to a guest. It's kept with the card: the page may reload before the work is back. */
+const handedOff = (id?: unknown) => cards.find(card => card.handedOff && (!id || card.handedOff.id === id));
+function settleHandoff(id?: unknown) {
+  const card = handedOff(id);
+  if (!card) return;
+  card.handedOff = undefined;
+  save();
 }
-let limited: Limited | undefined;
 let offer: HTMLElement | undefined;
 let incoming: string | undefined;
 let incomingOffer: HTMLElement | undefined;
@@ -141,7 +143,11 @@ export async function handOff(session?: Session, guest?: ShareGuest, until = 0) 
         transcript,
         offline: offline.checked,
       });
-      limited = { id, session, until: until || session?.limitedUntil || session?.usageResetAt || 0 };
+      settleHandoff(); // one at a time
+      if (session) {
+        session.handedOff = { id, until: until || session.limitedUntil || session.usageResetAt || 0 };
+        save();
+      }
       const name = select.selectedOptions[0]?.textContent || 'the guest';
       fetching?.remove();
       if (offline.checked)
@@ -166,7 +172,7 @@ onFeed('snapshot-taken', line => {
 });
 
 onFeed('handoff-declined', line => {
-  if (limited?.id === line.id) limited = undefined;
+  settleHandoff(line.id);
   fetching?.remove();
   fetching = notice(
     `${line.guest} declined the handoff: the work is still yours.`,
@@ -212,9 +218,10 @@ onUsageLimit((session, resetsAt, switched) => {
 setInterval(() => {
   if (!hosting()) return;
   const now = Date.now() / 1000;
-  if (limited?.session && shareState?.host.active && limited.until && now > limited.until) {
-    const session = limited.session;
-    limited.until = 0; // offer once
+  const session = shareState?.host.active ? handedOff() : undefined;
+  if (session?.handedOff?.until && now > session.handedOff.until) {
+    session.handedOff.until = 0; // offer once
+    save();
     dismiss();
     offer = notice(
       `${who(session.backend)}’s usage limit has reset. Take the work back for “${session.title}”?`,
@@ -461,7 +468,6 @@ function offerReturn(line: FeedLine) {
   if (returned === line.id) return;
   returned = String(line.id);
   const done = () => void post('share', { op: 'returned-handled', id: line.id }).catch(() => {});
-  const session = limited?.id === line.id ? limited?.session : undefined;
   const asking = notice(
     `${line.guest} shared their progress.`,
     button('Review progress', 'primary', async () => {
@@ -472,7 +478,7 @@ function offerReturn(line: FeedLine) {
         String(line.markdown),
         'Send to my agent',
         async markdown => {
-          const target = session?.card.isConnected ? session : newSession();
+          const target = handedOff(line.id) ?? newSession();
           focus(target);
           const rest = share?.allowed()
             ? `\n\nThe guest’s whole conversation is in ${line.transcript}. Read it only for detail the brief leaves out.`
@@ -488,7 +494,7 @@ ${markdown}`,
             throw new Error('The agent could not take this message. Try sending it again.');
           asking.remove();
           done();
-          if (limited?.id === line.id) limited = undefined;
+          settleHandoff(line.id);
         },
         share?.field,
       );

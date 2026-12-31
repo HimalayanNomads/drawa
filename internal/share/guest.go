@@ -38,7 +38,10 @@ type Link struct {
 	autoAccept bool
 	failures   []string // why each transport failed, for the error the page shows
 	calls      map[string]chan []Chunk
-	notices    []string          // what changed on the host since the agent's last call, for its next tool result
+	notices    []notice          // what changed on the host, for each card's next tool result
+	noticed    int               // counts notices
+	heard      map[string]int    // by card: the last notice its agent was given
+	proposed   map[string]string // proposals still waiting -> the card whose agent made them
 	cards      map[string]bool   // this Drawa's cards working on the host
 	after      int               // the last event seq read over the tailnet
 	holding    bool              // the host handed the work to this guest
@@ -94,7 +97,7 @@ func Join(info JoinInfo, feed *Feed) (*Link, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Link{
-		Host: info.Host, sentBack: map[string]string{}, decided: map[string]Event{},
+		Host: info.Host, heard: map[string]int{}, proposed: map[string]string{}, sentBack: map[string]string{}, decided: map[string]Event{},
 		Project: cleanName(info.Project), Role: cleanName(info.Role), token: info.Token, tailnet: info.Tailnet, feed: feed,
 		ctx: ctx, cancel: cancel, calls: map[string]chan []Chunk{}, cards: map[string]bool{}, returns: map[string]int{},
 		http: &http.Client{Transport: &http.Transport{DialContext: tailnet.DialContext}}, // no proxy: see tailnet.Dialer
@@ -327,7 +330,7 @@ func (l *Link) Event(event Event) {
 		l.feed.Push(line)
 		return
 	}
-	note := ""
+	note, card := "", ""
 	var line map[string]any // for the page
 	switch event.Type {
 	case "file_changed":
@@ -336,7 +339,9 @@ func (l *Link) Event(event Event) {
 			note = event.Path + " was deleted on the host"
 		}
 	case "proposal":
-		note = fmt.Sprintf("your proposal %s for %s is %s", event.Proposal, event.Path, event.State)
+		card = l.proposed[event.Proposal] // none known (this Drawa joined again since): every card is told
+		delete(l.proposed, event.Proposal)
+		note = fmt.Sprintf("proposal %s for %s is %s", event.Proposal, event.Path, event.State)
 		if event.Reason != "" {
 			note += " (" + event.Reason + ")"
 		}
@@ -367,7 +372,8 @@ func (l *Link) Event(event Event) {
 		line = map[string]any{"type": "kicked", "reason": cleanItem(event.Reason)}
 	}
 	if note != "" {
-		l.notices = append(l.notices, cleanItem(note))
+		l.noticed++
+		l.notices = append(l.notices, notice{l.noticed, card, event.Proposal, cleanItem(note)})
 		if len(l.notices) > maxNotices {
 			l.notices = l.notices[len(l.notices)-maxNotices:]
 		}
@@ -419,6 +425,9 @@ func shortHash(hash string) string {
 // MarkCard makes a card one of this link's: its agent gets the host's tools (live.New asks IsCard).
 func (l *Link) MarkCard(cid string) {
 	l.mu.Lock()
+	if !l.cards[cid] {
+		l.heard[cid] = l.noticed // it has read nothing yet that older news could be about
+	}
 	l.cards[cid] = true
 	l.mu.Unlock()
 }
@@ -430,11 +439,36 @@ func (l *Link) IsCard(cid string) bool {
 }
 
 // Call runs one host tool for this guest's agent and returns its text (and whether it's a tool error), with what
-// changed on the host since the last call put in front: the agent only hears of changes through its tool results.
-func (l *Link) Call(ctx context.Context, tool string, args map[string]any) (string, bool) {
+// changed on the host since card's last call put in front: the agent only hears of changes through its tool results.
+func (l *Link) Call(ctx context.Context, card, tool string, args map[string]any) (string, bool) {
 	text, failed := l.CallRaw(ctx, tool, args)
-	return l.withNotices(text), failed
+	if ctx.Err() != nil {
+		return text, failed // nobody reads this answer: the news waits for the next one
+	}
+	if m := proposalRe.FindStringSubmatch(text); m != nil && tool == "propose_edit" {
+		l.mu.Lock()
+		if _, decided := l.decided[m[1]]; !decided {
+			l.proposed[m[1]] = card
+		}
+		for i := range l.notices { // decided before this answer came
+			if l.notices[i].proposal == m[1] {
+				l.notices[i].card = card
+			}
+		}
+		l.mu.Unlock()
+	}
+	return l.withNotices(card, text), failed
 }
+
+// notice is one piece of news from the host, for one card's agent ("": for all of them).
+type notice struct {
+	n        int
+	card     string
+	proposal string // the edit it's about ("": none)
+	text     string
+}
+
+var proposalRe = regexp.MustCompile(`\bproposal (p-[0-9a-f]+)\b`)
 
 // CallRaw is Call without the agent's notices: the page's own calls (shared windows) mustn't swallow what the agent
 // is owed.
@@ -468,10 +502,15 @@ func (l *Link) CallRaw(ctx context.Context, tool string, args map[string]any) (s
 	return out.String(), failed
 }
 
-func (l *Link) withNotices(text string) string {
+func (l *Link) withNotices(card, text string) string {
+	var notices []string
 	l.mu.Lock()
-	notices := l.notices
-	l.notices = nil
+	for _, one := range l.notices {
+		if one.n > l.heard[card] && (one.card == "" || one.card == card) {
+			notices = append(notices, one.text)
+		}
+	}
+	l.heard[card] = l.noticed
 	l.mu.Unlock()
 	if len(notices) == 0 {
 		return text
@@ -513,8 +552,11 @@ func waitFor(tool string) time.Duration {
 	if tool == "shared" {
 		return sharedWait
 	}
-	if tool == "propose_edit" || tool == "run_named_command" {
-		return max(proposeWait, time.Duration(maxTimeout)*time.Second+30*time.Second)
+	if tool == "propose_edit" {
+		return proposeWait
+	}
+	if tool == "run_named_command" {
+		return time.Duration(maxTimeout)*time.Second + 30*time.Second
 	}
 	return relayWait
 }
@@ -539,6 +581,9 @@ func (l *Link) relay(ctx context.Context, tool string, args map[string]any) ([]C
 	case chunks, ok := <-answer:
 		if !ok {
 			return nil, errors.New("the link to the host closed")
+		}
+		if len(chunks) == 0 || !chunks[len(chunks)-1].Done {
+			return nil, errors.New("the host's answer was cut off")
 		}
 		return chunks, nil
 	case <-timer.C:
