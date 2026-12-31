@@ -303,7 +303,7 @@ func (h *Host) heldLocked(guest *Guest) []Event {
 	switch {
 	case h.active == guest.ID && !(h.offline && h.taken):
 		events = append(events, Event{Type: "takeover", Handoff: h.id, Offline: h.offline})
-	case h.returnTo == guest.ID && time.Now().Before(h.deadline):
+	case h.returnTo == guest.ID:
 		events = append(events, Event{Type: "release", Handoff: h.id, Reason: takingBack})
 	}
 	return events
@@ -646,7 +646,11 @@ func (h *Host) Call(ctx context.Context, token, tool string, args map[string]any
 		return
 	}
 	if !h.guard.Allow(bucket, perMinute) {
-		fail(ErrRateLimited)
+		if h.guard.sayRefusal(bucket) {
+			fail(ErrRateLimited)
+			return
+		}
+		emit(Chunk{Text: ErrRateLimited.Error(), Error: true, Done: true})
 		return
 	}
 	h.mu.Lock()

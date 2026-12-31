@@ -210,6 +210,16 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			host.SetOrder(body.Guests)
 			okay(nil)
 		}
+	case "edit": // one proposed edit with its diff, for the row that shows it
+		if !needHost() {
+			return
+		}
+		p, ok := host.Proposal(body.Proposal)
+		if !ok {
+			fail(404, errors.New("no such proposal"))
+			return
+		}
+		okay(map[string]any{"proposal": p})
 	case "decide":
 		if !needHost() {
 			return

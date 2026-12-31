@@ -59,7 +59,7 @@ export interface ShareEdit {
   guestName: string;
   path: string;
   baseHash: string;
-  diff: string;
+  diff: string; // empty in the state: the row that shows it asks for it
   state: EditState;
   reason?: string;
   checks?: EditCheck[];
@@ -142,6 +142,7 @@ export interface ChannelFrame {
   call?: string; // guest -> host: a call id; tool and args in `data` (JSON) across frames
   answer?: string; // host -> guest: the call it answers; chunks in `data` (NDJSON) across frames
   event?: unknown; // host -> guest: one host event
+  cancel?: string; // guest -> host: the call whose agent stopped waiting
   data?: string;
   last?: boolean;
 }

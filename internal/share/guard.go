@@ -303,6 +303,7 @@ func (g *Guard) Readable(role Role, rel string) bool {
 type bucket struct {
 	tokens float64
 	at     time.Time
+	said   time.Time // a refusal was last put in the audit log
 }
 
 // Allow takes one call from the guest's bucket: perMinute calls a minute, in bursts of up to perMinute.
@@ -327,6 +328,19 @@ func (g *Guard) Allow(guest string, perMinute int) bool {
 	return true
 }
 
+// sayRefusal: a call refused by the rate limit goes in the audit log, but once a minute: a guest can send them without
+// end, and the log is on the host's disk.
+func (g *Guard) sayRefusal(guest string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	b := g.buckets[guest]
+	if b == nil || g.now().Sub(b.said) < time.Minute {
+		return false
+	}
+	b.said = g.now()
+	return true
+}
+
 // Forget drops a guest's bucket (kicked, or left).
 func (g *Guard) Forget(guest string) {
 	g.mu.Lock()
@@ -347,7 +361,10 @@ type AuditEntry struct {
 	Result string         `json:"result"` // "ok", or the refusal or error
 }
 
-const auditArg = 200 // characters of each string argument kept (a diff's start says enough)
+const (
+	auditArg  = 200 // characters of each string argument kept (a diff's start says enough)
+	auditArgs = 20  // arguments kept: no tool has as many, but a guest can send any
+)
 
 // Record appends an entry. A log that can't be written is reported on stderr but doesn't stop the call: the
 // host would rather see the session keep going than lose a guest's work over a full disk.
@@ -357,6 +374,7 @@ func (g *Guard) Record(entry AuditEntry) {
 	}
 	entry.Time = g.now().UTC().Format(time.RFC3339Nano)
 	entry.Args = trimArgs(entry.Args)
+	entry.Tool, entry.Result = limitText(entry.Tool, auditArg), limitText(entry.Result, 5*auditArg)
 	line, err := json.Marshal(entry)
 	if err != nil {
 		return
@@ -381,6 +399,11 @@ func trimArgs(args map[string]any) map[string]any {
 	}
 	out := make(map[string]any, len(args))
 	for key, value := range args {
+		if len(out) == auditArgs {
+			out["…"] = strconv.Itoa(len(args)-auditArgs) + " more"
+			break
+		}
+		key = limitText(key, auditArg)
 		switch v := value.(type) {
 		case string:
 			if len(v) > auditArg {

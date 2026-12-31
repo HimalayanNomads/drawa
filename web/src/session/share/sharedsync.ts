@@ -86,6 +86,7 @@ const copies = new Map<string, Copy>();
 const offline = { [SharedSide.Host]: false, [SharedSide.Guest]: false };
 const busy = { [SharedSide.Host]: false, [SharedSide.Guest]: false };
 const timers: Partial<Record<SharedSide, number>> = {};
+const hashTimers: Partial<Record<SharedSide, number>> = {};
 const saveTimers = new Map<string, number>();
 
 export const copyOf = (id: string) => copies.get(id);
@@ -346,8 +347,21 @@ export async function removeShared(id: string) {
   saveTimers.delete(id);
   if (copy.side !== SharedSide.Host) return;
   void dropBlob(`shared:${id}`).catch(() => {});
-  if (copy.created && hosting()) await send(SharedSide.Host, [{ op: SharedOp.Remove, win: id }]).catch(() => {});
+  if (copy.created || copy.inflight) await revoke(id, copy.title);
 }
+
+/** Take a window from its guests on the host's server. It goes on until the server has done it: nothing on this page
+ *  shows the window any more, so nobody would see that guests still have it. */
+async function revoke(id: string, title: string) {
+  for (let tries = 0; hosting(); tries++) {
+    while (busy[SharedSide.Host]) await wait(BATCH_MS); // a create still on its way would put it back
+    const [reply] = await send(SharedSide.Host, [{ op: SharedOp.Remove, win: id }]).catch(() => []);
+    if (reply && (!reply.error || reply.error === 'no such window')) return;
+    if (!tries) toast(`Guests may still see “${title}”: taking it from them failed. Trying again.`);
+    await wait(RETRY_MS);
+  }
+}
+const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 
 /* ---------- a guest's windows ---------- */
 
@@ -610,7 +624,15 @@ async function prepareHashes(side: SharedSide) {
   for (const copy of copies.values()) {
     const settled = !copy.pending.length && !copy.inflight && !copy.needFetch && copy.latest <= copy.seq;
     if (copy.side !== side || copy.right !== SharedRight.Edit || !settled || copy.seq === 0) continue;
-    if (copy.hashedSeq === copy.seq || Date.now() - copy.hashedAt < HASH_MS) continue;
+    if (copy.hashedSeq === copy.seq) continue;
+    if (Date.now() - copy.hashedAt < HASH_MS) {
+      // the last change of a burst is checked too, once the second is over
+      hashTimers[side] ??= window.setTimeout(() => {
+        hashTimers[side] = undefined;
+        schedule(side, 0);
+      }, HASH_MS);
+      continue;
+    }
     const n = copy.seq;
     copy.hash = { n, hash: await contentHash(copy.doc.toJSON()) };
     copy.hashedSeq = n;

@@ -112,7 +112,11 @@ func (h *Host) fileChanged(rel string) {
 		}
 		f.Close()
 	}
-	cfg := h.guard.config()
+	// a denied file's name and hash stay on the host, under either name. (Asked before the lock: it may walk the project)
+	cfg, may := h.guard.config(), map[string]bool{}
+	for name, role := range cfg.Roles {
+		may[name] = h.guard.allowed(cfg, role, rel, false) == nil && h.guard.allowed(cfg, role, realRel, false) == nil
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	// an approved edit announces itself at once, and the next scan sees the same write again
@@ -124,9 +128,7 @@ func (h *Host) fileChanged(rel string) {
 	}
 	h.announced[rel] = hash
 	for _, guest := range h.guests {
-		role, ok := cfg.role(guest.Role)
-		// a denied file's name and hash stay on the host, under either name
-		if ok && h.guard.allowed(cfg, role, rel, false) == nil && h.guard.allowed(cfg, role, realRel, false) == nil {
+		if may[guest.Role] {
 			h.pushLocked(guest, Event{Type: "file_changed", Path: rel, Hash: hash})
 		}
 	}

@@ -25,6 +25,7 @@ type BusMessage =
   | { kind: 'deliver'; guest: string; event: unknown }
   | { kind: 'relay'; id: string; tool: string; args: unknown }
   | { kind: 'relayed'; id: string }
+  | { kind: 'cancel'; id: string }
   | { kind: 'who'; ask: string }
   | { kind: 'holding'; ask: string; guests: string[]; guest: boolean };
 const bus = typeof BroadcastChannel === 'function' ? new BroadcastChannel('drawa:share') : undefined;
@@ -60,6 +61,9 @@ if (bus)
           busSend({ kind: 'relayed', id: data.id });
           void relayToHost(data.id, data.tool, data.args);
         }
+        break;
+      case 'cancel':
+        if (guestPeerOpen()) cancelRelay(data.id);
         break;
       case 'who':
         busSend({
@@ -134,6 +138,7 @@ interface HostPeer {
   channel: RTCDataChannel;
   token: string;
   ready: boolean; // the guest's hello checked out
+  calls: Map<string, AbortController>; // running or waiting for a slot: stopped when the guest stops them, or goes
 }
 const hostPeers = new Map<string, HostPeer>(); // by guest id
 
@@ -145,10 +150,10 @@ export interface PeerEvents {
 
 /** Make the offer for a new invite. */
 export async function offerFor(guest: string, token: string, events: PeerEvents) {
-  hostPeers.get(guest)?.pc.close();
+  dropPeer(guest);
   const pc = new RTCPeerConnection({ iceServers: ICE });
   const channel = pc.createDataChannel('drawa', { ordered: true });
-  const peer: HostPeer = { pc, channel, token, ready: false };
+  const peer: HostPeer = { pc, channel, token, ready: false, calls: new Map() };
   hostPeers.set(guest, peer);
   const take = assembler();
   channel.onmessage = async event => {
@@ -176,19 +181,25 @@ export async function offerFor(guest: string, token: string, events: PeerEvents)
       events.ready();
       return;
     }
+    if (frame.cancel) return peer.calls.get(frame.cancel)?.abort();
     if (frame.call && peer.ready) {
       const id = frame.call;
       const whole = take(id, frame);
       // shared windows' batches are short (bounded on the server) and must not wait behind a long named command
-      if (whole !== null)
-        void (toolOf(whole) === 'shared'
+      if (whole === null) return;
+      peer.calls.set(id, new AbortController());
+      void (
+        toolOf(whole) === 'shared'
           ? relayCall(peer, id, whole)
-          : relaySlot(toolOf(whole))(() => relayCall(peer, id, whole)));
+          : relaySlot(toolOf(whole))(() => relayCall(peer, id, whole))
+      ).finally(() => peer.calls.delete(id));
     }
   };
+  channel.onclose = () => stopCalls(peer);
   pc.onconnectionstatechange = () => {
     if ((pc.connectionState === 'failed' || pc.connectionState === 'closed') && peer.ready) {
       peer.ready = false;
+      stopCalls(peer);
       events.gone();
     }
   };
@@ -214,8 +225,14 @@ const toolOf = (whole: string): string | undefined => {
 
 const relaySlot = relaySlots(MAX_RELAYS);
 
+const stopCalls = (peer: HostPeer) => {
+  for (const call of peer.calls.values()) call.abort();
+};
+
 /** Run a guest's call through the server's guard, streaming its chunks back down the channel as they come. */
 async function relayCall(peer: HostPeer, id: string, whole: string) {
+  const stop = peer.calls.get(id)?.signal;
+  if (stop?.aborted) return;
   let request: { tool?: string; args?: unknown };
   try {
     request = JSON.parse(whole);
@@ -227,6 +244,7 @@ async function relayCall(peer: HostPeer, id: string, whole: string) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ op: 'call', token: peer.token, tool: request.tool, args: request.args }),
+      signal: stop,
     });
     if (!response.ok || !response.body) throw new Error(`the host’s server answered ${response.status}`);
     const reader = response.body.getReader();
@@ -240,6 +258,7 @@ async function relayCall(peer: HostPeer, id: string, whole: string) {
     }
     sendFrame(peer.channel, { answer: id, data: '', last: true });
   } catch (error) {
+    if (stop?.aborted) return;
     const text = `The host couldn’t run that call: ${(error as Error).message}`;
     sendLong(peer.channel, { answer: id }, `${JSON.stringify({ text, error: true, done: true })}\n`);
   }
@@ -273,14 +292,20 @@ function dropWhenSent(guest: string) {
   hostPeers.delete(guest);
   const until = Date.now() + 2_000;
   const check = () => {
-    if (peer.channel.bufferedAmount === 0 || Date.now() > until) peer.pc.close();
+    if (peer.channel.bufferedAmount === 0 || Date.now() > until) closePeer(peer);
     else setTimeout(check, 50);
   };
   setTimeout(check, 50);
 }
 
+function closePeer(peer: HostPeer) {
+  stopCalls(peer);
+  peer.pc.close();
+}
+
 export function dropPeer(guest: string) {
-  hostPeers.get(guest)?.pc.close();
+  const peer = hostPeers.get(guest);
+  if (peer) closePeer(peer);
   hostPeers.delete(guest);
 }
 
@@ -379,6 +404,12 @@ export async function relayToHost(id: string, tool: string, args: unknown) {
   if (taken.length) return;
   const text = 'The connection to the host is down: reconnect in the Multiplayer panel.';
   void answered(id, `${JSON.stringify({ text, error: true, done: true })}\n`);
+}
+
+/** The agent stopped waiting for a call: the host stops running it. */
+export function cancelRelay(id: string) {
+  if (!guestPeerOpen()) return busSend({ kind: 'cancel', id });
+  if (relayed.has(id)) sendFrame(guestPeer!.channel!, { cancel: id });
 }
 
 export const guestPeerOpen = () => guestPeer?.channel?.readyState === 'open';

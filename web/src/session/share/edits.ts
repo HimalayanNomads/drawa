@@ -35,6 +35,7 @@ const stateWords = (edit: ShareEdit) =>
  *  (newest first) folded underneath. */
 export function editsList(edits: ShareEdit[]) {
   const list = make('div', 'share-edits');
+  for (const id of diffs.keys()) if (!edits.some(edit => edit.id === id)) diffs.delete(id);
   if (!edits.length) {
     list.append(make('p', 'share-empty', 'No proposed edits yet.'));
     return list;
@@ -51,7 +52,7 @@ function editRow(edit: ShareEdit) {
   row.open = edit.state === EditState.Pending;
   const summary = make('summary');
   summary.append(
-    make('b', '', edit.leadsTo ? `${edit.path} → ${edit.leadsTo}` : edit.path),
+    make('b', '', visible(edit.leadsTo ? `${edit.path} → ${edit.leadsTo}` : edit.path)),
     make('span', 'share-meta', `${edit.guestName} · ${stateWords(edit)} · ${ago(edit.created)}`),
   );
   row.append(summary);
@@ -75,7 +76,21 @@ function editRow(edit: ShareEdit) {
     if (check.output) result.append(make('pre', 'share-output', check.output));
     row.append(result);
   }
-  row.append(unified(edit.diff));
+  const diff = make('div');
+  const show = () => {
+    const text = diffs.get(edit.id);
+    if (text !== undefined) return diff.replaceChildren(unified(visible(text)));
+    diff.replaceChildren(make('p', 'share-hint', 'Loading the diff…'));
+    post('share', { op: 'edit', proposal: edit.id })
+      .then(answer => {
+        diffs.set(edit.id, answer.proposal.diff);
+        show();
+      })
+      .catch(error => diff.replaceChildren(make('p', 'share-error', `Couldn’t load it: ${(error as Error).message}`)));
+  };
+  if (row.open) show();
+  else row.addEventListener('toggle', show, { once: true });
+  row.append(diff);
   if (edit.state === EditState.Pending) {
     const actions = make('div', 'row share-actions');
     actions.append(
@@ -86,6 +101,15 @@ function editRow(edit: ShareEdit) {
   }
   return row;
 }
+
+const diffs = new Map<string, string>(); // by edit: it never changes, and the list is drawn again on every change
+
+/** Direction controls written out: with them a line can show as something else than what it says. */
+const visible = (text: string) =>
+  text.replace(
+    /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+    char => `⟨U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}⟩`,
+  );
 
 const MOVED_MS = 700;
 let deciding = false;

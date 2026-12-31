@@ -258,6 +258,12 @@ func TestOfflineWorkGoesBackAgain(t *testing.T) {
 	if sent, _, _, err := link.ReturnOffline(context.Background(), OfflineWorks()[0]); err != nil || len(sent) != 0 {
 		t.Fatalf("nothing new to send: %v %v", sent, err)
 	}
+	// a change to text that JSON can't carry is named, not sent garbled
+	os.WriteFile(filepath.Join(work.Dir, "win.txt"), []byte("a\r\nB\xe9\r\n"), 0o644)
+	if sent, _, byHand, err := link.ReturnOffline(context.Background(), OfflineWorks()[0]); err != nil || len(sent) != 0 || len(byHand) != 1 {
+		t.Fatalf("a Latin-1 change: sent %v, by hand %v, %v", sent, byHand, err)
+	}
+	os.WriteFile(filepath.Join(work.Dir, "win.txt"), []byte("a\r\nB2\r\n"), 0o644)
 	// the host made a folder of a file sent earlier: the rest of the work still goes
 	os.Remove(filepath.Join(root, "win.txt"))
 	os.Mkdir(filepath.Join(root, "win.txt"), 0o755)

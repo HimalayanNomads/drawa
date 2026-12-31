@@ -89,6 +89,9 @@ func fromTailnet(remote string) bool {
 	return ip.IsLoopback() || tailnet.Contains(ip)
 }
 
+// maxCall fits the biggest call, a 1 MB diff or conversation, with every character escaped to six.
+const maxCall = 8 << 20
+
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -135,7 +138,7 @@ func (h *Host) tailnetHandler(addr string) http.Handler {
 				Tool string         `json:"tool"`
 				Args map[string]any `json:"args"`
 			}
-			if json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&body) != nil {
+			if json.NewDecoder(io.LimitReader(r.Body, maxCall)).Decode(&body) != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad call"})
 				return
 			}

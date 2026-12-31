@@ -34,7 +34,6 @@ const (
 	maxBriefBytes      = 16 << 10
 	maxTranscriptBytes = 1 << 20
 	transcriptPage     = 24 << 10
-	releaseGrace       = 3 * time.Minute
 
 	maxSnapshotFile  = 8 << 20   // bigger files are left out of a snapshot and listed in its manifest
 	maxSnapshotBytes = 128 << 20 // uncompressed: past this the offline handoff is refused
@@ -58,7 +57,6 @@ type handoffState struct {
 	snapshotTar []byte // offline: the tar.gz, built at handoff
 	taken       bool   // offline: the guest has unpacked it, so the host may go
 	returnTo    string // the guest allowed to send one reply after release
-	deadline    time.Time
 }
 
 // returnedState is the last conversation a guest gave back, until the host has dealt with it: the page may be reloading
@@ -169,7 +167,7 @@ func init() {
 		h := c.host
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.returnTo != c.guest.ID || h.id != str(args, "id") || time.Now().After(h.deadline) {
+		if h.returnTo != c.guest.ID || h.id != str(args, "id") {
 			return errors.New("this handback is no longer accepting context")
 		}
 		h.returnTo = ""
@@ -354,7 +352,7 @@ func (h *Host) Handback() error {
 	if guest == nil {
 		return errors.New("no guest holds the work")
 	}
-	h.returnTo, h.deadline = h.active, time.Now().Add(releaseGrace)
+	h.returnTo = h.active // until they answer, or the work goes to someone else
 	h.active, h.brief, h.transcript, h.snapshotTar = "", "", "", nil
 	h.pushLocked(guest, Event{Type: "release", Handoff: h.id, Reason: takingBack})
 	h.changed()

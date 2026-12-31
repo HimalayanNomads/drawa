@@ -254,6 +254,11 @@ function draw(el: HTMLElement) {
     else
       for (const { name, value } of [...el.attributes])
         if (name === 'srcset' || /url\s*\((?!\s*["']?#)/i.test(value)) el.removeAttribute(name); // these load too
+  // a diagram can load pictures too (Mermaid's image nodes, url() in its styles, written plainly or with escapes), past the
+  // check above: such a block stays code
+  for (const code of parsed.content.querySelectorAll('code.language-mermaid'))
+    if (/@\s*\{|@import|url\s*\(|image-set\s*\(|<\s*(img|image)|themeCSS|\\[\da-fulrx]/i.test(code.textContent ?? ''))
+      code.className = '';
   out.replaceChildren(parsed.content);
   enhance(out);
 }

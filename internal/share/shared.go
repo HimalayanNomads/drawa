@@ -144,13 +144,17 @@ func (h *Host) SharedFrames(who string, frames []map[string]any) []map[string]an
 	}
 	replies := make([]map[string]any, 0, len(frames))
 	room := sharedFetchBytes // for the updates in the whole answer: past maxAnswer, the guest's end cuts it
+	refused := false         // one refusal a batch in the audit log: a guest can send thousands a minute
 	for _, f := range frames {
-		replies = append(replies, h.sharedFrame(who, f, &room))
+		reply := h.sharedFrame(who, f, &room, !refused)
+		_, failed := reply["error"]
+		refused = refused || failed
+		replies = append(replies, reply)
 	}
 	return replies
 }
 
-func (h *Host) sharedFrame(who string, f map[string]any, room *int) map[string]any {
+func (h *Host) sharedFrame(who string, f map[string]any, room *int, say bool) map[string]any {
 	op, id := str(f, "op"), str(f, "win")
 	reply := map[string]any{"op": op, "win": id}
 	var audits []AuditEntry
@@ -159,7 +163,9 @@ func (h *Host) sharedFrame(who string, f map[string]any, room *int) map[string]a
 	}
 	fail := func(msg string) map[string]any {
 		reply["error"] = msg
-		note(msg)
+		if say {
+			note(msg)
+		}
 		return reply
 	}
 	h.mu.Lock()

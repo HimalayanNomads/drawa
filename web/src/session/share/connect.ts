@@ -6,6 +6,7 @@ import { decodeCode } from './codes';
 import {
   acceptReply,
   answerInvite,
+  cancelRelay,
   closeGuestPeer,
   deliver,
   dropAllPeers,
@@ -154,6 +155,7 @@ export async function kick(guest: string) {
 }
 
 // the guest's server asks this page to carry its agents' calls over the data channel (tailnet ones go direct)
+onFeed('relay-cancel', line => cancelRelay(String(line.id)));
 onFeed('relay', line => relayToHost(String(line.id), String(line.tool), line.args ?? {}));
 // the host's server asks this page to pass an event on to a WebRTC guest
 onFeed('deliver', line => deliver(String(line.guest), line.event));

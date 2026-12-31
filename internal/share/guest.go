@@ -541,8 +541,10 @@ func (l *Link) relay(ctx context.Context, tool string, args map[string]any) ([]C
 		}
 		return chunks, nil
 	case <-timer.C:
+		l.feed.Push(map[string]any{"type": "relay-cancel", "id": id})
 		return nil, errors.New("the host didn't answer (its Drawa tab may be closed, or the connection dropped)")
-	case <-ctx.Done():
+	case <-ctx.Done(): // the agent was stopped: so is what it started there
+		l.feed.Push(map[string]any{"type": "relay-cancel", "id": id})
 		return nil, ctx.Err()
 	}
 }

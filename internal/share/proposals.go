@@ -111,6 +111,17 @@ func (p *Proposal) public() Proposal {
 	return out
 }
 
+// Proposal is one edit whole, with the diff State leaves out.
+func (h *Host) Proposal(id string) (Proposal, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p := h.proposals[id]
+	if p == nil {
+		return Proposal{}, false
+	}
+	return p.public(), true
+}
+
 // decide moves a proposal to a final state. Callers hold h.mu.
 func (p *Proposal) decide(state, reason string) {
 	if p.State != StatePending && p.State != StateChecking {
@@ -368,9 +379,10 @@ func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 	if (exists && HashBytes(current) != p.BaseHash) || (!exists && p.BaseHash != "") {
 		return h.finish(p, StateBounced, "the file changed on the host since the guest read it", nil), nil
 	}
+	steers := h.guard.steers(rel, realRel) // (may walk the project: not under the lock)
 	h.mu.Lock()
 	if by != ByHost { // a mode approving for the host: checked again now, against the file as it is
-		why := h.heldBack(p, rel, realRel)
+		why := heldBack(p, steers)
 		if why == "" && (p.mode != modeFor(by) || guest.Approval != p.mode || h.guests[p.Guest] != guest) {
 			why = "the guest's approval mode changed since it proposed this"
 		}

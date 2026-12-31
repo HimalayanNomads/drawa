@@ -22,7 +22,9 @@ func (h *Host) State() map[string]any {
 	}
 	proposals := []Proposal{}
 	for _, p := range h.proposals {
-		proposals = append(proposals, p.public())
+		one := p.public()
+		one.Diff = "" // the page asks for the ones it shows (Proposal): this is read again on every change
+		proposals = append(proposals, one)
 	}
 	slices.SortFunc(proposals, func(a, b Proposal) int { return cmp.Compare(b.n, a.n) }) // newest first; many can share a second
 	commands := []string{}

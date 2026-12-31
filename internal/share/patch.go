@@ -21,6 +21,8 @@ type hunk struct {
 	oldNoEOL, newNoEOL bool // a "\ No newline at end of file" after its old / new side's last line
 }
 
+var errBadLine = errors.New("a line inside a hunk doesn't start with ' ', '-' or '+': redo the diff (a context line needs its leading space)")
+
 const maxFuzz = 200 // lines a hunk may have drifted from where its header says
 
 // ApplyPatch applies a unified diff for one file to original and returns the new text. Context must match the file
@@ -158,8 +160,8 @@ func matchesAt(lines []string, old []hunkLine, at int, loose bool) bool {
 func parseHunks(diff string) ([]hunk, error) {
 	var hunks []hunk
 	var current *hunk
-	oldLeft, newLeft := 0, 0 // lines the current hunk's header says are still to come
-	headers := 0
+	oldLeft, newLeft := 0, 0     // lines the current hunk's header says are still to come
+	headers, stopped := 0, false // stopped: at text after the diff
 	for _, line := range strings.Split(strings.TrimRight(diff, "\n"), "\n") {
 		inCount := current != nil && (oldLeft > 0 || newLeft > 0)
 		if m := hunkRe.FindStringSubmatch(line); m != nil { // even when the last header promised more lines: a hunk's own never start with @@
@@ -172,7 +174,7 @@ func parseHunks(diff string) ([]hunk, error) {
 				newLeft, _ = strconv.Atoi(m[4])
 			}
 			hunks = append(hunks, hunk{oldStart: start, oldCount: oldLeft})
-			current = &hunks[len(hunks)-1]
+			current, stopped = &hunks[len(hunks)-1], false
 			continue
 		}
 		if !inCount && (strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "diff ")) {
@@ -182,8 +184,12 @@ func parseHunks(diff string) ([]hunk, error) {
 					return nil, errors.New("the diff changes more than one file: propose one file at a time")
 				}
 			}
-			current = nil
+			current, stopped = nil, false
 			continue
+		}
+		// more changes after it: that text was a line of the hunk, and leaving the rest out would write half of the edit
+		if stopped && line != "" && (line[0] == '+' || line[0] == '-') {
+			return nil, errBadLine
 		}
 		if current == nil {
 			continue // the rest of a header: +++, index, new file mode
@@ -204,7 +210,7 @@ func parseHunks(diff string) ([]hunk, error) {
 		case line == "" || line == "\r": // a blank context line whose leading space an editor stripped
 			line = " " + line
 		case line[0] != ' ' && line[0] != '-' && line[0] != '+':
-			current = nil // trailing text after the diff
+			current, stopped = nil, true
 			continue
 		}
 		current.lines = append(current.lines, hunkLine{line[0], line[1:]})

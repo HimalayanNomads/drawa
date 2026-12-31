@@ -89,7 +89,7 @@ func (h *Host) readyLocked(p *Proposal) {
 	if p.mode == ApproveAsk || guest == nil || guest.Approval != p.mode {
 		return // Ask, or the guest's mode changed since it proposed this: the host decides
 	}
-	if why := h.heldBack(p, p.Path, p.real); why != "" {
+	if why := heldBack(p, p.Steers); why != "" {
 		p.Review, p.ReviewNote = ReviewFlagged, why
 		return
 	}
@@ -111,16 +111,22 @@ func (h *Host) readyLocked(p *Proposal) {
 }
 
 // heldBack is why an edit waits for the host whatever the guest's mode ("": it needn't): it changes a file that
-// steers agents, CI or the build (by its own name or where it leads), or one of its checks failed.
-func (h *Host) heldBack(p *Proposal, rel, realRel string) string {
-	if h.guard.steers(rel, realRel) {
+// steers agents, CI or the build (Guard.steers), its text may not read as it runs, or one of its checks failed.
+func heldBack(p *Proposal, steers bool) string {
+	if steers {
 		return "it steers agents, CI or the build, so you decide it yourself"
+	}
+	if strings.ContainsAny(p.Path+p.Diff, turns) {
+		return "it has invisible characters that change the order text is shown in"
 	}
 	if failed := failedCheck(p); failed != "" {
 		return "the check " + failed + " failed"
 	}
 	return ""
 }
+
+// turns are Unicode's direction controls: with them a line can show as something else than what it says.
+const turns = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 
 // modeFor is the approval mode that lets by approve on the host's behalf ("" for the host itself).
 func modeFor(by string) string {
