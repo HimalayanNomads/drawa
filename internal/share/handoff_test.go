@@ -134,14 +134,14 @@ func relayed(t *testing.T, h *Host, name string) (Guest, *Link) {
 				if relay.Type != "relay" {
 					continue
 				}
-				go func() {
+				h.spawn(func() {
 					var chunks []Chunk
 					h.Call(ctx, token, relay.Tool, relay.Args, func(c Chunk) error {
 						chunks = append(chunks, c)
 						return nil
 					})
 					link.Answer(relay.ID, chunks)
-				}()
+				})
 			}
 			time.Sleep(5 * time.Millisecond)
 		}

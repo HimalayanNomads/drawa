@@ -448,6 +448,14 @@ func SandboxProfile(spec RunSpec, home, tmp string) string {
 		name = strings.TrimSuffix(name, "/")
 		fmt.Fprintf(&b, " (regex #\"^%s/(.*/)?%s(/.*)?$\")", regexp.QuoteMeta(spec.Source), regexp.QuoteMeta(name))
 	}
+	for _, rel := range spec.Protect { // where a protected link leads, too: its name isn't one of those
+		full := filepath.Join(spec.Source, filepath.FromSlash(strings.TrimSuffix(rel, "/")))
+		if strings.HasSuffix(rel, "/") {
+			fmt.Fprintf(&b, " (subpath %s)", quote(full))
+		} else {
+			fmt.Fprintf(&b, " (literal %s)", quote(full))
+		}
+	}
 	b.WriteString(")\n")
 	return b.String()
 }

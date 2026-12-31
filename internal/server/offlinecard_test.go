@@ -107,3 +107,37 @@ func TestOtherDevicesDontSeeTheShareState(t *testing.T) {
 		}
 	}
 }
+
+// A ! command runs where the card's agent works, never in this project when that is elsewhere.
+func TestShellRunsWhereTheCardWorks(t *testing.T) {
+	const cid = "99999999-9999-4999-8999-99999999999b"
+	project, copied := t.TempDir(), t.TempDir()
+	root, dir, shared := config.Root, live.CardDir, live.ShareCard
+	config.Root = project
+	t.Cleanup(func() { config.Root, live.CardDir, live.ShareCard = root, dir, shared })
+	srv := httptest.NewServer(Handler())
+	defer srv.Close()
+	at, guest := "", false
+	live.CardDir = func(string) string { return at }
+	live.ShareCard = func(string) bool { return guest }
+	shell := func(more string) (int, string) {
+		return call(t, srv, "POST", "/api/shell", `{"cmd":"pwd -P","cid":"`+cid+`"`+more+`}`)
+	}
+	if status, body := shell(""); status != 200 || !strings.Contains(body, project) {
+		t.Errorf("an ordinary card: %d %s", status, body)
+	}
+	if status, body := shell(`,"shared":true`); status != http.StatusConflict {
+		t.Errorf("a shared card: %d %s", status, body)
+	}
+	if status, body := shell(`,"offline":true`); status != http.StatusConflict {
+		t.Errorf("an offline card with no copy: %d %s", status, body)
+	}
+	at = copied
+	if status, body := shell(`,"offline":true`); status != 200 || !strings.Contains(body, copied) {
+		t.Errorf("an offline card: %d %s", status, body)
+	}
+	at, guest = "", true
+	if status, body := shell(""); status != http.StatusConflict {
+		t.Errorf("a guest card whose page didn't say so: %d %s", status, body)
+	}
+}

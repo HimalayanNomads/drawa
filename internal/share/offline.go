@@ -62,6 +62,13 @@ func (l *Link) TakeOffline(ctx context.Context, id, card string) (*OfflineWork, 
 	if !handoffIDRe.MatchString(id) {
 		return nil, errors.New("bad handoff id")
 	}
+	taken := func() { l.CallRaw(ctx, "handoff_taken", map[string]any{"id": id}) } // unheard, the host offers it again
+	for _, work := range OfflineWorks() {
+		if work.ID == id && work.Host == l.Host {
+			taken()
+			return nil, errors.New("this copy is already on this machine: open it from Multiplayer")
+		}
+	}
 	var archive bytes.Buffer
 	for part, parts := 1, 1; part <= parts; part++ {
 		answer, failed := l.CallRaw(ctx, "handoff_snapshot", map[string]any{"id": id, "part": part})
@@ -78,7 +85,11 @@ func (l *Link) TakeOffline(ctx context.Context, id, card string) (*OfflineWork, 
 		parts = total
 		archive.Write(data)
 	}
-	return unpackOffline(archive.Bytes(), id, card, l.Host)
+	work, err := unpackOffline(archive.Bytes(), id, card, l.Host)
+	if err == nil {
+		taken()
+	}
+	return work, err
 }
 
 func unpackOffline(archive []byte, id, card, host string) (*OfflineWork, error) {
@@ -277,7 +288,8 @@ type OfflineChange struct {
 	Path     string `json:"path"`
 	BaseHash string `json:"baseHash"` // "" for a new file
 	Diff     string `json:"diff"`
-	ByHand   bool   `json:"byHand,omitempty"`  // nor carry this change (a binary or empty file, a mode): listed too
+	ByHand   bool   `json:"byHand,omitempty"`  // nor carry this change (a binary or empty file, a link, a mode): listed too
+	ExecBit  bool   `json:"execBit,omitempty"` // goes as a proposal, which leaves out that it can (or can't) be run now
 	Deleted  bool   `json:"deleted,omitempty"` // proposals can't delete: listed for the host to do by hand
 }
 
@@ -296,18 +308,39 @@ func (work *OfflineWork) Changes() ([]OfflineChange, error) {
 	if _, err := gitEnv(work.Dir, env, "read-tree", work.Base); err != nil {
 		return nil, err
 	}
-	if _, err := gitEnv(work.Dir, env, "add", "-A"); err != nil {
+	others, err := gitEnv(work.Dir, env, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
 		return nil, err
 	}
-	out, err := gitEnv(work.Dir, env, "diff", "--cached", "--name-status", "-z", "--no-renames", work.Base)
+	var changes []OfflineChange
+	add := []string{"add", "-A", "--", "."}
+	for _, name := range strings.Split(others, "\x00") {
+		if strings.HasSuffix(name, "/") { // a repository cloned or made in the copy: git can't add its files
+			changes = append(changes, OfflineChange{Path: name, ByHand: true})
+			add = append(add, ":(exclude,literal)"+strings.TrimSuffix(name, "/"))
+		}
+	}
+	if _, err := gitEnv(work.Dir, env, add...); err != nil {
+		return nil, err
+	}
+	// ":<old mode> <new mode> <old id> <new id> <status>", then the path
+	out, err := gitEnv(work.Dir, env, "diff", "--cached", "--raw", "-z", "--no-renames", work.Base)
 	if err != nil {
 		return nil, err
 	}
 	fields := strings.Split(out, "\x00")
-	var changes []OfflineChange
 	for i := 0; i+1 < len(fields); i += 2 {
-		status, rel := fields[i], fields[i+1]
-		change := OfflineChange{Path: rel}
+		about, rel := strings.Fields(fields[i]), fields[i+1]
+		if len(about) != 5 {
+			return nil, errors.New("git's list of changes can't be read")
+		}
+		oldMode, newMode, status := strings.TrimPrefix(about[0], ":"), about[1], about[4]
+		const file, script = "100644", "100755"
+		if status != "D" && newMode != file && newMode != script { // a link, or a repository
+			changes = append(changes, OfflineChange{Path: rel, ByHand: true})
+			continue
+		}
+		change := OfflineChange{Path: rel, ExecBit: status != "D" && (oldMode == script) != (newMode == script)}
 		if status != "A" {
 			before, err := gitIn(work.Dir, "show", work.Base+":"+rel)
 			if err != nil {
@@ -385,7 +418,15 @@ func (l *Link) sinceSent(ctx context.Context, work *OfflineWork) ([]OfflineChang
 		paths = append(paths, rel)
 	}
 	sortStrings(paths)
+	now := map[string]OfflineChange{}
+	for _, change := range changes {
+		now[change.Path] = change
+	}
 	for _, rel := range paths {
+		if now[rel].ByHand { // a link or a repository by now
+			out = append(out, now[rel])
+			continue
+		}
 		hash, err := l.hostHash(ctx, rel)
 		if err != nil {
 			return nil, err
@@ -395,22 +436,20 @@ func (l *Link) sinceSent(ctx context.Context, work *OfflineWork) ([]OfflineChang
 			base, err = os.ReadFile(work.sentFile(hash))
 		}
 		if base == nil || err != nil { // not one of ours: rejected, still waiting, or the host changed it since
-			for _, change := range changes {
-				if change.Path == rel {
-					out = append(out, change)
-				}
+			if change, changed := now[rel]; changed {
+				out = append(out, change)
 			}
 			continue
 		}
-		now, err := os.ReadFile(filepath.Join(work.Dir, filepath.FromSlash(rel)))
+		data, err := os.ReadFile(filepath.Join(work.Dir, filepath.FromSlash(rel)))
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			out = append(out, OfflineChange{Path: rel, Deleted: true})
 		case err != nil:
 			return nil, err
-		case !bytes.Equal(now, base):
-			diff := resultDiff(rel, string(base), string(now), true)
-			out = append(out, OfflineChange{Path: rel, BaseHash: hash, Diff: diff, ByHand: diff == "" || binary(now)})
+		case !bytes.Equal(data, base):
+			diff := resultDiff(rel, string(base), string(data), true)
+			out = append(out, OfflineChange{Path: rel, BaseHash: hash, Diff: diff, ByHand: diff == "" || binary(data)})
 		}
 	}
 	return out, nil
@@ -525,6 +564,9 @@ func (l *Link) ReturnOffline(ctx context.Context, work *OfflineWork) (sent, dele
 		if change.ByHand {
 			byHand = append(byHand, change.Path)
 			continue
+		}
+		if change.ExecBit {
+			byHand = append(byHand, change.Path+" (its executable bit)")
 		}
 		sent = append(sent, change.Path)
 		key := work.ID + "/" + change.Path

@@ -124,6 +124,8 @@ export function composer(S: Session, body: HTMLElement) {
     if (p.startsWith('!')) {
       // shell mode: run it here, it goes to Claude with the next message
       if (!p.slice(1).trim()) return;
+      if (S.shared)
+        return toast('A ! command would run in your own project, not the host’s: ask the agent to run it there.');
       ta.value = '';
       ta.style.height = '';
       form.classList.remove('shell');

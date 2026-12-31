@@ -176,8 +176,17 @@ func (c *call) readFile(args map[string]any) error {
 	body := strings.Join(lines[min(offset-1, len(lines)):end], "")
 	more := ""
 	if len(body) > maxReadBytes {
-		body = limitText(body, maxReadBytes)
-		more = " (cut at 512KB: read on with offset)"
+		if cut := strings.LastIndexByte(body[:maxReadBytes], '\n') + 1; cut > 0 {
+			body = body[:cut]
+			end = offset - 1 + strings.Count(body, "\n")
+			more = fmt.Sprintf(" (cut at 512KB: more: offset=%d)", end+1)
+		} else { // one line that long: its start is all there is to give
+			body, end = limitText(body, maxReadBytes), offset
+			more = " (that line is cut at 512KB)"
+			if end < len(lines) {
+				more = fmt.Sprintf(" (that line is cut at 512KB; more: offset=%d)", end+1)
+			}
+		}
 	} else if end < len(lines) {
 		more = fmt.Sprintf(" (more: offset=%d)", end+1)
 	}

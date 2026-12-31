@@ -1,5 +1,6 @@
 import { api } from '../../lib/api';
 import { toast } from '../../lib/dom';
+import { ownsServer } from '../../lib/tabs';
 import type { FeedLine, ShareState } from '../../types/share';
 import { restream, streamWith } from '../card/live';
 
@@ -12,6 +13,18 @@ let gaps = 0; // in the stream's key, so a gap re-opens it although it still car
 let skipping = false; // a gap arrived: drop the stream's remaining lines until it re-opens at the fresh offset
 let loading: Promise<void> | undefined;
 let again = false; // asked for while a read was under way, whose answer may be from before the change
+
+// Only the tab that owns the stream reads the feed. It tells the others how far it got, so the one that takes over
+// goes on from there: lines read twice would run guests' calls and send events again.
+const readSoFar = typeof BroadcastChannel === 'function' ? new BroadcastChannel('drawa:share-feed') : undefined;
+if (readSoFar)
+  readSoFar.onmessage = ({ data }: MessageEvent<number>) => {
+    if (!ownsServer() && offset >= 0) offset = data;
+  };
+const moveTo = (line: number) => {
+  offset = line;
+  if (ownsServer() && line >= 0) readSoFar?.postMessage(line);
+};
 
 type FeedHandler = (line: FeedLine) => void;
 const handlers = new Map<string, FeedHandler[]>();
@@ -56,7 +69,7 @@ function readState() {
       shareState = state;
       const reading = state.host.sharing || !!state.guest;
       if (!reading) offset = -1;
-      else if (!wasReading) offset = state.feed; // only what happens from now on: older lines were for an earlier page
+      else if (!wasReading) moveTo(state.feed); // only what happens from now on: older lines were for an earlier page
       if (wasReading !== reading) restream();
       changeListeners.forEach(listener => listener());
     })
@@ -80,7 +93,7 @@ streamWith({
       void refreshShare();
       return;
     }
-    offset++;
+    moveTo(offset + 1);
     if (message.type === 'state' || message.type === 'guest') void refreshShare();
     handlers.get(message.type)?.forEach(handler => handler(message));
   },

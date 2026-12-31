@@ -248,6 +248,9 @@ function draw(el: HTMLElement) {
   parsed.innerHTML = md(text);
   for (const el of parsed.content.querySelectorAll('*:not(a)'))
     if (['src', 'poster', 'href', 'xlink:href'].some(name => fetchesHere(el.getAttribute(name)))) el.remove();
+    else
+      for (const { name, value } of [...el.attributes])
+        if (name === 'srcset' || /url\s*\((?!\s*["']?#)/i.test(value)) el.removeAttribute(name); // these load too
   out.replaceChildren(parsed.content);
   enhance(out);
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -454,7 +455,11 @@ func (h *Host) pushLocked(guest *Guest, event Event) {
 	event.Seq = guest.seq
 	guest.events = append(guest.events, event)
 	if len(guest.events) > maxEvents {
-		guest.events = guest.events[len(guest.events)-maxEvents:]
+		// typing and file changes go first: a guest who missed those reads again, but a handoff or a decision is told once
+		drop := max(0, slices.IndexFunc(guest.events, func(e Event) bool {
+			return e.Type == "sp" || e.Type == "su" || e.Type == "sh" || e.Type == "file_changed"
+		}))
+		guest.events = slices.Delete(guest.events, drop, drop+1)
 	}
 	select {
 	case guest.wake <- struct{}{}:
@@ -540,7 +545,7 @@ func (h *Host) Call(ctx context.Context, token, tool string, args map[string]any
 	if tool == "shared" {
 		bucket, perMinute, entry.Args = guest.ID+"/shared", sharedPerMinute, nil
 	}
-	if tool == "handoff_snapshot" { // hundreds of parts, one after the other: not the agent's allowance
+	if tool == "handoff_snapshot" || tool == "handoff_taken" { // hundreds of parts, one after the other: not the agent's allowance
 		bucket, perMinute = guest.ID+"/snapshot", 2*maxOfflineParts
 	}
 	if tool == "handback_context" || tool == "handoff_snapshot" {

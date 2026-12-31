@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,7 @@ const (
 
 // proposalState is the Host's open and recent edits.
 type proposalState struct {
+	proposed  int // how many there have been
 	proposals map[string]*Proposal
 	edits     sync.Mutex // one approval writes at a time
 	checkRuns chan struct{}
@@ -89,6 +91,7 @@ type Proposal struct {
 	Review     string        `json:"review,omitempty"`     // Auto: what the host's agent made of it
 	ReviewNote string        `json:"reviewNote,omitempty"` // its reason, or why it couldn't review
 
+	n       int             // counts up: the order they came in
 	content []byte          // the file as it will be written
 	done    chan struct{}   // closed once decided
 	real    string          // where Path leads once links are followed: what approving writes
@@ -188,6 +191,8 @@ func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
 	if c.guest.Transport == "webrtc" {
 		wait = relayedWait
 	}
+	h.proposed++
+	p.n = h.proposed
 	h.proposals[p.ID] = p
 	h.trimDecided()
 	if len(checks) == 0 {
@@ -439,11 +444,7 @@ func (h *Host) Pending() []Proposal {
 			out = append(out, p.public())
 		}
 	}
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && out[j].Created < out[j-1].Created; j-- {
-			out[j], out[j-1] = out[j-1], out[j]
-		}
-	}
+	slices.SortFunc(out, func(a, b Proposal) int { return cmp.Compare(a.n, b.n) })
 	return out
 }
 

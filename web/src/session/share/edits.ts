@@ -31,7 +31,8 @@ const REVIEW_WORDS: Record<ReviewState, string> = {
 const stateWords = (edit: ShareEdit) =>
   edit.state === EditState.Approved && edit.by ? BY_WORDS[edit.by] : STATE_WORDS[edit.state];
 
-/** The edits list: pending ones first and open, decided ones folded underneath. */
+/** The edits list: pending ones first and open, oldest at the top so a new one never moves the others; decided ones
+ *  (newest first) folded underneath. */
 export function editsList(edits: ShareEdit[]) {
   const list = make('div', 'share-edits');
   if (!edits.length) {
@@ -39,7 +40,8 @@ export function editsList(edits: ShareEdit[]) {
     return list;
   }
   const open = (edit: ShareEdit) => edit.state === EditState.Pending || edit.state === EditState.Checking;
-  for (const edit of [...edits.filter(open), ...edits.filter(edit => !open(edit))]) list.append(editRow(edit));
+  for (const edit of [...edits.filter(open).reverse(), ...edits.filter(edit => !open(edit))])
+    list.append(editRow(edit));
   return list;
 }
 
@@ -83,7 +85,13 @@ function editRow(edit: ShareEdit) {
   return row;
 }
 
+const MOVED_MS = 700;
+let deciding = false;
+
 async function decide(edit: ShareEdit, approve: boolean) {
+  // the next edit slides under the pointer once this one is decided: a double click must not decide that one too
+  if (deciding) return;
+  deciding = true;
   try {
     const answer = await post('share', { op: 'decide', proposal: edit.id, approve });
     const decided: ShareEdit = answer.proposal;
@@ -93,6 +101,9 @@ async function decide(edit: ShareEdit, approve: boolean) {
     toast(`Couldn’t decide on that edit: ${(error as Error).message}`);
   }
   await refreshShare();
+  setTimeout(() => {
+    deciding = false;
+  }, MOVED_MS);
 }
 
 /** How many edits wait for the host: the toolbar button shows it. */

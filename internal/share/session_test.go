@@ -273,9 +273,12 @@ func TestOfflineWorkGoesBackAgain(t *testing.T) {
 			t.Fatalf("part %d: %s", part, text)
 		}
 	}
-	lines, _ := h.feed.Since(0)
-	if h.Held(guest.ID) != nil || !strings.Contains(strings.Join(lines, ""), `"type":"snapshot-taken"`) {
-		t.Fatal("the host doesn't hear that the copy arrived")
+	told := func() bool {
+		lines, _ := h.feed.Since(0)
+		return strings.Contains(strings.Join(lines, ""), `"type":"snapshot-taken"`)
+	}
+	if told() || h.Held(guest.ID) == nil {
+		t.Fatal("the host may go before the copy is unpacked")
 	}
 	h.mu.Lock()
 	h.snapshotTar = h.snapshotTar[:len(h.snapshotTar)-20*snapshotPart]
@@ -283,6 +286,9 @@ func TestOfflineWorkGoesBackAgain(t *testing.T) {
 	work, err := link.TakeOffline(context.Background(), id, "6f2b8c1e-0000-4000-8000-0000000000b3")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !told() || h.Held(guest.ID) != nil {
+		t.Fatal("the host doesn't hear that the copy arrived")
 	}
 	for _, text := range []string{"a\r\nB\r\n", "a\r\nB2\r\n"} {
 		os.WriteFile(filepath.Join(work.Dir, "win.txt"), []byte(text), 0o644)
@@ -607,5 +613,220 @@ func TestReturnWaitsForTheRateLimit(t *testing.T) {
 		if _, err := link.hostHash(context.Background(), "a.txt"); err != nil {
 			t.Fatalf("call %d: %v", i, err)
 		}
+	}
+}
+
+// A second offer of a copy that's here already (the host never heard it arrived) settles it instead of failing for good.
+func TestCopyAlreadyHereIsConfirmed(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	guest, link := relayed(t, h, "Sam")
+	offlineDir(t)
+	id, _ := h.Handoff(guest.ID, HandoffDoc{Brief: "# Task", Offline: true})
+	if _, err := link.TakeOffline(context.Background(), id, "6f2b8c1e-0000-4000-8000-0000000000c1"); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.taken = false
+	h.mu.Unlock()
+	if _, err := link.TakeOffline(context.Background(), id, "6f2b8c1e-0000-4000-8000-0000000000c2"); err == nil || h.Held(guest.ID) != nil {
+		t.Fatalf("still on offer: %v", err)
+	}
+}
+
+// Declining reaches the host: the work isn't shown as the guest's any more. Declining an offer already gone is no error.
+func TestDeclineReachesTheHost(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	guest, link := relayed(t, h, "Sam")
+	old, _ := h.Handoff(guest.ID, HandoffDoc{Brief: "# Task"})
+	id, _ := h.Handoff(guest.ID, HandoffDoc{Brief: "# Task 2"})
+	if err := link.Decline(context.Background(), old); err != nil || h.State()["active"] != guest.ID {
+		t.Fatalf("declining a replaced offer: %v, active %v", err, h.State()["active"])
+	}
+	link.Event(Event{Type: "takeover", Handoff: id})
+	if err := link.Decline(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	lines, _ := h.feed.Since(0)
+	if h.State()["active"] != "" || link.State()["pending"] != nil && len(link.State()["pending"].(map[string]any)) > 0 || !strings.Contains(strings.Join(lines, ""), `"handoff-declined"`) {
+		t.Fatalf("host %v, guest %v", h.State()["active"], link.State()["pending"])
+	}
+}
+
+// Edits that came in the same second keep their places in the panel.
+func TestEditsKeepTheirOrder(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	_, token := invite(t, h, "Sam", "editor")
+	for i := range 10 {
+		propose(t, h, token, map[string]any{"path": fmt.Sprintf("n%d.txt", i), "diff": "@@ -0,0 +1 @@\n+x\n"})
+		waitPending(t, h, i+1)
+	}
+	h.mu.Lock()
+	for _, p := range h.proposals {
+		p.Created = 1
+	}
+	h.mu.Unlock()
+	for range 10 {
+		shown, open := "", ""
+		for _, p := range h.State()["proposals"].([]Proposal) {
+			shown += p.Path[1:2]
+		}
+		for _, p := range h.Pending() {
+			open += p.Path[1:2]
+		}
+		if shown != "9876543210" || open != "0123456789" {
+			t.Fatalf("shown %s, open %s", shown, open)
+		}
+	}
+}
+
+// Typing in a shared window doesn't push a handoff out of what an absent guest will be told.
+func TestTypingDoesntPushOutAHandoff(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	sam, _ := invite(t, h, "Sam", "editor")
+	h.mu.Lock()
+	guest := h.guests[sam.ID]
+	h.pushLocked(guest, Event{Type: "takeover", Handoff: "x"})
+	for range 2 * maxEvents {
+		h.pushLocked(guest, Event{Type: "su"})
+	}
+	kept, first := len(guest.events), guest.events[0].Type
+	h.mu.Unlock()
+	if kept != maxEvents || first != "takeover" {
+		t.Fatalf("%d kept, the first a %s", kept, first)
+	}
+}
+
+// Events the host's page sends twice count once: an old release would take back work handed over since.
+func TestEventsCountOnce(t *testing.T) {
+	link, _ := Join(JoinInfo{Token: strings.Repeat("a", 64)}, NewFeed(nil))
+	defer link.Leave()
+	release := Event{Seq: 1, Type: "release", Reason: "replaced"}
+	link.Event(release)
+	link.Event(Event{Seq: 2, Type: "takeover", Handoff: "x"})
+	link.Event(release)
+	if pending, _ := link.State()["pending"].(map[string]any); pending["id"] != "x" {
+		t.Fatalf("%v", link.State()["pending"])
+	}
+}
+
+func TestReadFileSaysWhereItStopped(t *testing.T) {
+	long := strings.Repeat("y", maxReadBytes+10) + "\nend\n"
+	h := newHost(t, gitProject(t, map[string]string{"big.txt": strings.Repeat(strings.Repeat("x", 599)+"\n", 3000), "long.txt": long}))
+	_, token := invite(t, h, "Sam", "editor")
+	got, offset := 0, 1
+	for offset <= 3000 {
+		text, _ := run(t, h, token, "read_file", map[string]any{"path": "big.txt", "offset": float64(offset)})
+		head, body, _ := strings.Cut(text, "---\n")
+		n := strings.Count(body, "\n")
+		if !strings.Contains(head, fmt.Sprintf("lines: %d-%d of 3000", offset, offset+n-1)) || n == 0 {
+			t.Fatalf("%d lines under %q", n, head)
+		}
+		got, offset = got+n, offset+n
+		if offset <= 3000 && !strings.Contains(head, fmt.Sprintf("offset=%d)", offset)) {
+			t.Fatalf("doesn't say where to go on: %q", head)
+		}
+	}
+	if got != 3000 {
+		t.Fatalf("%d lines", got)
+	}
+	if text, _ := run(t, h, token, "read_file", map[string]any{"path": "long.txt"}); !strings.Contains(text, "lines: 1-1 of 2") || !strings.Contains(text, "offset=2)") {
+		t.Fatalf("%.200q", text)
+	}
+}
+
+// Repositories inside the project go along; what doesn't is named. No repository's own .git does.
+func TestOfflineCopyHoldsNestedRepositories(t *testing.T) {
+	root := gitProject(t, map[string]string{"a.txt": "a\n", ".gitignore": "ignored/\n"})
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	lib := gitProject(t, map[string]string{"lib.txt": "lib\n"})
+	git(root, "submodule", "--quiet", "add", lib, "sub")
+	for _, rel := range []string{"api/b.txt", "api/deep/c.txt", "ignored/d.txt"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o755)
+		os.WriteFile(filepath.Join(root, rel), []byte("x\n"), 0o644)
+	}
+	for _, dir := range []string{"api", "api/deep", "ignored"} {
+		git(filepath.Join(root, dir), "init", "-q")
+	}
+	git(lib, "worktree", "add", "-q", filepath.Join(root, "tree"))
+	h := newHost(t, root)
+	guest, link := relayed(t, h, "Sam")
+	offlineDir(t)
+	id, err := h.Handoff(guest.ID, HandoffDoc{Brief: "# Task", Offline: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := link.TakeOffline(context.Background(), id, "6f2b8c1e-0000-4000-8000-0000000000d1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"a.txt", "api/b.txt", "api/deep/c.txt", "sub/lib.txt"} {
+		if _, err := os.Stat(filepath.Join(work.Dir, rel)); err != nil {
+			t.Errorf("%s isn't in the copy", rel)
+		}
+	}
+	for _, rel := range []string{"api/.git", "sub/.git", "ignored", "tree"} {
+		if _, err := os.Lstat(filepath.Join(work.Dir, rel)); err == nil {
+			t.Errorf("%s is in the copy", rel)
+		}
+	}
+	if left := strings.Join(work.Skipped, " "); !strings.Contains(left, "ignored/") || !strings.Contains(left, "tree/") {
+		t.Errorf("left out without a word: %q", left)
+	}
+}
+
+// Links, repositories and the executable bit can't go in an edit: they're named, and everything else still goes.
+func TestOddFilesDontBlockAReturn(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n", "b.txt": "b\n", "run.sh": "x\n"}))
+	guest, link := relayed(t, h, "Sam")
+	offlineDir(t)
+	id, _ := h.Handoff(guest.ID, HandoffDoc{Brief: "# Task", Offline: true})
+	work, err := link.TakeOffline(context.Background(), id, "6f2b8c1e-0000-4000-8000-0000000000e1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(rel string) string { return filepath.Join(work.Dir, rel) }
+	os.WriteFile(at("a.txt"), []byte("A\n"), 0o644)
+	os.WriteFile(at("b.txt"), []byte("B\n"), 0o644)
+	os.WriteFile(at("new.sh"), []byte("#!/bin/sh\n"), 0o755)
+	os.Mkdir(at("rel"), 0o755)
+	os.Symlink("rel", at("current"))
+	os.Symlink("a.txt", at("link.txt"))
+	os.Mkdir(at("clone"), 0o755)
+	os.WriteFile(at("clone/x"), []byte("x"), 0o644)
+	if out, err := exec.Command("git", "-C", at("clone"), "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("%s", out)
+	}
+	sent, _, byHand, err := link.ReturnOffline(context.Background(), work)
+	if err != nil || strings.Join(sent, " ") != "a.txt b.txt new.sh" || strings.Join(byHand, "|") != "clone/|current|link.txt|new.sh (its executable bit)" {
+		t.Fatalf("sent %v, by hand %q: %v", sent, byHand, err)
+	}
+	decideAll(t, h, 3)
+	// a file the host took is a link to a folder now: still no reason to stop the rest
+	os.Remove(at("b.txt"))
+	os.Symlink("rel", at("b.txt"))
+	os.WriteFile(at("a.txt"), []byte("AA\n"), 0o644)
+	sent, _, byHand, err = link.ReturnOffline(context.Background(), OfflineWorks()[0])
+	if err != nil || strings.Join(sent, " ") != "a.txt" || !strings.Contains(strings.Join(byHand, "|"), "b.txt") {
+		t.Fatalf("again: sent %v, by hand %q: %v", sent, byHand, err)
+	}
+}
+
+// On a Mac too, a protected link's target is read-only: writing it changes what the link says.
+func TestMacProfileProtectsWhereLinksLead(t *testing.T) {
+	root := gitProject(t, map[string]string{"docs/agents.md": "x\n"})
+	os.Symlink("docs/agents.md", filepath.Join(root, "CLAUDE.md"))
+	spec, err := runSpecFor(root, root, Command{Argv: []string{"make"}, Write: true}, DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := SandboxProfile(spec, "/Users/me", "")
+	denied := profile[strings.LastIndex(profile, "(deny file-write*"):]
+	if want := fmt.Sprintf("(literal %q)", filepath.Join(spec.Source, "docs/agents.md")); !strings.Contains(denied, want) {
+		t.Fatalf("lacks %s:\n%s", want, denied)
 	}
 }

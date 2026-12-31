@@ -68,8 +68,11 @@ persist(
   0,
 );
 
+/** Works on someone else's project, or on a copy of it (multiplayer). */
+export const worksElsewhere = (S: Pick<Session, 'shared' | 'offline'>) => !!(S.shared || S.offline);
+
 function rememberElsewhere({ sid, segments, shared, host, offline }: Session) {
-  if (!shared && !offline) return;
+  if (!worksElsewhere({ shared, offline })) return;
   const sids = [...(segments ?? []).map(segment => segment.sid), ...(sid ? [sid] : [])];
   elsewhere = [
     ...elsewhere.filter(one => !sids.includes(one.sid)),
@@ -295,7 +298,11 @@ export async function resume(
     return;
   }
   const backend = s.backend ?? 'claude';
-  const blank = !at && cards.find(t => !t.sid && !t.pending && t.backend === backend && t.log.querySelector('.empty'));
+  const blank =
+    !at &&
+    cards.find(
+      t => !t.sid && !t.pending && !worksElsewhere(t) && t.backend === backend && t.log.querySelector('.empty'),
+    );
   const S = blank || newSession(at ? { rect: at, cid: s.cid, backend } : { backend });
   S.sid = s.id;
   S.segments = s.segments;

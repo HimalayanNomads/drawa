@@ -414,11 +414,20 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			link.Event(body.Event)
 			okay(nil)
 		}
-	case "handled": // the page took over (cid: the card that did), declined, or answered a release
+	case "handled": // the page took over (cid: the card that did) or answered a release
 		if needLink() {
 			link.Handled(body.ID, body.Cid)
 			okay(nil)
 		}
+	case "decline":
+		if !needLink() {
+			return
+		}
+		if err := link.Decline(r.Context(), body.ID); err != nil {
+			fail(409, err)
+			return
+		}
+		okay(nil)
 	case "auto":
 		if needLink() {
 			link.SetAutoAccept(body.On)

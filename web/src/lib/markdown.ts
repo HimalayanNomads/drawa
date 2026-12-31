@@ -29,7 +29,7 @@ DOMPurify.addHook('afterSanitizeAttributes', n => {
 });
 const PURIFY = {
   FORBID_TAGS: ['form', 'button', 'textarea', 'select', 'style', 'iframe', 'object', 'embed'],
-  FORBID_ATTR: ['style'],
+  FORBID_ATTR: ['style', 'background'] /* a table's background is a picture that loads by itself */,
 };
 /** Markdown to sanitized HTML. Insert it, then call enhance() for highlighting and diagrams. */
 export const md = (text: string) => DOMPurify.sanitize(marked.parse(text, { async: false }), PURIFY);

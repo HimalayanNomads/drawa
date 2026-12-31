@@ -301,7 +301,11 @@ func (l *Link) readEvents(polling int) {
 // Event takes one event from the host (read over the tailnet, or forwarded by the page from the data channel).
 func (l *Link) Event(event Event) {
 	l.mu.Lock()
-	if event.Seq > l.after {
+	if event.Seq != 0 {
+		if event.Seq <= l.after { // sent twice (another of the host's tabs took over): a release must not land again
+			l.mu.Unlock()
+			return
+		}
 		l.after = event.Seq
 	}
 	if event.isShared() {
@@ -378,6 +382,20 @@ func (l *Link) Handled(id, card string) {
 	}
 	l.mu.Unlock()
 	l.feed.Push(map[string]any{"type": "guest"})
+}
+
+// Decline gives a handoff back to the host, whose panel would go on showing this guest at work.
+func (l *Link) Decline(ctx context.Context, id string) error {
+	if text, failed := l.CallRaw(ctx, "handoff_decline", map[string]any{"id": id}); failed {
+		return errors.New(text)
+	}
+	l.mu.Lock()
+	if l.pending["id"] == id {
+		l.holding = false
+	}
+	l.mu.Unlock()
+	l.Handled(id, "")
+	return nil
 }
 
 func shortHash(hash string) string {
@@ -476,6 +494,9 @@ func (l *Link) callTailnet(ctx context.Context, tool string, args map[string]any
 	}
 	return chunks, errors.New("the host's answer was cut off")
 }
+
+// LongestCall is how long an agent may have to wait for one host tool.
+const LongestCall = maxTimeout*time.Second + time.Minute
 
 func waitFor(tool string) time.Duration {
 	if tool == "shared" {

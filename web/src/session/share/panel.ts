@@ -3,6 +3,7 @@ import { ago, button, copyButton, ICON, iconButton, LUCIDE, make, notice, toast 
 import { command } from '../../lib/keys';
 import { enhance } from '../../lib/select';
 import { type ShareGuest, ShareTransport } from '../../types/share';
+import { worksElsewhere } from '../card/history';
 import { hostDialog } from '../card/remoteForm';
 import { cur } from '../card/session';
 import { approvalPicker, forgetPickers, prunePickers } from './approval';
@@ -222,7 +223,7 @@ function guestRow(guest: ShareGuest, index: number, list: ShareGuest[]) {
     tools.append(iconButton(ICON.up, 'Later in the handoff order', () => move(1), 'share-down'));
   tools.append(approvalPicker(guest));
   if (guest.transport && !holds)
-    tools.append(button('Hand off', '', () => void handOff(cur && !cur.shared ? cur : undefined, guest)));
+    tools.append(button('Hand off', '', () => void handOff(cur && !worksElsewhere(cur) ? cur : undefined, guest)));
   // gone: a page that reloaded, or a tailnet guest who stopped asking for events (every 25s while there)
   if (!guest.transport || (guest.transport === ShareTransport.Tailnet && Date.now() / 1000 - guest.seen > 90))
     tools.append(
@@ -299,7 +300,7 @@ function offlineWorks(connected: boolean) {
             const gone = deleted?.length ? ` Delete by hand on the host: ${deleted.join(', ')}.` : '';
             if (byHand?.length) {
               const told = notice(
-                `Changed, but edits can’t carry them (binary or empty files, file modes): ${byHand.join(', ')}. Pass them on another way.`,
+                `Changed, but edits can’t carry them (binary or empty files, links, repositories, the executable bit): ${byHand.join(', ')}. Pass them on another way.`,
                 button('OK', '', () => told.remove()),
               );
             }

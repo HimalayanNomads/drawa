@@ -295,7 +295,8 @@ func (s *server) threadConfig() map[string]any {
 		for _, name := range share.ReadOnly {
 			approve[name] = map[string]any{"approval_mode": "approve"}
 		}
-		servers["drawa_host"] = map[string]any{"url": s.share, "default_tools_approval_mode": "prompt", "tools": approve}
+		servers["drawa_host"] = map[string]any{"url": s.share, "default_tools_approval_mode": "prompt", "tools": approve,
+			"tool_timeout_sec": int(share.LongestCall.Seconds())} // Codex gives up after a minute by itself
 	}
 	if len(servers) > 0 {
 		cfg["mcp_servers"] = servers

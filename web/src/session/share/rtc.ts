@@ -1,5 +1,6 @@
 import { post } from '../../lib/api';
 import type { ChannelFrame } from '../../types/share';
+import { relaySlots } from './slots';
 
 // The WebRTC transport: a data channel between the host's page and a guest's, end-to-end encrypted by DTLS, its
 // fingerprints exchanged in the invite and reply codes. Public STUN only, no TURN: two machines behind NATs that
@@ -179,7 +180,9 @@ export async function offerFor(guest: string, token: string, events: PeerEvents)
       const whole = take(id, frame);
       // shared windows' batches are short (bounded on the server) and must not wait behind a long named command
       if (whole !== null)
-        void (sharedBatch(whole) ? relayCall(peer, id, whole) : inRelaySlot(() => relayCall(peer, id, whole)));
+        void (toolOf(whole) === 'shared'
+          ? relayCall(peer, id, whole)
+          : relaySlot(toolOf(whole))(() => relayCall(peer, id, whole)));
     }
   };
   pc.onconnectionstatechange = () => {
@@ -200,28 +203,15 @@ export async function acceptReply(guest: string, sdp: string) {
   await peer.pc.setRemoteDescription({ type: 'answer', sdp });
 }
 
-const sharedBatch = (whole: string) => {
+const toolOf = (whole: string): string | undefined => {
   try {
-    return JSON.parse(whole)?.tool === 'shared';
+    return JSON.parse(whole)?.tool;
   } catch {
-    return false;
+    return undefined;
   }
 };
 
-let relaying = 0;
-const relayQueue: (() => void)[] = [];
-
-/** Run `relay` once fewer than MAX_RELAYS are running (see MAX_RELAYS). */
-async function inRelaySlot(relay: () => Promise<void>) {
-  if (relaying >= MAX_RELAYS) await new Promise<void>(go => relayQueue.push(go));
-  relaying++;
-  try {
-    await relay();
-  } finally {
-    relaying--;
-    relayQueue.shift()?.();
-  }
-}
+const relaySlot = relaySlots(MAX_RELAYS);
 
 /** Run a guest's call through the server's guard, streaming its chunks back down the channel as they come. */
 async function relayCall(peer: HostPeer, id: string, whole: string) {
@@ -316,6 +306,7 @@ export async function answerInvite(offer: string, token: string, callbacks: Gues
   guestPeer = peer;
   const take = assembler();
   let welcomed = false;
+  let events: Promise<unknown> = Promise.resolve();
   pc.ondatachannel = event => {
     const channel = (peer.channel = event.channel);
     channel.onopen = () => sendFrame(channel, { hello: token });
@@ -332,7 +323,8 @@ export async function answerInvite(offer: string, token: string, callbacks: Gues
         callbacks.welcomed(frame.welcome.token ?? '');
       } else if (frame.refused) callbacks.failed(frame.refused);
       else if (frame.event) {
-        void post('share', { op: 'event', event: frame.event }).catch(() => {});
+        const event = frame.event; // one after the other: a takeover must not overtake the release sent before it
+        events = events.then(() => post('share', { op: 'event', event })).catch(() => {});
         // the host ended this guest's access: the channel closing next is no failure to fall back to Tailscale over
         if ((frame.event as { type?: string }).type === 'kicked') closeGuestPeer();
       } else if (frame.answer) {
@@ -371,11 +363,17 @@ function answered(id: string, ndjson: string) {
   return post('share', { op: 'answer', id, chunks }).catch(() => {});
 }
 
+const relayed = new Set<string>(); // ponytail: ids for the page's lifetime, a few bytes a call
+
 /** Send one of this Drawa's agents' calls to the host (the feed's "relay" lines), from this tab or the one that
  * holds the connection. */
 export async function relayToHost(id: string, tool: string, args: unknown) {
   const channel = guestPeer?.channel;
-  if (channel?.readyState === 'open') return sendLong(channel, { call: id }, JSON.stringify({ tool, args }));
+  if (channel?.readyState === 'open') {
+    if (relayed.has(id)) return; // a tab that just took over the feed can read a line again: a call runs once
+    relayed.add(id);
+    return sendLong(channel, { call: id }, JSON.stringify({ tool, args }));
+  }
   const taken = await busAsk(`relay:${id}`, { kind: 'relay', id, tool, args }, () => true);
   if (taken.length) return;
   const text = 'The connection to the host is down: reconnect in the Multiplayer panel.';

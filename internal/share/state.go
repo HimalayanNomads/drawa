@@ -1,6 +1,10 @@
 package share
 
-import "sort"
+import (
+	"cmp"
+	"slices"
+	"sort"
+)
 
 /* ---------- what the host's page shows ---------- */
 
@@ -20,7 +24,7 @@ func (h *Host) State() map[string]any {
 	for _, p := range h.proposals {
 		proposals = append(proposals, p.public())
 	}
-	sort.Slice(proposals, func(i, j int) bool { return proposals[i].Created > proposals[j].Created })
+	slices.SortFunc(proposals, func(a, b Proposal) int { return cmp.Compare(b.n, a.n) }) // newest first; many can share a second
 	commands := []string{}
 	for name := range cfg.Commands {
 		commands = append(commands, name)

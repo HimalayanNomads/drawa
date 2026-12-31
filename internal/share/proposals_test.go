@@ -19,14 +19,14 @@ func diffReturn(from, to string) string {
 // propose runs propose_edit in the background (it waits for the host) and returns its answer when it comes.
 func propose(t *testing.T, h *Host, token string, args map[string]any) <-chan string {
 	answer := make(chan string, 1)
-	go func() {
+	h.spawn(func() { // counted: Stop ends it, and its audit line must be written before the project folder goes
 		var out strings.Builder
 		h.Call(context.Background(), token, "propose_edit", args, func(c Chunk) error {
 			out.WriteString(c.Text)
 			return nil
 		})
 		answer <- out.String()
-	}()
+	})
 	return answer
 }
 

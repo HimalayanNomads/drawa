@@ -540,7 +540,12 @@ func doPOST(w http.ResponseWriter, r *http.Request) {
 		shareOp(w, r, raw)
 		return
 	case "/api/shell":
-		runShell(w, r, str(body["cmd"]))
+		dir, err := shellDir(body)
+		if err != nil {
+			sendJSON(w, map[string]any{"error": err.Error()}, http.StatusConflict)
+			return
+		}
+		runShell(w, r, str(body["cmd"]), dir)
 		return
 	case "/api/term":
 		termOp(w, r, body)

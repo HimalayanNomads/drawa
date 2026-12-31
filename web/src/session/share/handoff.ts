@@ -9,7 +9,7 @@ import type { Session } from '../../types/session';
 import type { FeedLine, ShareGuest } from '../../types/share';
 import { refreshFallbackPicker } from '../card/backendpicker';
 import { getResetTime } from '../card/handoverPolicy';
-import { reload } from '../card/history';
+import { reload, worksElsewhere } from '../card/history';
 import { onUsageLimit, send } from '../card/live';
 import { hostDialog } from '../card/remoteForm';
 import { renderCard } from '../card/render';
@@ -39,7 +39,7 @@ const dismiss = () => {
   offer = undefined;
 };
 const firstGuest = () => connectedGuests()[0];
-const canHandOffToGuest = (session: Session) => !session.shared && !!firstGuest();
+const canHandOffToGuest = (session: Session) => !worksElsewhere(session) && !!firstGuest();
 
 function handoffButton(session: Session) {
   const action = iconButton(LUCIDE.users, 'Hand off this conversation', () => void handOff(session));
@@ -158,6 +158,15 @@ onFeed('snapshot-taken', line => {
   );
 });
 
+onFeed('handoff-declined', line => {
+  if (limited?.id === line.id) limited = undefined;
+  fetching?.remove();
+  fetching = notice(
+    `${line.guest} declined the handoff: the work is still yours.`,
+    button('OK', '', () => fetching?.remove()),
+  );
+});
+
 export async function handBack() {
   dismiss();
   try {
@@ -206,7 +215,7 @@ setInterval(() => {
   }
   if (shareState?.host.active || offer) return;
   for (const session of cards) {
-    if (session.shared || (session.usageUtil ?? 0) < PREDICT_AT || !session.pending) continue;
+    if (worksElsewhere(session) || (session.usageUtil ?? 0) < PREDICT_AT || !session.pending) continue;
     const window5h = `${session.cid}:${session.usageResetAt ?? ''}`;
     if (predicted.has(window5h)) continue;
     predicted.add(window5h);
@@ -325,7 +334,9 @@ async function takeOffline(id: string, brief: string) {
   handled(id, session.cid);
   nameOffline(session, project);
   const left =
-    Array.isArray(skipped) && skipped.length ? `\n\nLeft out of the copy for size: ${skipped.join(', ')}.` : '';
+    Array.isArray(skipped) && skipped.length
+      ? `\n\nLeft out of the copy (too big, or a repository of its own): ${skipped.join(', ')}.`
+      : '';
   const prompt = `${takeoverHeading}
 
 The host handed this work over and may be offline. You are in a local copy of their project at ${dir} (one git commit holds it as received). Work here with your own tools. Don't push anywhere: when you're done, the user sends the changes back to the host for review.${left}
@@ -349,9 +360,17 @@ function offerTakeover(line: FeedLine) {
       asking.remove();
       void takeOver(id, offline);
     }),
-    button('Decline', '', () => {
+    button('Decline', '', async () => {
       asking.remove();
-      handled(id);
+      try {
+        await post('share', { op: 'decline', id });
+      } catch (error) {
+        toast(`Couldn’t tell the host you declined: ${(error as Error).message}`);
+        if (incoming !== id) return;
+        incoming = undefined; // still theirs as far as the host knows: asked again
+        failedOnce.add(id);
+        await refreshShare();
+      }
     }),
   );
   incomingOffer = asking;

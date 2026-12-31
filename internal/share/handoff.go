@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -55,7 +56,7 @@ type handoffState struct {
 	transcript  string
 	offline     bool
 	snapshotTar []byte // offline: the tar.gz, built at handoff
-	taken       bool   // offline: the guest has fetched all of it, so the host may go
+	taken       bool   // offline: the guest has unpacked it, so the host may go
 	returnTo    string // the guest allowed to send one reply after release
 	deadline    time.Time
 }
@@ -81,12 +82,12 @@ type SnapshotInfo struct {
 	Head    string   `json:"head,omitempty"`    // the host's commit when the snapshot was taken
 	Branch  string   `json:"branch,omitempty"`  // and its branch
 	Files   []string `json:"files"`             // every file in the snapshot, under files/
-	Skipped []string `json:"skipped,omitempty"` // readable files left out for size
+	Skipped []string `json:"skipped,omitempty"` // readable, but left out: too big, or a repository that isn't copied
 	Created int64    `json:"created"`
 }
 
 func init() {
-	// The page's calls (handoff_context, handback_context, handoff_snapshot) use the same authenticated channel as
+	// The page's calls (handoff_context, handback_context, handoff_snapshot, _taken and _decline) use the same authenticated channel as
 	// the project tools; the guest's agent can't make them (the guest's server answers them itself). get_transcript
 	// is the agent's.
 	tools["handoff_context"] = func(_ context.Context, c *call, args map[string]any) error {
@@ -130,16 +131,32 @@ func init() {
 		parts := (len(snapshot) + snapshotPart - 1) / snapshotPart
 		part := num(args, "part", 1, parts)
 		end := min(part*snapshotPart, len(snapshot))
-		err := c.say(fmt.Sprintf("part %d of %d\n%s", part, parts, base64.StdEncoding.EncodeToString(snapshot[(part-1)*snapshotPart:end])))
-		if err == nil && part == parts {
-			h.mu.Lock()
-			if h.id == str(args, "id") && !h.taken {
-				h.taken = true
-				h.feed.Push(map[string]any{"type": "snapshot-taken", "id": h.id, "guest": c.guest.Name})
-			}
-			h.mu.Unlock()
+		return c.say(fmt.Sprintf("part %d of %d\n%s", part, parts, base64.StdEncoding.EncodeToString(snapshot[(part-1)*snapshotPart:end])))
+	}
+	// the copy is unpacked on the guest's machine: only now may the host go
+	tools["handoff_taken"] = func(_ context.Context, c *call, args map[string]any) error {
+		h := c.host
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.active != c.guest.ID || h.id != str(args, "id") || !h.offline {
+			return errors.New("this handoff is no longer yours")
 		}
-		return err
+		if !h.taken {
+			h.taken = true
+			h.feed.Push(map[string]any{"type": "snapshot-taken", "id": h.id, "guest": c.guest.Name})
+		}
+		return c.say("ok")
+	}
+	tools["handoff_decline"] = func(_ context.Context, c *call, args map[string]any) error {
+		h := c.host
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.active == c.guest.ID && h.id == str(args, "id") { // else it was replaced or taken back already
+			h.feed.Push(map[string]any{"type": "handoff-declined", "id": h.id, "guest": c.guest.Name})
+			h.handoffState = handoffState{}
+			h.changed()
+		}
+		return c.say("ok")
 	}
 	tools["handback_context"] = func(_ context.Context, c *call, args map[string]any) error {
 		doc := HandoffDoc{Brief: str(args, "brief"), Transcript: str(args, "transcript")}
@@ -340,14 +357,73 @@ func (h *Host) Handback() error {
 	return nil
 }
 
+const maxRepoDepth = 5
+
+// snapshotFiles lists the files under dir (relative to the root, "" for all of it) that git doesn't ignore, those of the repositories
+// and submodules inside it too, and the repositories it leaves out: ignored ones, linked worktrees (the same project
+// again) and any git can't list.
+func (h *Host) snapshotFiles(dir string, depth int) (files, left []string, err error) {
+	at := filepath.Join(h.guard.Root(), filepath.FromSlash(dir))
+	out, err := h.git(16<<20, "-C", at, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, name := range strings.Split(out, "\x00") {
+		if name == "" {
+			continue
+		}
+		rel := path.Join(dir, name)
+		fi, err := os.Lstat(filepath.Join(h.guard.Root(), filepath.FromSlash(rel)))
+		if err != nil || !fi.IsDir() {
+			files = append(files, rel)
+			continue
+		}
+		if !ownRepo(filepath.Join(at, filepath.FromSlash(name))) || depth == maxRepoDepth {
+			left = append(left, rel)
+			continue
+		}
+		inner, innerLeft, err := h.snapshotFiles(rel, depth+1)
+		if err != nil {
+			left = append(left, rel)
+			continue
+		}
+		files, left = append(files, inner...), append(left, innerLeft...)
+	}
+	ignored, err := h.git(16<<20, "-C", at, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, name := range strings.Split(ignored, "\x00") {
+		if strings.HasSuffix(name, "/") && ownRepo(filepath.Join(at, filepath.FromSlash(name))) {
+			left = append(left, path.Join(dir, name))
+		}
+	}
+	return files, left, nil
+}
+
+// ownRepo says dir is a repository or submodule checked out there, not a linked worktree of one.
+func ownRepo(dir string) bool {
+	fi, err := os.Lstat(filepath.Join(dir, ".git"))
+	if err != nil || fi.IsDir() {
+		return err == nil
+	}
+	pointer, _ := os.ReadFile(filepath.Join(dir, ".git"))
+	return !bytes.Contains(pointer, []byte("/worktrees/"))
+}
+
 // buildSnapshot packs what the guest's role may read: tracked and untracked files git doesn't ignore, never a denied
 // one, never a symlink, each opened the same guarded way read_file opens it. No .git: no history travels.
 func (h *Host) buildSnapshot(role Role, id string, doc HandoffDoc) ([]byte, error) {
-	out, err := h.git(16<<20, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	files, left, err := h.snapshotFiles("", 0)
 	if err != nil {
 		return nil, err
 	}
 	info := SnapshotInfo{Handoff: id, Project: h.Name, Created: time.Now().Unix()}
+	for _, dir := range left {
+		if h.guard.Readable(role, dir+"/x") {
+			info.Skipped = append(info.Skipped, dir+"/")
+		}
+	}
 	if head, err := h.git(4<<10, "rev-parse", "HEAD"); err == nil {
 		info.Head = strings.TrimSpace(head)
 	}
@@ -365,8 +441,8 @@ func (h *Host) buildSnapshot(role Role, id string, doc HandoffDoc) ([]byte, erro
 		return err
 	}
 	total, seen := 0, map[string]bool{}
-	for _, rel := range strings.Split(out, "\x00") {
-		if rel == "" || seen[rel] || !h.guard.Readable(role, rel) {
+	for _, rel := range files {
+		if seen[rel] || !h.guard.Readable(role, rel) {
 			continue
 		}
 		seen[rel] = true
