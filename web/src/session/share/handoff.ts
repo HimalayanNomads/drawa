@@ -131,6 +131,15 @@ export async function handOff(session?: Session, guest?: ShareGuest, until = 0) 
     'I’m going offline: give the guest a copy of the files their role can read (never denied files or git history), to work on without me',
   );
   const fields = make('div');
+  const holder = shareState?.host.guests?.find(member => member.id === shareState?.host.active);
+  if (holder)
+    fields.append(
+      make(
+        'p',
+        'share-error',
+        `${holder.name} is still working on what you handed off before. Handing this off replaces it, and their progress can’t come back. To keep it, take the work back first and wait for their progress.`,
+      ),
+    );
   fields.append(select, offlineRow);
   reviewMarkdown(
     'Hand off conversation',
@@ -209,6 +218,12 @@ onUsageLimit((session, resetsAt, switched) => {
   if (session.guestFallback && !worksElsewhere(session) && !firstGuest())
     return toast(`“${session.title}” reached its limit, and no guest is connected to hand it to.`);
   if (!canHandOffToGuest(session)) return;
+  if (shareState?.host.active) {
+    // one at a time: a second handoff would replace the first, and lose what that guest has done
+    if (session.guestFallback)
+      toast(`“${session.title}” reached its limit, and a guest already has other work of yours.`);
+    return;
+  }
   offerHandoff(
     session,
     `${who(session.backend)} reached its usage limit on “${session.title}”.`,

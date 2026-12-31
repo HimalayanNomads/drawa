@@ -184,7 +184,11 @@ func (h *Host) reviewEdit(p *Proposal, backend string) {
 		return
 	}
 	boundary := "----- " + randomHex(16) + " -----"
-	text := fmt.Sprintf("%s\nfile: %s\n%s\n%s\n", boundary, p.Path, p.Diff, boundary)
+	file := p.Path
+	if p.LeadsTo != "" {
+		file += " (a link: this edit writes " + p.LeadsTo + ")"
+	}
+	text := fmt.Sprintf("%s\nfile: %s\n%s\n%s\n", boundary, file, p.Diff, boundary)
 	ok, answer := h.review(backend, fmt.Sprintf(reviewPrompt, boundary), text)
 	verdict, note := ReviewFailed, "couldn’t review: "+oneLine(answer)
 	if ok {

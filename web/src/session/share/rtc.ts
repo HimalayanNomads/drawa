@@ -144,6 +144,7 @@ interface HostPeer {
   channel: RTCDataChannel;
   token: string;
   ready: boolean; // the guest's hello checked out
+  early?: unknown[]; // events that come while the server checks it: it counts the guest as connected already
   calls: Map<string, AbortController>; // running or waiting for a slot: stopped when the guest stops them, or goes
 }
 const hostPeers = new Map<string, HostPeer>(); // by guest id
@@ -173,6 +174,7 @@ export async function offerFor(guest: string, token: string, events: PeerEvents)
       // the guest proves it holds this invite's code; the server says whether it's (still) a guest and swaps the
       // code for a token only this page and that guest hold, so the code is spent
       const fresh = frame.hello === peer.token && !peer.ready;
+      if (fresh) peer.early = [];
       const answer = fresh
         ? await post('share', { op: 'hello', token: frame.hello, browser: browserId }).catch(() => null)
         : null;
@@ -186,6 +188,8 @@ export async function offerFor(guest: string, token: string, events: PeerEvents)
       sendFrame(channel, { welcome: { project: answer.project, role: answer.role, token: answer.token } });
       // back with a new code: what they'd otherwise have missed (the work they hold, a decision)
       for (const event of Array.isArray(answer.held) ? answer.held : []) deliver(guest, event);
+      for (const event of peer.early ?? []) deliver(guest, event); // (one that's in both is dropped by its number)
+      peer.early = undefined;
       events.ready();
       return;
     }
@@ -278,6 +282,7 @@ async function relayCall(peer: HostPeer, id: string, whole: string) {
  * guests read theirs directly. A "kicked" event closes the peer once it has gone out. */
 export function deliver(guest: string, event: unknown) {
   const peer = hostPeers.get(guest);
+  if (peer?.early && !peer.ready) return void peer.early.push(event);
   if (!peer?.ready) return busSend({ kind: 'deliver', guest, event });
   sendFrame(peer.channel, { event });
   if ((event as { type?: string } | null)?.type === 'kicked') dropWhenSent(guest);
