@@ -339,6 +339,7 @@ export async function unshare(el: HTMLElement) {
     return void toast(
       `Couldn’t get what others wrote in “${title}” last, so it’s still shared. Try again in a moment.`,
     );
+  if (!el.isConnected) return; // asked for twice, or removed meanwhile
   const rect = savedRect(el);
   const [text, ...more] = splitText(textOf(el), MAX);
   const ink = takeInk(el);
