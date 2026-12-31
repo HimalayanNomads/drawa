@@ -90,10 +90,14 @@ func runSpecFor(root, source string, command Command, cfg *Config) (RunSpec, err
 const maxMasks = 2000
 
 // masks lists what the sandbox hides under source: every path the denylist covers, so a project's test can't print
-// .env back to a guest. Links aren't followed, but a denied link that points inside source hides its target too.
-// node_modules isn't walked: that would be slow on every run.
+// .env back to a guest, and what denied links lead to. node_modules isn't walked: that would be slow on every run.
 func masks(source string, cfg *Config) ([]string, error) {
 	var all []string
+	for _, rel := range findLinks(source, cfg).read {
+		if info, err := os.Stat(filepath.Join(source, filepath.FromSlash(rel))); err == nil {
+			all = append(all, maskName(rel, info.IsDir()))
+		}
+	}
 	err := filepath.WalkDir(source, func(p string, d fs.DirEntry, walkErr error) error {
 		if p == source {
 			return walkErr
@@ -108,9 +112,6 @@ func masks(source string, cfg *Config) ([]string, error) {
 		rel = filepath.ToSlash(rel)
 		if denied(cfg, rel, false) {
 			if d.Type()&fs.ModeSymlink != 0 {
-				if inner, dir, ok := linkTarget(source, p); ok {
-					all = append(all, maskName(inner, dir))
-				}
 				return nil
 			}
 			all = append(all, maskName(rel, d.IsDir()))
@@ -132,27 +133,6 @@ func masks(source string, cfg *Config) ([]string, error) {
 		}
 	}
 	return hide, err
-}
-
-// linkTarget is where the link at p leads, relative to source, if that's inside source; dir: it's a folder.
-func linkTarget(source, p string) (inner string, dir, ok bool) {
-	target, err := filepath.EvalSymlinks(p)
-	if err != nil {
-		return "", false, false
-	}
-	real, err := filepath.EvalSymlinks(source)
-	if err != nil {
-		return "", false, false
-	}
-	rel, err := filepath.Rel(real, target)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
-		return "", false, false
-	}
-	info, err := os.Stat(target)
-	if err != nil {
-		return "", false, false
-	}
-	return filepath.ToSlash(rel), info.IsDir(), true
 }
 
 // protected: what a writable command does to rel (or to anything inside it) stays in its copy. These are what a tool on
@@ -480,7 +460,7 @@ func (c *call) runNamed(ctx context.Context, args map[string]any) error {
 		if result.TimedOut || ctx.Err() != nil {
 			result.Output += "\n(it was stopped, so none of its changes were brought into the project)\n"
 		} else {
-			result.Output += c.bringBack(name, source, before, started)
+			result.Output += c.bringBack(name, command, source, before, started)
 		}
 	}
 	status := fmt.Sprintf("%s: exit code %d", name, result.Code)

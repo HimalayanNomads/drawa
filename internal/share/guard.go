@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +36,8 @@ type Guard struct {
 	mu      sync.Mutex
 	cfg     *Config
 	buckets map[string]*bucket
+
+	links links
 }
 
 func NewGuard(root string, cfg *Config, audit string) (*Guard, error) {
@@ -152,21 +156,124 @@ func alwaysAsk(rel, realRel string) bool {
 
 // Denied: rel is on the denylist for this kind of access, whatever the role says.
 func (g *Guard) Denied(rel string, write bool) bool {
-	return denied(g.config(), rel, write)
+	return g.deny(g.config(), rel, write)
+}
+
+// deny is denied, also covering what a denied link of the host's leads to: with .env -> config/local.conf, both names
+// are the secret.
+func (g *Guard) deny(cfg *Config, rel string, write bool) bool {
+	if denied(cfg, rel, write) {
+		return true
+	}
+	led := g.led(cfg)
+	return inAny(led.read, rel) || (write && inAny(led.write, rel))
+}
+
+// steers: an edit to rel (which leads to realRel) changes what agents are told, or what CI or the build runs, by its
+// name or because a link with such a name leads there. It waits for the host whatever the guest's mode.
+func (g *Guard) steers(rel, realRel string) bool {
+	return alwaysAsk(rel, realRel) || inAny(g.led(g.config()).ask, realRel)
+}
+
+// links are where the project's own denied and protected links lead inside it: paths relative to the root.
+type links struct {
+	mu               sync.Mutex
+	cfg              *Config
+	until            time.Time
+	read, write, ask []string
+}
+
+const linksFor = 3 * time.Second // looking for them walks the project, and one search asks for every file
+
+func (g *Guard) led(cfg *Config) *links {
+	g.links.mu.Lock()
+	defer g.links.mu.Unlock()
+	if g.links.cfg == cfg && time.Now().Before(g.links.until) {
+		return &links{read: g.links.read, write: g.links.write, ask: g.links.ask}
+	}
+	began := time.Now()
+	found := findLinks(g.root, cfg)
+	g.links.cfg, g.links.read, g.links.write, g.links.ask = cfg, found.read, found.write, found.ask
+	g.links.until = time.Now().Add(max(linksFor, 10*time.Since(began))) // a huge project isn't walked all the time
+	return found
+}
+
+func findLinks(root string, cfg *Config) *links {
+	found := &links{}
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == root {
+			return nil
+		}
+		if d.IsDir() && (d.Name() == "node_modules" || d.Name() == ".git") {
+			return filepath.SkipDir
+		}
+		if d.Type()&fs.ModeSymlink == 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		read, write, ask := denied(cfg, rel, false), denied(cfg, rel, true), alwaysAsk(rel, "")
+		if !read && !write && !ask {
+			return nil
+		}
+		target, ok := linkTarget(root, p)
+		if !ok || inAny([]string{target}, rel) { // a link up to a folder it's in would cover the whole project
+			return nil
+		}
+		switch {
+		case read:
+			found.read = append(found.read, target)
+		case write:
+			found.write = append(found.write, target)
+		default:
+			found.ask = append(found.ask, target)
+		}
+		return nil
+	})
+	return found
+}
+
+// linkTarget is where the link at p leads, relative to root, if that's inside it.
+func linkTarget(root, p string) (inner string, ok bool) {
+	target, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", false
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(real, target)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+// inAny: rel is one of paths or in one of them, on a disk that may ignore case.
+func inAny(paths []string, rel string) bool {
+	if len(paths) == 0 {
+		return false
+	}
+	rel = foldName(rel) + "/"
+	return slices.ContainsFunc(paths, func(p string) bool { return strings.HasPrefix(rel, foldName(p)+"/") })
 }
 
 func denied(cfg *Config, rel string, write bool) bool {
 	if rel == "." {
 		return false
 	}
-	if write && strings.EqualFold(path.Base(rel), "HEAD") {
+	if write && foldName(path.Base(rel)) == "head" {
 		return true // with a config beside it git takes the folder for a repository, and runs the programs it names
 	}
 	return matchAny(BuiltinDeny, rel, true) || matchAny(cfg.Deny, rel, true) || (write && matchAny(BuiltinWriteDeny, rel, true))
 }
 
 func (g *Guard) allowed(cfg *Config, role Role, rel string, write bool) error {
-	if denied(cfg, rel, write) {
+	if g.deny(cfg, rel, write) {
 		return ErrDenied
 	}
 	if rel == "." { // the root folder itself: listing it needs some read access, never a write

@@ -32,7 +32,8 @@ type Command struct {
 	Argv     []string `json:"argv"`
 	Timeout  int      `json:"timeoutSeconds,omitempty"` // 0: 300
 	MemoryMB int      `json:"memoryMB,omitempty"`       // 0: 2048
-	Write    bool     `json:"write,omitempty"`          // the project is mounted writable (a build that writes dist/)
+	Write    bool     `json:"write,omitempty"`          // it runs on a copy, and its changes come back (bringBack)
+	Outputs  []string `json:"outputs,omitempty"`        // what it may replace although git ignores it ("dist/")
 }
 
 type Config struct {
@@ -75,7 +76,10 @@ var BuiltinWriteDeny = []string{
 // build time. Auto review and Allow everything leave edits to them waiting for the host, and what a writable
 // named command does to them stays in its copy (bringBack).
 var BuiltinAlwaysAsk = []string{
-	"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".github/", "package.json", ".npmrc",
+	"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", ".agents/", ".agent/", ".cursorrules", ".windsurfrules",
+	".windsurf/", ".clinerules", ".github/", "package.json", ".pnpmfile.cjs", ".pnpmfile.mjs", "pnpm-workspace.yaml", "package-lock.json",
+	"npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "bunfig.toml", ".yarn/", ".cargo/", "go.work", ".bundle/",
+	"mise.toml", ".mise.toml", "flake.nix", "shell.nix", "turbo.json", "nx.json", "*.mk", "build.sbt", "mix.exs", "Directory.Build.props", ".npmrc",
 	".yarnrc", ".yarnrc.yml", "Makefile", "makefile", "GNUmakefile", "go.mod", "pyproject.toml", "setup.py", "setup.cfg",
 	"Cargo.toml", "build.rs", "justfile", "Justfile", "Dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
 	".gitlab-ci.yml", ".circleci/", ".buildkite/", ".woodpecker/", ".woodpecker.yml", ".drone.yml", ".travis.yml",
@@ -160,6 +164,13 @@ func (cfg *Config) check() error {
 		}
 		if command.Timeout < 0 || command.Timeout > maxTimeout || command.MemoryMB < 0 {
 			return fmt.Errorf("command %s: timeoutSeconds must be 0 to %d and memoryMB positive", name, maxTimeout)
+		}
+	}
+	for name, command := range cfg.Commands {
+		for _, pattern := range command.Outputs {
+			if err := checkPattern(pattern); err != nil {
+				return fmt.Errorf("command %s: outputs: %w", name, err)
+			}
 		}
 	}
 	for _, check := range cfg.Checks {

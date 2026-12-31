@@ -220,7 +220,8 @@ export function agentWrite(id: string, next: string) {
   const copy = copies.get(id);
   if (!copy) throw new Error('That shared window isn’t open here.');
   if (copy.right !== SharedRight.Edit) throw new Error('You can only view this shared window, not change it.');
-  if (copy.state === SharedState.Stale)
+  if (copy.state === SharedState.Stale || copy.resend || copy.needFetch)
+    // (half read: the rest would double what's in `next`)
     throw new Error('This shared window is catching up with the host: try again in a moment.');
   write(copy, next, AGENT);
 }
@@ -267,6 +268,9 @@ function makeWhole(copy: Copy) {
   write(copy, text);
   save(copy);
 }
+
+/** A copy's text, also while it's being read again from the start. */
+export const wholeText = (copy: Copy) => copy.resend?.text ?? copy.reread ?? copy.text.toString();
 
 /** An empty copy in this one's place. */
 function openAgain(copy: Copy) {

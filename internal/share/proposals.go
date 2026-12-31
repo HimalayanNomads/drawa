@@ -93,6 +93,8 @@ type Proposal struct {
 	By         string        `json:"by,omitempty"`         // who approved it: ByHost, ByReviewer or ByAll
 	Review     string        `json:"review,omitempty"`     // Auto: what the host's agent made of it
 	ReviewNote string        `json:"reviewNote,omitempty"` // its reason, or why it couldn't review
+	LeadsTo    string        `json:"leadsTo,omitempty"`    // the file approving writes, when Path is a link to it
+	Steers     bool          `json:"steers,omitempty"`     // it changes what the host's agents, CI or build do
 
 	writing bool            // approved, its file being written: too late to bounce
 	n       int             // counts up: the order they came in
@@ -168,6 +170,10 @@ func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
 		State: StatePending, Created: time.Now().Unix(), content: []byte(next), done: make(chan struct{}),
 		real: realRel, ctx: c.guest.ctx, // not the call's: checks go on after propose_edit answers "pending"
 	}
+	if realRel != rel {
+		p.LeadsTo = realRel
+	}
+	p.Steers = c.host.guard.steers(rel, realRel)
 	checks := c.host.guard.config().Checks
 	if len(checks) > 0 {
 		p.State = StateChecking
@@ -364,7 +370,7 @@ func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 	}
 	h.mu.Lock()
 	if by != ByHost { // a mode approving for the host: checked again now, against the file as it is
-		why := heldBack(p, rel, realRel)
+		why := h.heldBack(p, rel, realRel)
 		if why == "" && (p.mode != modeFor(by) || guest.Approval != p.mode || h.guests[p.Guest] != guest) {
 			why = "the guest's approval mode changed since it proposed this"
 		}

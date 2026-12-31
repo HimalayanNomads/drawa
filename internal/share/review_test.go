@@ -381,4 +381,3 @@ func TestNamedCommandsAreCappedPerGuest(t *testing.T) {
 	close(runner.release)
 	wg.Wait()
 }
-

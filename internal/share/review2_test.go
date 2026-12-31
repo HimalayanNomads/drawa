@@ -24,7 +24,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-const writer = `{"roles":{"editor":{"read":["**"],"write":["**"]}},"commands":{"build":{"argv":["build"],"write":true}}}`
+const writer = `{"roles":{"editor":{"read":["**"],"write":["**"]}},"commands":{"build":{"argv":["build"],"write":true,"outputs":["ig.txt"]}}}`
 
 func gone(t *testing.T, root, rel string) {
 	t.Helper()

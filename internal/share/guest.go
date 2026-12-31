@@ -48,6 +48,7 @@ type Link struct {
 	sentBack   map[string]string // proposals from offline work not decided yet -> their handoff (offline.go)
 	decided    map[string]Event  // decisions heard before the proposal they're for was known
 	returns    map[string]int    // offline work's files on their way back: which send is the latest (offline.go)
+	dialing    sync.Mutex        // one dial at a time
 	returning  sync.Mutex        // held by the returned file being sent now (offline.go)
 }
 
@@ -173,6 +174,14 @@ func (l *Link) UseWebRTC(token string) {
 
 // DialTailnet connects to the host's tailnet address and, once it answers, reads the host's events from there.
 func (l *Link) DialTailnet() error {
+	l.dialing.Lock()
+	defer l.dialing.Unlock()
+	l.mu.Lock()
+	up := l.transport != ""
+	l.mu.Unlock()
+	if up { // by a dial this one waited for: it spent the invite code
+		return nil
+	}
 	if l.tailnet == "" {
 		err := errors.New("the host isn't on a tailnet (no address in the invite)")
 		l.Failed("tailnet", err.Error())

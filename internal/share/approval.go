@@ -89,7 +89,7 @@ func (h *Host) readyLocked(p *Proposal) {
 	if p.mode == ApproveAsk || guest == nil || guest.Approval != p.mode {
 		return // Ask, or the guest's mode changed since it proposed this: the host decides
 	}
-	if why := heldBack(p, p.Path, p.real); why != "" {
+	if why := h.heldBack(p, p.Path, p.real); why != "" {
 		p.Review, p.ReviewNote = ReviewFlagged, why
 		return
 	}
@@ -112,8 +112,8 @@ func (h *Host) readyLocked(p *Proposal) {
 
 // heldBack is why an edit waits for the host whatever the guest's mode ("": it needn't): it changes a file that
 // steers agents, CI or the build (by its own name or where it leads), or one of its checks failed.
-func heldBack(p *Proposal, rel, realRel string) string {
-	if alwaysAsk(rel, realRel) {
+func (h *Host) heldBack(p *Proposal, rel, realRel string) string {
+	if h.guard.steers(rel, realRel) {
 		return "it steers agents, CI or the build, so you decide it yourself"
 	}
 	if failed := failedCheck(p); failed != "" {

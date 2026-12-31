@@ -274,7 +274,7 @@ export const sessionPath = (id: string, backend = 'claude') =>
 export async function resume(
   s: { id: string; title: string; cid?: string; backend?: string; segments?: SessionSegment[] },
   at?: Rect,
-  o: { got?: Promise<unknown>; quiet?: boolean } = {},
+  o: { got?: Promise<unknown>; quiet?: boolean; where?: Pick<Session, 'shared' | 'host' | 'offline'> } = {},
 ) {
   const open = cards.find(t => matchesConversation(t, s.id));
   if (open) {
@@ -307,7 +307,9 @@ export async function resume(
   S.sid = s.id;
   S.segments = s.segments;
   S.title = s.title.slice(0, 48);
-  if (!at) restoreElsewhere(S, s.id); // (a reload's card carries its own)
+  // before the wait for its transcript: a message sent meanwhile must go to the project the card works on
+  if (o.where) Object.assign(S, { shared: o.where.shared, host: o.where.host, offline: o.where.offline });
+  else if (!at) restoreElsewhere(S, s.id);
   await fill(S, o.got ?? api(sessionPath(s.id, backend)), !!(at && s.cid));
   redraw();
   if (!at) centerOn(S.card);

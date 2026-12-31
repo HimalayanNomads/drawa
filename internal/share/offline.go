@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -417,7 +418,8 @@ func (l *Link) hostHash(ctx context.Context, rel string) (string, error) {
 	if m := sha256Re.FindStringSubmatch(text); m != nil {
 		return m[1], nil
 	}
-	if failed && text != errNoFile.Error() && text != ErrDenied.Error() && text != ErrNotAllowed.Error() {
+	nothing := func(err error) bool { return text == err.Error() } // the host has no file there for this guest
+	if failed && !slices.ContainsFunc([]error{errNoFile, errNotFile, errNotRegular, errTooLarge, ErrOutside, ErrDenied, ErrNotAllowed}, nothing) {
 		return "", fmt.Errorf("couldn't ask the host about %s: %s", rel, text)
 	}
 	return "", nil

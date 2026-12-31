@@ -4,6 +4,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // Match reports whether a slash-separated path relative to the root matches pattern, with gitignore-like rules:
@@ -18,7 +19,7 @@ import (
 // A pattern path.Match can't parse matches nothing, so checkPattern refuses one before it can reach a denylist.
 func Match(pattern, rel string, fold bool) bool {
 	if fold {
-		pattern, rel = strings.ToLower(pattern), strings.ToLower(rel)
+		pattern, rel = foldName(pattern), foldName(rel)
 	}
 	anchored := strings.HasPrefix(pattern, "/")
 	pattern = strings.TrimPrefix(pattern, "/")
@@ -82,3 +83,25 @@ func matchAny(patterns []string, rel string, deny bool) bool {
 }
 
 func sortStrings(list []string) { sort.Strings(list) }
+
+// ligatures are the letters a Mac's disk takes for several plain ones.
+var ligatures = strings.NewReplacer("ß", "ss", "ﬀ", "ff", "ﬁ", "fi", "ﬂ", "fl", "ﬃ", "ffi", "ﬄ", "ffl", "ﬅ", "st", "ﬆ", "st")
+
+// foldName is a name as a disk that ignores case compares it. More than lower case: a Mac's also takes "ſ" for "s",
+// and skips invisible characters, so ".vſcode" there is the host's .vscode.
+func foldName(name string) string {
+	plain := true
+	for i := 0; i < len(name) && plain; i++ {
+		plain = name[i] < 0x80
+	}
+	if plain {
+		return strings.ToLower(name)
+	}
+	name = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return unicode.ToLower(unicode.ToUpper(r))
+	}, name)
+	return ligatures.Replace(name)
+}

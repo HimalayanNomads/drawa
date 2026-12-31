@@ -258,6 +258,14 @@ func TestOfflineWorkGoesBackAgain(t *testing.T) {
 	if sent, _, _, err := link.ReturnOffline(context.Background(), OfflineWorks()[0]); err != nil || len(sent) != 0 {
 		t.Fatalf("nothing new to send: %v %v", sent, err)
 	}
+	// the host made a folder of a file sent earlier: the rest of the work still goes
+	os.Remove(filepath.Join(root, "win.txt"))
+	os.Mkdir(filepath.Join(root, "win.txt"), 0o755)
+	os.WriteFile(filepath.Join(work.Dir, "later.txt"), []byte("later\n"), 0o644)
+	if _, _, _, err := link.ReturnOffline(context.Background(), OfflineWorks()[0]); err != nil {
+		t.Fatalf("one odd path stops them all: %v", err)
+	}
+	waitPending(t, h, 1)
 }
 
 // What a guest gives back waits in the state for a page that was reloading, and never ends up in a commit.

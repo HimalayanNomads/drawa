@@ -134,7 +134,7 @@ persist(
         }
         const p = got.get(c.id);
         got.delete(c.id); // replayed cards let go of their transcript: a long restore doesn't hold every one till the end
-        await resume({ ...c, id: c.id, backend: c.backend ?? 'claude' }, c, { got: p, quiet: true });
+        await resume({ ...c, id: c.id, backend: c.backend ?? 'claude' }, c, { got: p, quiet: true, where: c });
         // layouts saved before modes were per card carry one global mode (all.mode)
         const S = cards.find(s => s.sid === c.id);
         if (S) {

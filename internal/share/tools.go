@@ -110,13 +110,13 @@ func (c *call) readGuarded(p string) (data []byte, rel string, err error) {
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || info.IsDir() {
-		return nil, rel, errors.New("not a file (use list_dir for folders)")
+		return nil, rel, errNotFile
 	}
 	if !info.Mode().IsRegular() {
-		return nil, rel, errors.New("not a regular file")
+		return nil, rel, errNotRegular
 	}
 	if info.Size() > maxSharedFile {
-		return nil, rel, errors.New("file too large to share")
+		return nil, rel, errTooLarge
 	}
 	data, err = io.ReadAll(io.LimitReader(f, maxSharedFile))
 	return data, rel, err

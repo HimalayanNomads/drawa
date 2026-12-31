@@ -64,12 +64,14 @@ echo new > src/a.txt; rm -r old; mkdir -p dist; echo out > dist/app.js; printf '
 echo evil > CLAUDE.md; echo evil > docs/rules.md; mv web web2
 mkdir -p .git/hooks .claude node_modules/.bin new; echo evil > .git/hooks/pre-commit; echo '{}' > .claude/settings.json
 echo evil > node_modules/.bin/x; echo evil > new/package.json; echo evil > new/HEAD; echo k > new/.env
-ln -s /etc/passwd leak; mkfifo pipe; echo big > ig.txt`}
+ln -s /etc/passwd leak; mkfifo pipe; echo big > ig.txt; echo empty > dev.db`}
 	h, root, token := writeHost(t, map[string]string{"src/a.txt": "x\n", "old/b.txt": "b\n", "keep/c.txt": "c\n", "docs/rules.md": "# rules\n",
-		"web/package.json": "{}\n", "web/i.ts": "i\n", ".gitignore": "dist/\nig.txt\n", "CLAUDE.md": "# mine\n"}, runner)
+		"web/package.json": "{}\n", "web/i.ts": "i\n", ".gitignore": "dist/\nig.txt\ndev.db\n", "CLAUDE.md": "# mine\n"}, runner)
 	os.Symlink("docs/rules.md", filepath.Join(root, "AGENTS.md"))
-	os.WriteFile(filepath.Join(root, "ig.txt"), []byte("ignored\n"), 0o644)
-	os.Chtimes(filepath.Join(root, "ig.txt"), time.Unix(1e9, 0), time.Unix(1e9, 0))
+	for _, rel := range []string{"ig.txt", "dev.db"} {
+		os.WriteFile(filepath.Join(root, rel), []byte("ignored\n"), 0o644)
+		os.Chtimes(filepath.Join(root, rel), time.Unix(1e9, 0), time.Unix(1e9, 0))
+	}
 	var live string
 	runner.during = func(source string) { live = source + "|" + content(root, "src/a.txt") }
 	text := build(t, h, token)
@@ -77,7 +79,7 @@ ln -s /etc/passwd leak; mkfifo pipe; echo big > ig.txt`}
 		t.Fatalf("it ran in %s, and the project had %q", source, was)
 	}
 	for rel, want := range map[string]string{"src/a.txt": "new\n", "dist/app.js": "out\n", "keep/c.txt": "c\n", "CLAUDE.md": "# mine\n", "docs/rules.md": "# rules\n",
-		"web/package.json": "{}\n", "web2/i.ts": "i\n", "ig.txt": "big\n"} {
+		"web/package.json": "{}\n", "web2/i.ts": "i\n", "ig.txt": "big\n", "dev.db": "ignored\n"} {
 		if got := content(root, rel); got != want {
 			t.Errorf("%s = %q, want %q", rel, got, want)
 		}
@@ -189,10 +191,11 @@ func TestSandboxStartsWithNestedDeniedPaths(t *testing.T) {
 	if runner.Name() == "" {
 		t.Skip("no sandbox on this machine")
 	}
-	root := gitProject(t, map[string]string{"secrets/web.env": "leak-1\n", "a/.env": "leak-2\n", "web/x.txt": "x\n"})
+	root := gitProject(t, map[string]string{"secrets/web.env": "leak-1\n", "a/.env": "leak-2\n", "web/x.txt": "x\n", "plain.conf": "leak-3\n"})
 	os.Symlink("../secrets/web.env", filepath.Join(root, "web", ".env"))
+	os.Symlink("plain.conf", filepath.Join(root, "c.env"))
 	os.Symlink("../secrets/web.env", filepath.Join(root, "a", "b.env"))
-	spec, err := runSpecFor(root, root, Command{Argv: []string{"/bin/sh", "-c", "cat secrets/web.env a/.env web/.env; echo ran"}}, DefaultConfig())
+	spec, err := runSpecFor(root, root, Command{Argv: []string{"/bin/sh", "-c", "cat secrets/web.env a/.env web/.env plain.conf; echo ran"}}, DefaultConfig())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -68,6 +68,8 @@ export interface ShareEdit {
   by?: ApprovedBy;
   review?: ReviewState;
   reviewNote?: string;
+  leadsTo?: string; // the file approving writes, when path is a link to it
+  steers?: boolean; // it changes what the host's agents, CI or build do
 }
 
 /** One line of the share feed: its type, and what that type carries. */

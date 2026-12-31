@@ -18,8 +18,9 @@ var everything = Role{Read: []string{"**"}, Write: []string{"**"}}
 
 // bringBack writes what a command changed in its copy of the project to the project itself. before has the hash of each
 // file the copy started with. It returns what to tell the guest. Left in the copy: what's denied or protected (named
-// so, or led to by a link of the host's), links, and any file the host changed after the run started.
-func (c *call) bringBack(command, dir string, before map[string]string, started time.Time) string {
+// so, or led to by a link of the host's), links, any file the host changed after the run started, and any file of the
+// host's that git ignores, unless it's one of the command's outputs.
+func (c *call) bringBack(name string, command Command, dir string, before map[string]string, started time.Time) string {
 	h := c.host
 	changed, removed, left := h.changesIn(dir, before)
 	h.edits.Lock()
@@ -30,15 +31,14 @@ func (c *call) bringBack(command, dir string, before map[string]string, started 
 	if !here {
 		return ""
 	}
-	guarded := protectedTargets(h.Root())
 	var done []string
 	each := func(rel string, write func(abs string) error) {
 		abs, _, realRel, err := h.guard.Paths(everything, rel, true)
-		if err == nil && (protected(rel) || protected(realRel) || inAny(guarded, realRel)) {
+		if err == nil && (protected(rel) || protected(realRel) || h.guard.steers(rel, realRel)) {
 			err = ErrDenied
 		}
 		if err == nil {
-			err = unchangedSince(abs, before[rel], started)
+			err = replaceable(abs, before[rel], started, matchAny(command.Outputs, rel, true))
 		}
 		if err == nil {
 			err = write(abs)
@@ -82,10 +82,10 @@ func (c *call) bringBack(command, dir string, before map[string]string, started 
 		return ""
 	}
 	h.guard.Record(AuditEntry{Guest: c.guest.ID, Name: c.guest.Name, Tool: "command_changes",
-		Args: map[string]any{"command": command, "written": someOf(done), "left": someOf(left)}, Result: "ok"})
+		Args: map[string]any{"command": name, "written": someOf(done), "left": someOf(left)}, Result: "ok"})
 	note := fmt.Sprintf("\n(changed in the project: %s)\n", someOf(done))
 	if len(left) > 0 {
-		note += fmt.Sprintf("(not brought into the project, because only the host may change them or they changed there meanwhile: %s)\n", someOf(left))
+		note += fmt.Sprintf("(not brought into the project, because only the host may change them, they changed there meanwhile, or git ignores them and the host doesn't list them in the command's outputs: %s)\n", someOf(left))
 	}
 	return note
 }
@@ -100,9 +100,10 @@ func someOf(list []string) string {
 	return strings.Join(list, ", ")
 }
 
-// unchangedSince: the project's file is still the one the copy started from (hash), or, when the copy had none (git
-// ignores it), wasn't written since the run started.
-func unchangedSince(abs, hash string, started time.Time) error {
+// replaceable: the project's file is still the one the copy started from (hash). When the copy had none (git ignores
+// it) it may be the host's only one, a local database say: just an output the host named, not written since the run
+// started, may be replaced.
+func replaceable(abs, hash string, started time.Time, output bool) error {
 	info, err := os.Stat(abs)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		if hash != "" {
@@ -117,6 +118,9 @@ func unchangedSince(abs, hash string, started time.Time) error {
 		return errors.New("not a regular file")
 	}
 	if hash == "" {
+		if !output {
+			return errors.New("ignored by git, and not one of the command's outputs")
+		}
 		if !info.ModTime().Before(started) {
 			return errors.New("changed meanwhile")
 		}
@@ -187,12 +191,6 @@ func hadIn(before map[string]string, dir string) bool {
 	return false
 }
 
-// inAny: rel is one of paths or in one of them, on a disk that may ignore case.
-func inAny(paths []string, rel string) bool {
-	rel = strings.ToLower(rel) + "/"
-	return slices.ContainsFunc(paths, func(p string) bool { return strings.HasPrefix(rel, strings.ToLower(p)+"/") })
-}
-
 // readCopied reads a file the command left in its copy, and only that: the command made it, so it may be a link to one
 // of the host's own files, a pipe, or (on macOS, where a process can outlive the run) become one now.
 func readCopied(dir, rel string) ([]byte, os.FileMode, error) {
@@ -215,28 +213,4 @@ func readCopied(dir, rel string) ([]byte, os.FileMode, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxCheckBytes))
 	return data, info.Mode(), err
-}
-
-// protectedTargets are where the project's own protected and denied links lead: writing docs/agents.md changes what
-// CLAUDE.md -> docs/agents.md says.
-func protectedTargets(root string) []string {
-	var out []string
-	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == root {
-			return nil
-		}
-		if d.IsDir() && (d.Name() == "node_modules" || d.Name() == ".git") {
-			return filepath.SkipDir
-		}
-		if d.Type()&fs.ModeSymlink == 0 {
-			return nil
-		}
-		if rel, err := filepath.Rel(root, p); err == nil && protected(filepath.ToSlash(rel)) {
-			if inner, _, ok := linkTarget(root, p); ok {
-				out = append(out, inner)
-			}
-		}
-		return nil
-	})
-	return out
 }

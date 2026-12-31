@@ -19,11 +19,14 @@ import (
 )
 
 var (
-	errNoSuch  = errors.New("no such file or folder")
-	errNoFile  = errors.New("no such file")
-	errNotDir  = errors.New("not a folder")
-	ErrUnknown = errors.New("not a guest of this session (wrong token, kicked, or sharing stopped)")
-	errExpired = errors.New("this invite code expired before it was used: ask the host for a new one")
+	errNoSuch     = errors.New("no such file or folder")
+	errNoFile     = errors.New("no such file")
+	errNotFile    = errors.New("not a file (use list_dir for folders)")
+	errNotRegular = errors.New("not a regular file")
+	errTooLarge   = errors.New("file too large to share")
+	errNotDir     = errors.New("not a folder")
+	ErrUnknown    = errors.New("not a guest of this session (wrong token, kicked, or sharing stopped)")
+	errExpired    = errors.New("this invite code expired before it was used: ask the host for a new one")
 )
 
 // inviteTTL is how long an invite code works before its first hello. The hello swaps it for a token only the

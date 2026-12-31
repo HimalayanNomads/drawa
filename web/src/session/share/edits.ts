@@ -51,10 +51,12 @@ function editRow(edit: ShareEdit) {
   row.open = edit.state === EditState.Pending;
   const summary = make('summary');
   summary.append(
-    make('b', '', edit.path),
+    make('b', '', edit.leadsTo ? `${edit.path} → ${edit.leadsTo}` : edit.path),
     make('span', 'share-meta', `${edit.guestName} · ${stateWords(edit)} · ${ago(edit.created)}`),
   );
   row.append(summary);
+  if (edit.steers && edit.state === EditState.Pending)
+    row.append(make('p', 'share-reason', 'This changes what your agents, CI or build do.'));
   if (edit.reason) row.append(make('p', 'share-reason', edit.reason));
   if (edit.review) {
     // the reviewer's reason is the host's own agent's words about the diff, shown as plain text

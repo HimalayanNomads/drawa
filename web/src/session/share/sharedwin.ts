@@ -56,7 +56,10 @@ const pressAway = new WeakMap<HTMLElement, (event: PointerEvent) => void>();
 const idOf = (el: HTMLElement) => el.dataset.id ?? '';
 const copyFor = (el: HTMLElement) => loaded?.copyOf(idOf(el));
 const windowOf = (id: string) => items('shared').find(el => el.dataset.id === id);
-export const textOf = (el: HTMLElement) => copyFor(el)?.text.toString() ?? '';
+export const textOf = (el: HTMLElement) => {
+  const copy = copyFor(el);
+  return copy && loaded ? loaded.wholeText(copy) : '';
+};
 const part = <T extends HTMLElement>(el: HTMLElement, selector: string) => el.querySelector<T>(selector)!;
 
 /** Take a window off the canvas for good, without an Undo (it moved: a scratchpad shared, or sharing stopped). */
