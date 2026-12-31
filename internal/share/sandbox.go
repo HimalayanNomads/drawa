@@ -142,7 +142,7 @@ func masks(source string, cfg *Config) ([]string, error) {
 // the host runs or follows later: BuiltinWriteDeny, BuiltinAlwaysAsk (agent instructions, CI, build and install
 // files), node_modules (npm runs its .bin and its packages' code), and git's and Drawa's own folders.
 func protected(rel string) bool {
-	return matchAny(BuiltinWriteDeny, rel, true) || matchAny(BuiltinAlwaysAsk, rel, true) ||
+	return matchAny(BuiltinWriteDeny, rel, true) || asksFirst(rel) ||
 		matchAny([]string{"node_modules/", ".git/", ".drawa/"}, rel, true)
 }
 

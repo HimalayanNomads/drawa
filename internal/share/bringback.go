@@ -150,7 +150,7 @@ func (h *Host) changesIn(dir string, before map[string]string) (changed, removed
 			return skipDir(d)
 		}
 		if d.IsDir() {
-			if protected(rel) && !hadIn(before, rel) {
+			if protected(rel+"/-") && !hadIn(before, rel) { // (as something in it: a folder may be named build)
 				left = append(left, rel+"/")
 				return filepath.SkipDir
 			}

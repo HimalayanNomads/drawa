@@ -519,6 +519,7 @@ async function revoke(id: string, title: string) {
   for (let tries = 0; hosting(); tries++) {
     // a create still on its way would put it back (a closing page can't wait: removeUnlisted makes up for it)
     while (busy[SharedSide.Host] && !leaving) await wait(BATCH_MS);
+    if (copies.has(id)) return; // shared again meanwhile
     const [reply] = await send(SharedSide.Host, [{ op: SharedOp.Remove, win: id }], true).catch(() => []);
     if (reply && (!reply.error || reply.error === 'no such window')) return;
     if (!tries) toast(`Guests may still see “${title}”: taking it from them failed. Trying again.`);

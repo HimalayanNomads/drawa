@@ -159,7 +159,7 @@ func TestPatternsThatMatchNothing(t *testing.T) {
 
 func TestInstallAndBuildFilesAlwaysAsk(t *testing.T) {
 	for _, rel := range []string{"requirements.txt", "requirements-dev.txt", "Pipfile.lock", "poetry.lock", "Cargo.lock", "docker-compose.override.yml", "web/vite.config.ts", "go.sum"} {
-		if !matchAny(BuiltinAlwaysAsk, rel, true) {
+		if !asksFirst(rel) {
 			t.Errorf("%s is written without asking", rel)
 		}
 	}

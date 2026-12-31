@@ -300,6 +300,10 @@ func (h *Host) Reinvite(id string) (Guest, string, error) {
 	}
 	guest.Transport, guest.invited = "", time.Now()
 	guest.events = nil // for the connection that's gone; what still matters is told again (Held)
+	select {
+	case guest.wake <- struct{}{}: // if it isn't gone, its wait ends now
+	default:
+	}
 	h.changed()
 	return *guest, token, nil
 }
@@ -591,10 +595,15 @@ func (h *Host) Events(ctx context.Context, token string, after int, wait time.Du
 	if err != nil {
 		return nil, err
 	}
+	hash := sha256.Sum256([]byte(token))
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	for {
 		h.mu.Lock()
+		if h.guests[guest.ID] == guest && guest.hash != hash { // a new code was made meanwhile: this connection is over
+			h.mu.Unlock()
+			return nil, ErrUnknown
+		}
 		if h.guests[guest.ID] != guest { // kicked: its last event says so
 			h.mu.Unlock()
 			return []Event{{Type: "kicked", Reason: "The host ended your access."}}, nil

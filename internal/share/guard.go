@@ -158,7 +158,18 @@ func (g *Guard) Paths(role Role, p string, write bool) (abs, rel, realRel string
 
 // alwaysAsk: an edit to rel (or to realRel, where it leads) waits for the host whatever the guest's mode.
 func alwaysAsk(rel, realRel string) bool {
-	return matchAny(BuiltinAlwaysAsk, rel, true) || (realRel != "" && matchAny(BuiltinAlwaysAsk, realRel, true))
+	return asksFirst(rel) || (realRel != "" && asksFirst(realRel))
+}
+
+// asksFirst: the file rel is one of BuiltinAlwaysAsk. A name there is a file's own, not that of a folder it's in, or
+// Bazel's BUILD would cover all of build/.
+func asksFirst(rel string) bool {
+	for _, pattern := range BuiltinAlwaysAsk {
+		if Match(pattern, rel, true) && (strings.HasSuffix(pattern, "/") || Match(pattern, path.Base(rel), true)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Denied: rel is on the denylist for this kind of access, whatever the role says.
@@ -229,6 +240,9 @@ func findLinks(root string, cfg *Config) *links {
 		}
 		rel = filepath.ToSlash(rel)
 		read, write, ask := denied(cfg, rel, false), denied(cfg, rel, true), alwaysAsk(rel, "")
+		if info, err := os.Stat(p); ask && err == nil && info.IsDir() {
+			ask = asksFirst(rel + "/-") // a folder's name
+		}
 		if !read && !write && !ask {
 			return nil
 		}

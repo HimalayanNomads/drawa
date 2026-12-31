@@ -104,7 +104,11 @@ func Join(info JoinInfo, feed *Feed) (*Link, error) {
 		Host: info.Host, heard: map[string]int{}, proposed: map[string]string{}, sentBack: map[string]string{}, decided: map[string]Event{},
 		Project: cleanName(info.Project), Role: cleanName(info.Role), token: info.Token, tailnet: info.Tailnet, feed: feed,
 		ctx: ctx, cancel: cancel, calls: map[string]chan []Chunk{}, cards: map[string]bool{}, returns: map[string]int{},
-		http: &http.Client{Transport: &http.Transport{DialContext: tailnet.DialContext}}, // no proxy: see tailnet.Dialer
+		http: &http.Client{Transport: &http.Transport{DialContext: tailnet.DialContext}, // no proxy: see tailnet.Dialer
+			// the host's answers are the host's: a redirect could lead to what listens on this machine
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return errors.New("the host's address redirects elsewhere")
+			}},
 	}, nil
 }
 

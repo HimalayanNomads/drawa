@@ -399,7 +399,7 @@ var errNoRepo = errors.New("the shared folder is not a git repository")
 
 func (h *Host) findRepos() []string {
 	var found []string
-	if _, err := h.git(4<<10, "rev-parse", "--git-dir"); err == nil {
+	if _, err := h.git(4<<10, "rev-parse", "--git-dir"); err == nil && !h.ignoredByParent() {
 		found = append(found, "")
 	}
 	root := h.guard.Root()
@@ -419,6 +419,16 @@ func (h *Host) findRepos() []string {
 		return nil
 	})
 	return found
+}
+
+// ignoredByParent: the repository git finds is one around the shared folder that ignores it (a home folder of dotfiles):
+// it would list no files at all.
+func (h *Host) ignoredByParent() bool {
+	if _, err := h.git(4<<10, "check-ignore", "-q", h.guard.Root()); err != nil {
+		return false
+	}
+	tracked, err := h.git(4<<10, "ls-files")
+	return err == nil && tracked == ""
 }
 
 // at is the absolute folder of a repository repos listed.

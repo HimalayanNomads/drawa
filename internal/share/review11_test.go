@@ -12,12 +12,12 @@ import (
 func TestMoreBuildFilesAlwaysAsk(t *testing.T) {
 	for _, rel := range []string{"binding.gyp", "native/common.gypi", "pytest.ini", ".mocharc.json", "web/.mocharc.yml", ".lintstagedrc", ".lintstagedrc.yaml", ".eslintrc.json", ".babelrc",
 		".prettierrc", "jest.config.json", "SConstruct", "wscript", "configure", "build.zig", "project/plugins.sbt", "default.nix", "BUILD", ".config/nextest.toml"} {
-		if !matchAny(BuiltinAlwaysAsk, rel, true) {
+		if !asksFirst(rel) {
 			t.Errorf("%s doesn't", rel)
 		}
 	}
 	for _, rel := range []string{"src/arc.js", "src/main.go", "docs/build.md", "config/app.json"} {
-		if matchAny(BuiltinAlwaysAsk, rel, true) {
+		if asksFirst(rel) {
 			t.Errorf("%s does", rel)
 		}
 	}

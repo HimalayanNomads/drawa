@@ -50,11 +50,11 @@ func TestToolConfigsAlwaysAsk(t *testing.T) {
 		}
 	}
 	for _, rel := range []string{".prettierrc.js", "web/.mocharc.cjs", ".lintstagedrc.mjs", "gulpfile.js", "Gruntfile.js", "a/BUILD.bazel", "WORKSPACE", "rules.bzl"} {
-		if !matchAny(BuiltinAlwaysAsk, rel, true) {
+		if !asksFirst(rel) {
 			t.Errorf("%s doesn't", rel)
 		}
 	}
-	if matchAny(BuiltinAlwaysAsk, "src/arc.js", true) {
+	if asksFirst("src/arc.js") {
 		t.Error("src/arc.js does")
 	}
 }

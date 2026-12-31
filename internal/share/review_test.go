@@ -94,7 +94,7 @@ func TestOtherAgentsAndHookConfigsAreProtected(t *testing.T) {
 		}
 	}
 	for _, rel := range []string{"GEMINI.md", "sub/GEMINI.md", "AGENTS.md"} {
-		if !matchAny(BuiltinAlwaysAsk, rel, true) {
+		if !asksFirst(rel) {
 			t.Errorf("%s doesn't wait for the host", rel)
 		}
 	}

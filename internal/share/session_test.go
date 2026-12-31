@@ -344,7 +344,7 @@ func TestCommandsCantReadTheHostsEnvironment(t *testing.T) {
 
 func TestCIAndBuildFilesAlwaysAsk(t *testing.T) {
 	for _, rel := range []string{".gitlab-ci.yml", ".circleci/config.yml", "Jenkinsfile", "docker-compose.yaml", "compose.yml", "app/build.gradle", "CMakeLists.txt", "pom.xml"} {
-		if !matchAny(BuiltinAlwaysAsk, rel, true) {
+		if !asksFirst(rel) {
 			t.Errorf("%s is written without asking", rel)
 		}
 	}
