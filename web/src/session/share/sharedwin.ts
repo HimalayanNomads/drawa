@@ -3,7 +3,7 @@
 // or Ctrl+K "Share this window…") and gives each guest view or edit; guests see it appear. The copies and their
 // sync live in sharedsync.ts, loaded with the first shared window so Yjs stays out of the page until then.
 
-import { drop as dropItem, items, park, type Rect, savedRect } from '../../canvas/core/items';
+import { bulk, drop as dropItem, items, park, type Rect, savedRect } from '../../canvas/core/items';
 import { menuSection } from '../../canvas/core/menu';
 import { W } from '../../canvas/core/placegeom';
 import { spotBeside } from '../../canvas/core/placement';
@@ -13,6 +13,7 @@ import { changed } from '../../canvas/core/view';
 import { makeWindow, removeButton, winTitle } from '../../canvas/core/window';
 import { active } from '../../canvas/core/winkeys';
 import { forget } from '../../canvas/graph/graph';
+import { dropLinks } from '../../canvas/graph/links';
 import { inkOnto, takeInk } from '../../canvas/ink/stroke';
 import { docWindow, MAX } from '../../items/doc';
 import type { Editor } from '../../lib/codeedit';
@@ -73,7 +74,25 @@ export const textOf = (el: HTMLElement) => {
 };
 const part = <T extends HTMLElement>(el: HTMLElement, selector: string) => el.querySelector<T>(selector)!;
 
-/** Take a window off the canvas for good, without an Undo (it moved: a scratchpad shared, or sharing stopped). */
+/** Put the window `make` makes, under the same id, in the place of `old` (a scratchpad shared, or sharing stopped): its
+ *  arrows, its group, its line to the card that made it and the ink on it stay. */
+function replace(old: HTMLElement, make: () => HTMLElement) {
+  const ink = takeInk(old);
+  const edges = forget(old);
+  const arrows = dropLinks(old);
+  park(old);
+  const el = make();
+  inkOnto(part(el, '.mdoc-b'), ink);
+  bulk(true); // a card that takes in the windows its agent makes leaves this one where it is
+  edges(el);
+  bulk(false);
+  arrows(el);
+  dropItem(old); // after the new one is there: its group keeps the id
+  changed();
+  return el;
+}
+
+/** Take a window off the canvas for good, without an Undo (it isn't shared with this guest any more). */
 function removeNow(el: HTMLElement) {
   forget(el);
   park(el);
@@ -323,11 +342,7 @@ async function shareDoc(doc: HTMLElement) {
   }
   if (!doc.isConnected) return void module.removeShared(id); // closed meanwhile
   const rect = savedRect(doc);
-  const ink = takeInk(doc);
-  removeNow(doc);
-  const el = sharedWindow({ id, side: SharedSide.Host, title, rect });
-  inkOnto(part(el, '.mdoc-b'), ink);
-  void openRights(el);
+  void openRights(replace(doc, () => sharedWindow({ id, side: SharedSide.Host, title, rect })));
 }
 
 /** Stop sharing a window: it's a scratchpad of yours again, with the text it has now (several, when that's more than
@@ -342,10 +357,7 @@ export async function unshare(el: HTMLElement) {
   if (!el.isConnected) return; // asked for twice, or removed meanwhile
   const rect = savedRect(el);
   const [text, ...more] = splitText(textOf(el), MAX);
-  const ink = takeInk(el);
-  removeNow(el);
-  const doc = docWindow({ id, title, text, rect });
-  inkOnto(part(doc, '.mdoc-b'), ink);
+  replace(el, () => docWindow({ id, title, text, rect }));
   more.forEach((part, index) => docWindow({ title: `${title} (${index + 2})`, text: part }));
   if (more.length) toast(`“${title}” is longer than one scratchpad holds, so it’s in ${more.length + 1}.`);
   await loaded?.removeShared(id);

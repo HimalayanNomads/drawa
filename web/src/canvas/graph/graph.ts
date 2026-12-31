@@ -545,17 +545,19 @@ export const onForget = (fn: (el: HTMLElement) => void) => {
   forgotten.push(fn);
 };
 
-/** A node left the canvas: drop every edge pointing at it. Returns what brings them back (an undone delete). */
+/** A node left the canvas: drop every edge pointing at it. Returns what brings them back (an undone delete), or
+ *  puts them on the window that took its place. */
 export function forget(el: HTMLElement) {
   const had = [...edges.values()].flatMap(m => m.get(el) ?? []).map(e => ({ S: e.S, counts: { ...e.counts } }));
   for (const S of edges.keys()) unlink(S, el);
   for (const fn of forgotten) fn(el);
-  return () => {
+  return (to = el) => {
     for (const h of had)
       if (h.S.card.isConnected) {
-        const e = edge(h.S, el);
+        const e = edge(h.S, to);
         Object.assign(e.counts, h.counts);
         paintEdge(e);
+        if (to !== el && owning.some(act => h.counts[act])) for (const fn of ownedFns) fn(h.S.card, to);
       }
     redraw();
   };

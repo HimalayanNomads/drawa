@@ -678,6 +678,7 @@ function pulledIn(g: HTMLElement, el: HTMLElement) {
 function onRemoved(el: HTMLElement) {
   const g = groupOf(el);
   if (!g || g === el) return;
+  if (byIds().has(el.dataset.id!)) return; // another window took its place, under its id
   if (lastOne(g, el))
     removeUndoably(g); // removed some other way than its ×: the frame still doesn't stay empty
   else
