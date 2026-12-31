@@ -354,7 +354,9 @@ func (h *Host) sharedTell(w *sharedWin, event Event, except string) {
 		}
 	}
 	if except != hostName {
-		h.feed.Push(event.line())
+		line := event.line()
+		line["side"] = hostName
+		h.feed.Push(line)
 	}
 }
 

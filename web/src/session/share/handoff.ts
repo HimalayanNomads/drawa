@@ -4,7 +4,7 @@ import { api, post, q } from '../../lib/api';
 import { button, iconButton, LUCIDE, make, notice, saveFile, toast } from '../../lib/dom';
 import { enhance } from '../../lib/select';
 import { save } from '../../lib/store';
-import { ownsServer } from '../../lib/tabs';
+import { browserId, ownsServer } from '../../lib/tabs';
 import type { Session } from '../../types/session';
 import type { FeedLine, ShareGuest } from '../../types/share';
 import { offerGuests, refreshFallbackPicker } from '../card/backendpicker';
@@ -275,10 +275,15 @@ export async function hostCard() {
   return session;
 }
 
-async function takeOver(id: string, offline = false) {
+async function takeOver(id: string, offline = false, asked = false) {
   try {
-    const { markdown } = await post('share', { op: 'handoff-context', id });
+    const { markdown, taken } = await post('share', { op: 'handoff-context', id, browser: browserId });
     if (incoming !== id) return;
+    if (taken) {
+      incoming = undefined;
+      if (asked) toast('Another browser of yours has this one: take it over there, or close that browser first.');
+      return;
+    }
     if (offline) return void (await takeOffline(id, markdown));
     const session = await hostCard();
     if (incoming !== id) return;
@@ -385,7 +390,7 @@ function offerTakeover(line: FeedLine) {
       : `${line.project || 'The host'} shared a conversation for you to continue.`,
     button('Take it over', 'primary', () => {
       asking.remove();
-      void takeOver(id, offline);
+      void takeOver(id, offline, true);
     }),
     button('Decline', '', async () => {
       asking.remove();
@@ -516,6 +521,11 @@ onShareChange(() => {
   if (!ownsServer()) return; // one tab asks: the one the feed reaches
   const pending = shareState?.guest?.pending;
   if (pending?.type === 'takeover') offerTakeover(pending);
+  else if (incomingOffer?.isConnected) {
+    // another browser of yours took it, or the host took it back
+    incomingOffer.remove();
+    incoming = undefined;
+  }
   if (pending?.type === 'release') offerRelease(pending);
   if (shareState?.host.returned) offerReturn(shareState.host.returned);
 });

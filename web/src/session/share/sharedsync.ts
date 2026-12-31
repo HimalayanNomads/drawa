@@ -111,7 +111,11 @@ export function openCopy(o: {
   right: SharedRight;
   state?: Uint8Array;
 }) {
-  const had = copies.get(o.id);
+  let had = copies.get(o.id);
+  if (had && had.side !== o.side && o.side === SharedSide.Host) {
+    windowHooks.gone(o.id, ''); // a host you've joined had taken your own window's id
+    had = undefined;
+  }
   if (had) {
     const unsent = had.pending.length > 0 || !!had.inflight;
     had.right = o.right;
@@ -189,9 +193,48 @@ export function closeCopy(id: string) {
   copy.doc.destroy();
 }
 
+const dirty = new Set<string>(); // changed since their last save
+const LATE = 'drawa:shared-late:';
+/** What a closing page left for a window (null: nothing, or storage is off). `drop`: it's saved properly now. */
+function lateState(id: string, drop = false) {
+  try {
+    if (drop) localStorage.removeItem(LATE + id);
+    return localStorage.getItem(LATE + id);
+  } catch {
+    return null;
+  }
+}
+/** A closing page can't wait for IndexedDB: what isn't saved yet goes where it's written at once, till the next save. */
+function saveLate() {
+  for (const id of dirty) {
+    const copy = copies.get(id);
+    if (!copy || copy.resend || copy.reread !== null) continue;
+    try {
+      const data = toBase64(Y.encodeStateAsUpdate(copy.doc));
+      localStorage.setItem(LATE + id, JSON.stringify({ anew: copy.anew, data }));
+    } catch {
+      // no room: the save under way may still make it
+    }
+  }
+}
+/** The host's own copy of a window as it was last saved here. */
+export async function savedState(id: string) {
+  const blob = await getBlob(`shared:${id}`);
+  const saved = blob && new Uint8Array(await blob.arrayBuffer());
+  try {
+    const late = JSON.parse(lateState(id) ?? 'null');
+    if (!late) return saved;
+    const state = fromBase64(late.data);
+    return saved && !late.anew ? Y.mergeUpdates([saved, state]) : state;
+  } catch {
+    return saved;
+  }
+}
+
 /** The host's own copies keep their content on this machine (IndexedDB), a second after the last change. */
 function save(copy: Copy) {
   if (copy.side !== SharedSide.Host || copy.resend || copy.reread !== null) return; // (half read: the copy saved before is whole)
+  dirty.add(copy.id);
   clearTimeout(saveTimers.get(copy.id));
   saveTimers.set(
     copy.id,
@@ -207,11 +250,14 @@ if (savedElsewhere) savedElsewhere.onmessage = ({ data }: MessageEvent<string>) 
 async function keep(copy: Copy) {
   const key = `shared:${copy.id}`;
   const write = async () => {
+    const late = lateState(copy.id);
+    const kept = copy.anew ? undefined : await savedState(copy.id);
     const mine = Y.encodeStateAsUpdate(copy.doc);
-    const kept = copy.anew ? undefined : await getBlob(key);
-    const all = kept ? Y.mergeUpdates([new Uint8Array(await kept.arrayBuffer()), mine]) : mine;
+    const all = kept ? Y.mergeUpdates([kept, mine]) : mine;
     await putBlob(key, new Blob([all as Uint8Array<ArrayBuffer>]));
     copy.anew = false;
+    if (!saveTimers.has(copy.id)) dirty.delete(copy.id);
+    if (late === lateState(copy.id)) lateState(copy.id, true);
   };
   await (navigator.locks ? navigator.locks.request('drawa:shared-saved', write) : write()); // one tab at a time
   savedElsewhere?.postMessage(copy.id);
@@ -232,9 +278,8 @@ const store = (copy: Copy) =>
 async function reload(id: string) {
   const had = copies.get(id);
   if (had?.side !== SharedSide.Host || hosting() || had.anew || had.resend || had.reread !== null) return;
-  const blob = await getBlob(`shared:${id}`).catch(() => undefined);
-  if (!blob) return;
-  const state = new Uint8Array(await blob.arrayBuffer());
+  const state = await savedState(id).catch(() => undefined);
+  if (!state) return;
   if (copies.get(id) === had && !hosting()) Y.applyUpdate(had.doc, state, REMOTE);
 }
 
@@ -436,8 +481,10 @@ export async function removeShared(id: string) {
   closeCopy(id);
   clearTimeout(saveTimers.get(id));
   saveTimers.delete(id);
+  dirty.delete(id);
   if (copy.side !== SharedSide.Host) return;
   void dropBlob(`shared:${id}`).catch(() => {});
+  lateState(id, true);
   if (copy.created || copy.inflight) await revoke(id, copy.title);
 }
 
@@ -446,6 +493,7 @@ addEventListener(
   'pagehide',
   () => {
     leaving = true;
+    saveLate();
   },
   true,
 );
@@ -522,7 +570,9 @@ export async function guestChanged() {
 
 /** One shared-window line from the share feed. */
 export function onEvent(line: Record<string, any>) {
-  const copy = copies.get(String(line.win ?? ''));
+  // by id and side: a host you've joined must not reach a window of your own by its id
+  const found = copies.get(String(line.win ?? ''));
+  const copy = found?.side === line.side ? found : undefined;
   switch (line.type) {
     case 'su':
       if (copy) take(copy, { n: line.n, by: String(line.by ?? ''), via: line.via, data: String(line.data ?? '') });
@@ -538,6 +588,7 @@ export function onEvent(line: Record<string, any>) {
       if (copy) compareHash(copy, Number(line.n) || 0, String(line.hash ?? ''));
       break;
     case 'sm': {
+      if (line.side !== SharedSide.Guest) break;
       const made = windowHooks.made({
         win: line.win,
         title: String(line.title ?? ''),

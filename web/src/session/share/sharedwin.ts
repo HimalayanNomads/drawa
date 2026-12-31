@@ -15,7 +15,6 @@ import { active } from '../../canvas/core/winkeys';
 import { forget } from '../../canvas/graph/graph';
 import { inkOnto, takeInk } from '../../canvas/ink/stroke';
 import { docWindow, MAX } from '../../items/doc';
-import { getBlob } from '../../lib/blobs';
 import type { Editor } from '../../lib/codeedit';
 import { ago, button, ICON, iconButton, LUCIDE, make, notice, pressed, toast, uuid } from '../../lib/dom';
 import { command } from '../../lib/keys';
@@ -42,10 +41,20 @@ let loaded: Sync | undefined;
 let loading: Promise<Sync> | undefined;
 /** The copies' module (and Yjs), loaded once something shared turns up. */
 export const sync = () =>
-  (loading ??= import('./sharedsync').then(module => {
-    loaded = module;
-    return module;
-  }));
+  (loading ??= import('./sharedsync').then(
+    module => {
+      loaded = module;
+      return module;
+    },
+    error => {
+      // the server was away just then. Asking again is no use: a browser remembers a failed import till the page goes
+      notice(
+        'Shared windows couldn’t load, so they won’t open or update here. Reload the page to try again.',
+        button('Reload', 'primary', () => location.reload()),
+      );
+      throw error;
+    },
+  ));
 
 const H = 368;
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -77,6 +86,8 @@ export const windowHooks = {
   /** A window is shared with this guest (or its right changed): make its window and copy. */
   made(info: SharedInfo) {
     if (!loaded || (info.right !== SharedRight.View && info.right !== SharedRight.Edit) || !ID.test(info.win)) return;
+    // never one of your own windows by its id, open or not read yet
+    if (loaded.copyOf(info.win)?.side === SharedSide.Host || unread.has(info.win)) return;
     const copy = loaded.openCopy({
       id: info.win,
       side: SharedSide.Guest,
@@ -431,9 +442,8 @@ persist(
     const module = await sync();
     for (const saved of mine)
       try {
-        const blob = await getBlob(`shared:${saved.id}`);
-        if (!blob) throw new Error('its text is saved in another browser, or gone');
-        const state = new Uint8Array(await blob.arrayBuffer());
+        const state = await module.savedState(saved.id);
+        if (!state) throw new Error('its text is saved in another browser, or gone');
         module.openCopy({
           id: saved.id,
           side: SharedSide.Host,

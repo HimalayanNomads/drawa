@@ -105,6 +105,20 @@ func Join(info JoinInfo, feed *Feed) (*Link, error) {
 	}, nil
 }
 
+// Carry takes over what an earlier link to the same host knew of its cards: an agent still at work there goes on with
+// the host's tools, and hears what became of its edits.
+func (l *Link) Carry(old *Link) {
+	if old == nil || old == l || l.Host == "" || old.Host != l.Host {
+		return
+	}
+	old.mu.Lock()
+	cards, proposed := maps.Clone(old.cards), maps.Clone(old.proposed)
+	old.mu.Unlock()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.cards, l.proposed = cards, proposed
+}
+
 // Leave drops the link; calls in flight are answered with an error.
 func (l *Link) Leave() {
 	l.cancel()
@@ -327,6 +341,7 @@ func (l *Link) Event(event Event) {
 		// another member's update or cursor: for the page, never a notice to the agent, and no state refresh each time
 		l.mu.Unlock()
 		line := event.line()
+		line["side"] = "guest"
 		line["by"], line["title"], line["owner"] = cleanName(event.By), cleanTitle(event.Title), cleanName(event.Owner)
 		l.feed.Push(line)
 		return
@@ -492,14 +507,17 @@ func (l *Link) CallRaw(ctx context.Context, tool string, args map[string]any) (s
 		return err.Error(), true
 	}
 	var out strings.Builder
-	failed := false
+	failed, cut := false, false
 	for _, chunk := range chunks {
-		if out.Len()+len(chunk.Text) > maxAnswer {
+		failed = failed || chunk.Error // the last chunk says so, also when the text before it was too long
+		if cut {
+			continue
+		}
+		if cut = out.Len()+len(chunk.Text) > maxAnswer; cut {
 			out.WriteString("\n(answer cut at 1MB)")
-			break
+			continue
 		}
 		out.WriteString(chunk.Text)
-		failed = failed || chunk.Error
 	}
 	return out.String(), failed
 }
@@ -537,7 +555,9 @@ func (l *Link) callTailnet(ctx context.Context, tool string, args map[string]any
 		if json.Unmarshal(scanner.Bytes(), &chunk) != nil {
 			continue
 		}
-		if size += len(chunk.Text); size <= maxAnswer {
+		over := size > maxAnswer // the first chunk past it is kept: CallRaw says there that the answer was cut
+		size += len(chunk.Text)
+		if !over || chunk.Done {
 			chunks = append(chunks, chunk)
 		}
 		if chunk.Done {

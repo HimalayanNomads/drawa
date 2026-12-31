@@ -28,6 +28,7 @@ var (
 	shareMu   sync.Mutex
 	sharing   *share.Host // this project, shared with guests (nil: not sharing)
 	guestLink *share.Link // another person's project this Drawa works on as a guest
+	leftLink  *share.Link // the one before, once left: a new code for the same host takes its cards on
 )
 
 func currentHost() *share.Host {
@@ -94,6 +95,17 @@ func holdPeer(peer, browser string) {
 	peers.Unlock()
 }
 
+// claimPeer is holdPeer for the first browser only: false when another one that's still open has it.
+func claimPeer(peer, browser string) bool {
+	peers.Lock()
+	defer peers.Unlock()
+	if holder, held := peers.holder[peer]; held && holder != browser && peers.open[holder] > 0 {
+		return false
+	}
+	peers.holder[peer] = browser
+	return true
+}
+
 // peerElsewhere says whether another browser that's still open holds peer's connection.
 func peerElsewhere(peer, browser string) bool {
 	peers.Lock()
@@ -120,7 +132,7 @@ func browserOpen(browser string) func() {
 func StopSharing() {
 	shareMu.Lock()
 	host, link := sharing, guestLink
-	sharing, guestLink = nil, nil
+	sharing, guestLink, leftLink = nil, nil, nil
 	shareMu.Unlock()
 	if host != nil {
 		host.Stop()
@@ -315,6 +327,9 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			if body.Brief == "" {
 				args["brief"] = body.Markdown
 			}
+		} else if !claimPeer("takeover:"+body.ID, body.Browser) { // each browser is offered it, and one starts the work
+			okay(map[string]any{"taken": true})
+			return
 		}
 		text, failed := link.CallRaw(r.Context(), tool, args)
 		if failed {
@@ -439,7 +454,12 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		}
 		shareMu.Lock()
 		old := guestLink
-		guestLink = joined
+		if guestLink = joined; old != nil {
+			joined.Carry(old)
+		} else {
+			joined.Carry(leftLink)
+		}
+		leftLink = nil
 		shareMu.Unlock()
 		if old != nil {
 			old.Leave()
@@ -449,7 +469,9 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 	case "leave":
 		shareMu.Lock()
 		old := guestLink
-		guestLink = nil
+		if guestLink = nil; old != nil {
+			leftLink = old
+		}
 		shareMu.Unlock()
 		if old != nil {
 			old.Leave()

@@ -157,6 +157,9 @@ func matchesAt(lines []string, old []hunkLine, at int, loose bool) bool {
 	return true
 }
 
+// errDelete: written, it would leave an empty file behind, and the agent would hear that the file is gone.
+var errDelete = errors.New("propose_edit can't delete a file: ask the user to have the host delete it")
+
 func parseHunks(diff string) ([]hunk, error) {
 	var hunks []hunk
 	var current *hunk
@@ -192,6 +195,9 @@ func parseHunks(diff string) ([]hunk, error) {
 			return nil, errBadLine
 		}
 		if current == nil {
+			if strings.HasPrefix(line, "+++ /dev/null") {
+				return nil, errDelete
+			}
 			continue // the rest of a header: +++, index, new file mode
 		}
 		switch {

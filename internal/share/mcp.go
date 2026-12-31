@@ -70,7 +70,7 @@ var (
 		{
 			"name": "propose_edit",
 			"description": "Propose a change to one file on the host as a unified diff (@@ hunks with ' ', '-', '+' lines) against the text you read. " +
-				"The host reviews it and approves or rejects it; nothing is written before that. Refused at once if the file changed since you read it.",
+				"The host reviews it and approves or rejects it; nothing is written before that. It can't delete a file. Refused at once if the file changed since you read it.",
 			"inputSchema": object(map[string]any{
 				"path":     describe("string", "File relative to the project root"),
 				"diff":     describe("string", "Unified diff of this one file"),
