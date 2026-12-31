@@ -122,6 +122,7 @@ async function webrtcFailed(why: string) {
     tried.webrtc = false; // another browser on this machine has the connection
     return;
   }
+  await refreshShare(); // tryTailnet asks whether the link is up: not the connection that has just gone
   await tryTailnet();
 }
 

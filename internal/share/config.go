@@ -68,8 +68,8 @@ var BuiltinDeny = []string{
 // but never propose changing them.
 var BuiltinWriteDeny = []string{
 	".claude/", ".codex/", ".mcp.json", "opencode.json", "opencode.jsonc", ".opencode/", ".gemini/", ".cursor/",
-	".githooks/", ".husky/", ".pre-commit-config.yaml", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml",
-	"lefthook-local.yml", ".vscode/", "*.code-workspace", ".idea/", ".zed/", ".nvim.lua", ".nvimrc", ".exrc", ".vimrc", ".gvimrc", ".devcontainer/", ".devcontainer.json",
+	".githooks/", ".husky/", ".pre-commit-config.yaml", "lefthook.*", ".lefthook.*", "lefthook-local.*", ".lefthook-local.*",
+	".overcommit.yml", "simple-git-hooks.*", ".simple-git-hooks.*", "captainhook.json", "grumphp.yml*", ".vscode/", "*.code-workspace", ".idea/", ".zed/", ".nvim.lua", ".nvimrc", ".exrc", ".vimrc", ".gvimrc", ".devcontainer/", ".devcontainer.json",
 	".envrc", ".gitmodules", ".gitattributes",
 }
 
@@ -88,7 +88,7 @@ var BuiltinAlwaysAsk = []string{
 	"Jenkinsfile", "azure-pipelines.yml", "bitbucket-pipelines.yml", "appveyor.yml", ".appveyor.yml",
 	"CMakeLists.txt", "meson.build", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
 	"gradlew", "gradlew.bat", "gradle-wrapper.properties", "pom.xml", "mvnw", "mvnw.cmd", "Rakefile", "Gemfile",
-	"composer.json", "Taskfile.yml", "Taskfile.yaml", "tox.ini", "noxfile.py", "Containerfile", "Package.swift",
+	"composer.json", "Taskfile.*", "tox.ini", "noxfile.py", "Containerfile", "Package.swift",
 	"*.lock", "go.sum", "Pipfile", "requirements*.txt", "constraints*.txt", "environment.yml", "*.gradle", "*.gradle.kts",
 	"*.gemspec", "Podfile", "*.podspec", "Vagrantfile", "Procfile", "Dockerfile.*", "*.dockerfile", "docker-compose*.yml",
 	"docker-compose*.yaml", "compose*.yml", "compose*.yaml", "*.cmake", "*.csproj", "*.targets", "deno.json", "deno.jsonc",

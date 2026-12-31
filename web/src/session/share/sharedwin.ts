@@ -438,14 +438,12 @@ persist(
     const mine = list.filter(saved => saved?.side === SharedSide.Host && ID.test(saved.id));
     for (const saved of list)
       if (saved?.side === SharedSide.Guest && ID.test(saved.id)) places.set(saved.id, saved.rect);
-    restored = true;
-    if (!mine.length) return void checkShared();
-    const module = await sync();
+    const module = mine.length ? await sync() : undefined;
     for (const saved of mine)
       try {
-        const state = await module.savedState(saved.id);
+        const state = await module!.savedState(saved.id);
         if (!state) throw new Error('its text is saved in another browser, or gone');
-        module.openCopy({
+        module!.openCopy({
           id: saved.id,
           side: SharedSide.Host,
           title: saved.title,
@@ -457,6 +455,7 @@ persist(
       } catch (error) {
         keepUnread(saved, (error as Error).message);
       }
+    restored = true; // not before: checkShared takes from the guests what isn't on the canvas
     void checkShared();
   },
 );
