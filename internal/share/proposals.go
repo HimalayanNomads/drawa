@@ -3,6 +3,8 @@ package share
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -47,7 +49,7 @@ const (
 type proposalState struct {
 	proposed  int // how many there have been
 	proposals map[string]*Proposal
-	edits     sync.Mutex // one approval writes at a time
+	edits     sync.Mutex // one approval, or one command's changes, is written at a time
 	checkRuns chan struct{}
 }
 
@@ -247,7 +249,9 @@ func resultDiff(rel, current, next string, exists bool) string {
 	if os.WriteFile(before, []byte(current), 0o600) != nil || os.WriteFile(after, []byte(next), 0o600) != nil {
 		return ""
 	}
-	result, err := procx.RunLimitIn(dir, gitTimeout, maxDiff, "", nil, "git", "-c", "color.ui=never", "diff",
+	result, err := procx.RunLimitIn(dir, gitTimeout, maxDiff, "", nil, "git", "-c", "color.ui=never",
+		// the host's own settings would hide line ends that change
+		"-c", "core.autocrlf=false", "-c", "core.attributesFile=/dev/null", "diff",
 		"--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "-U3", "--", "a", "b")
 	if err != nil || result.Code != 1 || result.Truncated { // --no-index exits 1 when the files differ
 		return ""
@@ -505,7 +509,7 @@ func (h *Host) checkCopy(p *Proposal, names []string) []CheckResult {
 		return fail("not run: " + err.Error())
 	}
 	defer os.RemoveAll(dir)
-	if err := h.copyProject(dir); err != nil {
+	if _, err := h.copyProject(dir); err != nil {
 		return fail("not run: " + err.Error())
 	}
 	// where approving writes: a link isn't copied, so writing its own name would leave what it points at unchanged
@@ -561,12 +565,14 @@ func tail(s string, n int) string {
 }
 
 // copyProject copies the project's files (git's list, so ignored build output stays behind) into dir, leaving out
-// what the denylist covers: a check runs the guest's code, so it never gets the host's secrets to read.
-func (h *Host) copyProject(dir string) error {
+// what the denylist covers: a check runs the guest's code, so it never gets the host's secrets to read. It returns the
+// hash of each file it copied.
+func (h *Host) copyProject(dir string) (map[string]string, error) {
 	files := h.files()
 	if len(files) > maxCheckFiles {
-		return fmt.Errorf("the project has over %d files, too many to copy for checks", maxCheckFiles)
+		return nil, fmt.Errorf("the project has over %d files, too many to copy for a command", maxCheckFiles)
 	}
+	hashes := make(map[string]string, len(files))
 	var total int64
 	for _, rel := range files {
 		if h.guard.Denied(rel, false) {
@@ -578,20 +584,20 @@ func (h *Host) copyProject(dir string) error {
 			continue // links and deleted files: a check that needs one fails and says so
 		}
 		if total += info.Size(); total > maxCheckBytes {
-			return errors.New("the project is too big to copy for checks")
+			return nil, errors.New("the project is too big to copy for a command")
 		}
 		dst := filepath.Join(dir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
+			return nil, err
 		}
-		if err := copyFile(src, dst, info.Mode().Perm()); err != nil {
-			return err
+		if hashes[rel], err = copyFile(src, dst, info.Mode().Perm()); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return hashes, nil
 }
 
-// dependencies are the project's node_modules folders that git ignores: too big to copy, and a check without them can't
+// dependencies are the project's node_modules folders that git ignores: too big to copy, and a command without them can't
 // run npm's tools at all.
 // ponytail: only node_modules; another tool's folder has to sit outside the project and be named in sandbox.readOnly
 func (h *Host) dependencies() []string {
@@ -611,19 +617,21 @@ func (h *Host) dependencies() []string {
 	return found
 }
 
-func copyFile(src, dst string, mode os.FileMode) error {
+// copyFile copies src to dst and returns the hash of what it copied.
+func copyFile(src, dst string, mode os.FileMode) (string, error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer in.Close()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
-		return err
+		return "", err
 	}
-	_, err = io.Copy(out, in)
+	sum := sha256.New()
+	_, err = io.Copy(io.MultiWriter(out, sum), in)
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
 	}
-	return err
+	return hex.EncodeToString(sum.Sum(nil)), err
 }

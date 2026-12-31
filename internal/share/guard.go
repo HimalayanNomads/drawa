@@ -159,6 +159,9 @@ func denied(cfg *Config, rel string, write bool) bool {
 	if rel == "." {
 		return false
 	}
+	if write && strings.EqualFold(path.Base(rel), "HEAD") {
+		return true // with a config beside it git takes the folder for a repository, and runs the programs it names
+	}
 	return matchAny(BuiltinDeny, rel, true) || matchAny(cfg.Deny, rel, true) || (write && matchAny(BuiltinWriteDeny, rel, true))
 }
 

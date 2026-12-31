@@ -3,6 +3,7 @@ import { make } from '../../lib/dom';
 import { enhance } from '../../lib/select';
 import { saveSoon } from '../../lib/store';
 import type { Session } from '../../types/session';
+import { worksElsewhere } from './history';
 import { meta } from './session';
 
 type FallbackControl = {
@@ -94,7 +95,7 @@ export function refreshFallbackPicker(S: Session) {
   if (!control) return;
   const { root, select, status } = control;
   const backend = standbyBackend(S);
-  const allowsGuest = !S.shared;
+  const allowsGuest = !worksElsewhere(S);
   root.hidden = !backend && !allowsGuest;
   if (root.hidden) return;
 

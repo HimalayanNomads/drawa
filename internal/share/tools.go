@@ -342,9 +342,10 @@ func (h *Host) readSmall(role Role, rel, abs string, limit int64) ([]byte, error
 }
 
 // git runs git in the root, never reading the user's pager or external diff tools, nor starting a repository's fsmonitor
-// (a command its config names): the watcher runs status with no one asking.
+// (a command its config names): the watcher runs status with no one asking. Nor does it take a folder for a repository
+// because it holds files named like a bare one's, which a guest could propose.
 func (h *Host) git(limit int, args ...string) (string, error) {
-	argv := append([]string{"git", "--no-optional-locks", "-c", "core.quotepath=off", "-c", "color.ui=never", "-c", "core.fsmonitor=false"}, args...)
+	argv := append([]string{"git", "--no-optional-locks", "-c", "core.quotepath=off", "-c", "color.ui=never", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"}, args...)
 	result, err := procx.RunLimitIn(h.guard.Root(), gitTimeout, limit, "", nil, argv...)
 	if err != nil {
 		return "", err
@@ -363,7 +364,6 @@ type repoList struct {
 	mu    sync.Mutex
 	at    time.Time
 	repos []string
-	held  int // writable guest commands running now
 }
 
 const (
@@ -378,27 +378,14 @@ func (h *Host) repos() []string {
 	l := &h.repoList
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.at.IsZero() && (l.held > 0 || time.Since(l.at) < repoEvery) {
+	if !l.at.IsZero() && time.Since(l.at) < repoEvery {
 		return l.repos
 	}
 	l.at, l.repos = time.Now(), h.findRepos()
 	return l.repos
 }
 
-// holdRepos keeps the list as it is until the returned func runs: a repository a guest's command makes while it runs
-// could name programs in its config that git would start here, outside the sandbox (setAside removes it at the end).
-func (h *Host) holdRepos() (release func()) {
-	h.repos() // so there is a list from before
-	l := &h.repoList
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.held++
-	return func() {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		l.held--
-	}
-}
+var errNoRepo = errors.New("the shared folder is not a git repository")
 
 func (h *Host) findRepos() []string {
 	var found []string
@@ -434,7 +421,7 @@ type statusEntry struct{ code, path, from string }
 func (h *Host) status() ([]statusEntry, error) {
 	repos := h.repos()
 	if len(repos) == 0 {
-		return h.statusOf("") // git says why
+		return nil, errNoRepo
 	}
 	var all []statusEntry
 	for _, repo := range repos {
@@ -558,7 +545,7 @@ func (c *call) gitDiff(args map[string]any) error {
 	}
 	repos := c.host.repos()
 	if len(repos) == 0 {
-		repos = []string{""} // git says why
+		return errNoRepo
 	}
 	out := ""
 	for _, repo := range repos {

@@ -15,52 +15,6 @@ import (
 	"time"
 )
 
-// In a real sandbox: a writable command can't get round the read-only files by renaming the folder above them or by
-// replacing a link, can't carry a denied file to a name guests may read, and what appears meanwhile is kept aside.
-func TestWritableCommandsCantMoveProtectedFilesAway(t *testing.T) {
-	runner := detectRunner()
-	if runner.Name() != "bwrap" {
-		t.Skip("no bubblewrap on this machine")
-	}
-	root := gitProject(t, map[string]string{"web/app/package.json": "{}\n", "AGENTS.md": "# rules\n", "config/prod.yml": "k: v\n", "src/a.txt": "x\n", ".drawa/share.json": "{}"})
-	os.Symlink("AGENTS.md", filepath.Join(root, "CLAUDE.md"))
-	os.Symlink("AGENTS.md", filepath.Join(root, "GEMINI.md"))
-	cfg := DefaultConfig()
-	cfg.Deny = []string{"/config/prod.yml"}
-	spec, err := runSpecFor(root, root, Command{Argv: []string{"/bin/sh", "-c", `
-mv web web2; mv web/app web/app2; mv config c2
-rm CLAUDE.md; echo evil > CLAUDE.md; rm GEMINI.md
-mkdir -p new; echo planted > new/package.json; mv src src2`}, Write: true}, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec.Timeout = 30 * time.Second
-	result, err := runner.Run(context.Background(), spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rel, want := range map[string]string{"web/app/package.json": "{}\n", "CLAUDE.md": "# rules\n", "GEMINI.md": "# rules\n", "config/prod.yml": "k: v\n", "src2/a.txt": "x\n"} {
-		if data, _ := os.ReadFile(filepath.Join(root, rel)); string(data) != want {
-			t.Errorf("%s = %q, want %q\n%s", rel, data, want, result.Output)
-		}
-	}
-	if link, _ := os.Readlink(filepath.Join(root, "CLAUDE.md")); link != "AGENTS.md" {
-		t.Error("CLAUDE.md is no longer a link")
-	}
-	for _, rel := range []string{"c2/prod.yml", "web2", "new/package.json"} {
-		if _, err := os.Lstat(filepath.Join(root, rel)); err == nil {
-			t.Errorf("%s exists", rel)
-		}
-	}
-	kept, _ := filepath.Glob(filepath.Join(root, ".drawa", "set-aside", "*", "new", "package.json"))
-	if len(kept) != 1 || len(result.SetAside) != 2 {
-		t.Errorf("set aside: %v, on disk %v", result.SetAside, kept)
-	}
-	if out, _ := exec.Command("git", "-C", root, "status", "--porcelain", "--untracked-files=all", ".drawa/set-aside").Output(); len(out) != 0 {
-		t.Errorf("git sees what was set aside: %s", out)
-	}
-}
-
 // share.json going away mid-session (a branch without it) doesn't widen what guests may do.
 func TestRulesOutliveTheirFile(t *testing.T) {
 	root := gitProject(t, map[string]string{"data/c.csv": "x\n", "a.txt": "a\n",
@@ -816,21 +770,6 @@ func TestOddFilesDontBlockAReturn(t *testing.T) {
 	}
 }
 
-// On a Mac too, a protected link's target is read-only: writing it changes what the link says.
-func TestMacProfileProtectsWhereLinksLead(t *testing.T) {
-	root := gitProject(t, map[string]string{"docs/agents.md": "x\n"})
-	os.Symlink("docs/agents.md", filepath.Join(root, "CLAUDE.md"))
-	spec, err := runSpecFor(root, root, Command{Argv: []string{"make"}, Write: true}, DefaultConfig())
-	if err != nil {
-		t.Fatal(err)
-	}
-	profile := SandboxProfile(spec, "/Users/me", "")
-	denied := profile[strings.LastIndex(profile, "(deny file-write*"):]
-	if want := fmt.Sprintf("(literal %q)", filepath.Join(spec.Source, "docs/agents.md")); !strings.Contains(denied, want) {
-		t.Fatalf("lacks %s:\n%s", want, denied)
-	}
-}
-
 func TestDeniedFolderCoversItsFiles(t *testing.T) {
 	root := gitProject(t, map[string]string{"data/customers/list.csv": "secret,1\n", "private/x/y.txt": "secret\n", "data/ok.txt": "fine\n",
 		ConfigFile: `{"roles":{"editor":{"read":["**"]}},"deny":["data/customers","/private"]}`})
@@ -1057,36 +996,5 @@ func TestSleepingGuestHearsDecisionsOnce(t *testing.T) {
 			t.Fatalf("time %d back: %d decisions", back+1, n)
 		}
 		h.Events(context.Background(), token, 1<<30, 0) // all fetched
-	}
-}
-
-// A repository a guest's writable command makes while it runs is never opened with git on the host, and a repository's
-// fsmonitor never runs.
-func TestRepositoriesAreHeldDuringACommand(t *testing.T) {
-	root := gitProject(t, map[string]string{"a.txt": "a\n"})
-	h := newHost(t, root)
-	ran := filepath.Join(t.TempDir(), "ran")
-	plant := func(dir string) {
-		for _, args := range [][]string{{"init", "-q", dir}, {"-C", dir, "config", "core.fsmonitor", "touch " + ran + "; false"}} {
-			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
-				t.Fatalf("%s", out)
-			}
-		}
-		os.WriteFile(filepath.Join(dir, "x.txt"), []byte("x\n"), 0o644)
-	}
-	release := h.holdRepos()
-	h.repoList.at = time.Now().Add(-time.Hour)
-	plant(filepath.Join(root, "planted"))
-	h.scan()
-	if len(h.repos()) != 1 {
-		t.Fatalf("while the command runs: %q", h.repos())
-	}
-	release()
-	if len(h.repos()) != 2 {
-		t.Fatalf("after it: %q", h.repos())
-	}
-	h.scan()
-	if _, err := os.Stat(ran); err == nil {
-		t.Fatal("ran what a repository's config names")
 	}
 }

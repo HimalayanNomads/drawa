@@ -66,6 +66,7 @@ export interface Copy {
   created: boolean; // the host's own: the host's server has it
   refusedCreate: boolean; // ...and won't take it: asking again won't change that
   resend: { at: number; text: string } | null; // a change too big for one update: made again once the log is read to `at`
+  reread: string | null; // the host's own, being read again from the start: the text it had, until it's all there
   fetching: boolean;
   needFetch: boolean;
   catchUp: Uint8Array[] | null; // the host's own, reloaded: what the server had, to send it what only this copy has
@@ -136,6 +137,7 @@ export function openCopy(o: {
     created: false,
     refusedCreate: false,
     resend: null,
+    reread: null,
     fetching: false,
     needFetch: o.side === SharedSide.Guest,
     catchUp: null,
@@ -186,7 +188,7 @@ export function closeCopy(id: string) {
 
 /** The host's own copies keep their content on this machine (IndexedDB), a second after the last change. */
 function save(copy: Copy) {
-  if (copy.side !== SharedSide.Host || copy.resend) return; // (half read: the copy saved before is whole)
+  if (copy.side !== SharedSide.Host || copy.resend || copy.reread !== null) return; // (half read: the copy saved before is whole)
   clearTimeout(saveTimers.get(copy.id));
   saveTimers.set(
     copy.id,
@@ -255,6 +257,17 @@ function remake(copy: Copy) {
   save(copy);
 }
 
+/** The log can't be read to its end any more (sharing stopped, the server restarted): put back the text a half-read
+ *  copy had, or its first part is all that's left. */
+function makeWhole(copy: Copy) {
+  if (copy.resend) return remake(copy);
+  if (copy.reread === null) return;
+  const text = copy.reread;
+  copy.reread = null;
+  write(copy, text);
+  save(copy);
+}
+
 /** An empty copy in this one's place. */
 function openAgain(copy: Copy) {
   const { id, side, title, owner, right, created, resend } = copy;
@@ -304,7 +317,10 @@ export function hostChanged() {
   for (const copy of copies.values()) {
     if (copy.side !== SharedSide.Host) continue;
     copy.refusedCreate = false;
-    if (!hosting()) Object.assign(copy, { created: false, seq: 0, latest: 0, inflight: null, pending: [] });
+    if (!hosting()) {
+      makeWhole(copy);
+      Object.assign(copy, { created: false, seq: 0, latest: 0, inflight: null, pending: [] });
+    }
     settle(copy);
   }
   schedule(SharedSide.Host);
@@ -499,6 +515,7 @@ function reset(copy: Copy) {
   if (!copies.has(copy.id)) return;
   const fresh = openAgain(copy);
   fresh.needFetch = true;
+  if (copy.side === SharedSide.Host) fresh.reread = copy.reread ?? copy.text.toString();
   windowHooks.reset(fresh.id);
 }
 
@@ -671,6 +688,10 @@ function fetched(copy: Copy, reply: SharedReply | null) {
   for (const update of reply.updates ?? []) if (update.n === copy.seq + 1) apply(copy, update, false);
   copy.latest = Math.max(copy.seq, reply.latest ?? 0);
   copy.needFetch = !!reply.more || copy.latest > copy.seq;
+  if (!copy.needFetch && copy.reread !== null) {
+    copy.reread = null;
+    save(copy);
+  }
   if (!copy.needFetch && copy.catchUp) {
     const server = copy.catchUp.length ? Y.encodeStateVectorFromUpdate(Y.mergeUpdates(copy.catchUp)) : undefined;
     const missing = Y.encodeStateAsUpdate(copy.doc, server);
@@ -708,6 +729,7 @@ function refused(copy: Copy, reply: SharedReply) {
   const error = reply.error ?? '';
   if (error === 'sharing has stopped') return; // the share state says so next: hostChanged()
   if (copy.side === SharedSide.Host && error === 'no such window') {
+    makeWhole(copy);
     Object.assign(copy, { created: false, seq: 0, latest: 0 });
     return settle(copy);
   }

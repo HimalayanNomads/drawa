@@ -75,6 +75,7 @@ ul.share-error{padding-left:18px}
 .share-code{display:block;width:100%;min-width:0;margin:0 0 8px;padding:7px 9px;border:1px solid var(--field-edge);border-radius:var(--r-ctl);background:var(--bg);color:var(--ink);font:11.5px/1.45 var(--mono);resize:vertical;overflow-wrap:anywhere}
 .share-code:focus-visible,.share-invite input:focus-visible{outline:none;border-color:var(--focus)}
 .share-flow:not(:empty){margin-top:10px}
+.share-flow>*+*{margin-top:12px}
 .share-flow .row{justify-content:flex-start;align-items:center;margin-bottom:6px}
 .share-flow .share-hint{margin:0}
 .share-dialog .share-invite{justify-content:flex-start;align-items:center}

@@ -14,12 +14,13 @@ async function savedTurns(session: Session) {
   if (!runs.length) return;
   const transcripts = await Promise.all(
     runs.map(async run => {
-      const messages = await api<(SavedMessage & { uuid?: string; parent?: string; aid?: string })[]>(
+      const messages = await api<(SavedMessage & { uuid?: string; parent?: string; aid?: string; isMeta?: boolean })[]>(
         sessionPath(run.sid, run.backend),
       );
       if (!Array.isArray(messages)) throw new Error('Transcript unavailable');
       return messages.flatMap(message => {
         if (message.parent || message.aid || (message.role !== 'user' && message.role !== 'assistant')) return [];
+        if (message.isMeta || message.error) return []; // a skill's instructions, an API error: nobody said them
         if (message.role === 'user' && run.retriedPromptId && message.uuid === run.retriedPromptId) return [];
         const text =
           typeof message.content === 'string'

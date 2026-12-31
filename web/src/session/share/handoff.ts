@@ -516,12 +516,6 @@ onFeed('offline-return', line => {
   );
 });
 
-onFeed('set-aside', line =>
-  toast(
-    `Moved to ${line.dir} while a guest’s “${line.command}” ran: ${(line.paths as string[]).slice(0, 5).join(', ')}. Move back what’s yours.`,
-  ),
-);
-
 onFeed('kicked', line => {
   incoming = undefined;
   incomingOffer?.remove();

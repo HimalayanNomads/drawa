@@ -72,8 +72,8 @@ var BuiltinWriteDeny = []string{
 
 // BuiltinAlwaysAsk are files a guest may propose changing, but only the host may approve: they steer every agent on
 // the project (CLAUDE.md, AGENTS.md, GEMINI.md, at any depth), run in CI, or run code at install or
-// build time. Auto review and Allow everything leave edits to them waiting for the host, and a writable named
-// command can't change or create them (sandbox.go).
+// build time. Auto review and Allow everything leave edits to them waiting for the host, and what a writable
+// named command does to them stays in its copy (bringBack).
 var BuiltinAlwaysAsk = []string{
 	"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".github/", "package.json", ".npmrc",
 	".yarnrc", ".yarnrc.yml", "Makefile", "makefile", "GNUmakefile", "go.mod", "pyproject.toml", "setup.py", "setup.cfg",

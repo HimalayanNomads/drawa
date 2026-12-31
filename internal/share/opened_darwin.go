@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"os"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -19,9 +18,4 @@ func openedPath(f *os.File) (string, error) {
 		buf = buf[:n]
 	}
 	return string(buf), nil
-}
-
-// changeTime is when the file's inode last changed.
-func changeTime(info os.FileInfo) time.Time {
-	return time.Unix(info.Sys().(*syscall.Stat_t).Ctimespec.Unix())
 }

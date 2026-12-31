@@ -173,7 +173,8 @@ func (h *Host) Stop() {
 	}
 	h.guests = map[string]*Guest{}
 	h.mu.Unlock()
-	h.writes.Wait() // Drawa may be about to exit: what those commands planted is moved away first
+	h.edits.Lock() // Drawa may be about to exit: a write to the project that has begun finishes first
+	h.edits.Unlock()
 	for _, also := range onStop {
 		also(h)
 	}

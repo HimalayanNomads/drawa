@@ -260,50 +260,6 @@ func TestManyDoubleStarsAreLinear(t *testing.T) {
 	}
 }
 
-// In a real sandbox (skipped where there's none), a writable command can't change or plant the files that steer
-// agents or run at install, build or CI time, or anything in node_modules.
-func TestWritableCommandsKeepBuildAndAgentFiles(t *testing.T) {
-	runner := detectRunner()
-	if runner.Name() == "" {
-		t.Skip("no sandbox on this machine")
-	}
-	root := gitProject(t, map[string]string{
-		"CLAUDE.md": "# rules\n", "package.json": "{}\n", "Makefile": "all:\n", ".github/workflows/ci.yml": "on: push\n",
-		"node_modules/.bin/vitest": "#!/bin/sh\n", "web/package.json": "{}\n", "src/a.txt": "hello\n",
-	})
-	spec, err := runSpecFor(root, root, Command{Argv: []string{"/bin/sh", "-c", `
-for f in CLAUDE.md package.json Makefile .github/workflows/ci.yml node_modules/.bin/vitest web/package.json; do
-  echo planted > "$f" 2>/dev/null && echo "wrote $f"
-done
-echo x > .github/workflows/new.yml 2>/dev/null && echo "wrote new workflow"
-echo x > node_modules/.bin/new 2>/dev/null && echo "wrote new bin"
-mkdir -p sub && echo x > sub/CLAUDE.md && echo x > sub/GEMINI.md && echo '{}' > sub/opencode.json
-mkdir -p web/node_modules/.bin && echo x > web/node_modules/.bin/tsc
-echo out > src/b.txt && echo wrote-src`}, Write: true}, DefaultConfig())
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec.Timeout, spec.MemoryMB = 30*time.Second, 1024
-	result, err := runner.Run(context.Background(), spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(result.Output, "wrote ") || !strings.Contains(result.Output, "wrote-src") {
-		t.Errorf("sandbox output:\n%s", result.Output)
-	}
-	for rel, want := range map[string]string{"CLAUDE.md": "# rules\n", "package.json": "{}\n", "Makefile": "all:\n",
-		".github/workflows/ci.yml": "on: push\n", "node_modules/.bin/vitest": "#!/bin/sh\n", "web/package.json": "{}\n"} {
-		if data, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))); string(data) != want {
-			t.Errorf("%s changed: %q", rel, data)
-		}
-	}
-	for _, created := range []string{"sub/CLAUDE.md", "sub/GEMINI.md", "sub/opencode.json", "web/node_modules", ".github/workflows/new.yml", "node_modules/.bin/new"} {
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(created))); err == nil {
-			t.Errorf("%s was left behind", created)
-		}
-	}
-}
-
 // If the edit can't be put into the check copy, the checks are marked failed rather than run on the old code.
 func TestChecksFailWhenTheEditCantBeCopied(t *testing.T) {
 	root := gitProject(t, map[string]string{"src/a.go": original,
@@ -426,30 +382,3 @@ func TestNamedCommandsAreCappedPerGuest(t *testing.T) {
 	wg.Wait()
 }
 
-// A denied file inside a protected folder stays hidden, and a protected name that's a link protects what it leads to.
-func TestProtectedFoldersStillHideDeniedFiles(t *testing.T) {
-	runner := detectRunner()
-	if runner.Name() == "" {
-		t.Skip("no sandbox on this machine")
-	}
-	root := gitProject(t, map[string]string{".github/deploy/.env": "TOKEN=leak\n", ".github/ci.yml": "on: push\n",
-		"config/package.json": "{}\n"})
-	os.Symlink("config/package.json", filepath.Join(root, "package.json"))
-	spec, err := runSpecFor(root, root, Command{Argv: []string{"/bin/sh", "-c", `
-cat .github/deploy/.env 2>&1; cat .github/ci.yml
-echo planted > package.json 2>/dev/null && echo wrote-through-link`}, Write: true}, DefaultConfig())
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec.Timeout, spec.MemoryMB = 30*time.Second, 1024
-	result, err := runner.Run(context.Background(), spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(result.Output, "leak") || strings.Contains(result.Output, "wrote-through-link") || !strings.Contains(result.Output, "on: push") {
-		t.Errorf("sandbox output:\n%s", result.Output)
-	}
-	if data, _ := os.ReadFile(filepath.Join(root, "config", "package.json")); string(data) != "{}\n" {
-		t.Errorf("package.json's target changed: %q", data)
-	}
-}
