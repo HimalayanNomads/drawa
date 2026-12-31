@@ -49,6 +49,13 @@ func NewGuard(root string, cfg *Config, audit string) (*Guard, error) {
 	if err != nil {
 		return nil, err
 	}
+	// a Mac's disk ignores case and EvalSymlinks keeps the one that was typed; openGuarded compares with the disk's
+	if f, err := os.Open(resolved); err == nil {
+		if real, err := openedPath(f); err == nil && filepath.IsAbs(real) {
+			resolved = real
+		}
+		f.Close()
+	}
 	return &Guard{root: resolved, audit: audit, now: time.Now, cfg: cfg, buckets: map[string]*bucket{}}, nil
 }
 

@@ -318,6 +318,20 @@ func SandboxProfile(spec RunSpec, home, tmp string) string {
 		fmt.Fprintf(&b, " (subpath %s)", quote(filepath.Join(spec.Root, filepath.FromSlash(rel))))
 	}
 	b.WriteString(")\n")
+	// Node looks at every folder above a script before it runs it: those may be looked at, not listed
+	var parents []string
+	for _, dir := range append([]string{spec.Source, spec.Root, tmp}, spec.ReadOnly...) {
+		for dir != "" && dir != "/" && dir != "." {
+			if dir = filepath.Dir(dir); !contains(parents, dir) {
+				parents = append(parents, dir)
+			}
+		}
+	}
+	b.WriteString("(allow file-read-metadata")
+	for _, dir := range parents {
+		fmt.Fprintf(&b, " (literal %s)", quote(dir))
+	}
+	b.WriteString(")\n")
 	if len(spec.Hide) > 0 {
 		b.WriteString("(deny file-read* file-write*")
 		for _, rel := range spec.Hide {
