@@ -65,7 +65,7 @@ export interface Copy {
   inflight: Uint8Array | null; // sent, not answered yet
   created: boolean; // the host's own: the host's server has it
   refusedCreate: boolean; // ...and won't take it: asking again won't change that
-  resend: { at: number; text: string } | null; // a change too big for one update: made again once the log is read to `at`
+  resend: { at: number; text: string; state: Uint8Array } | null; // a change too big for one update: made again once the log is read to `at` (`state`: the copy that had it)
   anew: boolean; // made again from the log or a scratchpad: what's saved under its id isn't an older version of it
   reread: string | null; // the host's own, being read again from the start: the text it had, until it's all there
   mine: Uint8Array | null; // what this copy held when the host's log started over: put back once that's read
@@ -364,8 +364,9 @@ function write(copy: Copy, next: string, origin?: symbol) {
  *  the copy again and make the same change in parts, on the same version of the text it was made on, so what others
  *  wrote since still merges with it. */
 function resplit(copy: Copy) {
+  const state = Y.encodeStateAsUpdate(copy.doc);
   const fresh = openAgain(copy);
-  fresh.resend = { at: copy.seq, text: copy.text.toString() };
+  fresh.resend = { at: copy.seq, text: copy.text.toString(), state };
   if (fresh.resend.at === 0) remake(fresh);
   else fresh.needFetch = true;
   windowHooks.reset(fresh.id);
@@ -719,8 +720,9 @@ const restarted = new Map<string, number>(); // window -> the number a hash last
 
 /** The host's log began again (sharing stopped and started): read it from the start, keeping what only this copy has. */
 function startOver(copy: Copy) {
-  const mine = copy.mine ?? Y.encodeStateAsUpdate(copy.doc);
+  const mine = copy.resend?.state ?? copy.mine ?? Y.encodeStateAsUpdate(copy.doc);
   const fresh = reset(copy);
+  if (fresh) fresh.resend = null;
   if (fresh && copy.right === SharedRight.Edit) fresh.mine = mine;
 }
 
@@ -927,6 +929,10 @@ function fetched(copy: Copy, reply: SharedReply | null) {
   if (!copy.needFetch && copy.reread !== null) {
     copy.reread = null;
     save(copy);
+  }
+  if (!copy.needFetch && copy.resend) {
+    copy.mine = copy.resend.state; // the log ends before `at`: it began again
+    copy.resend = null;
   }
   if (!copy.needFetch && copy.mine) putBack(copy);
   if (!copy.needFetch && copy.catchUp) {
