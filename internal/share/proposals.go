@@ -130,6 +130,7 @@ func (p *Proposal) decide(state, reason string) {
 		return
 	}
 	p.State, p.Reason, p.Decided = state, reason, time.Now().Unix()
+	p.content = nil // up to 4 MB, and the decided ones are kept a while for the panel
 	close(p.done)
 }
 
@@ -362,7 +363,7 @@ func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 		h.mu.Unlock()
 		return snapshot, fmt.Errorf("that edit is %s, not waiting for a decision", p.State)
 	}
-	guest := h.guests[p.Guest]
+	guest, content := h.guests[p.Guest], p.content
 	h.mu.Unlock()
 	if !approve {
 		return h.finish(p, StateRejected, "", nil), nil
@@ -406,7 +407,7 @@ func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 		return h.finish(p, StateBounced, "the guest is no longer in the session", nil), nil
 	}
 	h.mu.Unlock()
-	if err := writeEdit(abs, p.content); err != nil {
+	if err := writeEdit(abs, content); err != nil {
 		h.mu.Lock()
 		p.writing = false
 		stays := here()
@@ -417,7 +418,7 @@ func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 		return Proposal{}, fmt.Errorf("couldn't write %s: %w", rel, err)
 	}
 	out := h.finish(p, StateApproved, "", func() {
-		p.NewHash, p.By = HashBytes(p.content), by
+		p.NewHash, p.By = HashBytes(content), by
 		for _, other := range h.proposals { // the first approved edit wins; later ones on that base can't apply
 			if other != p && other.Path == p.Path && other.BaseHash == p.BaseHash {
 				if other.State == StatePending || other.State == StateChecking {
@@ -429,7 +430,7 @@ func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 			}
 		}
 	})
-	h.guard.Record(AuditEntry{Guest: p.Guest, Name: p.GuestName, Tool: "approve", Args: map[string]any{"proposal": p.ID, "path": p.Path, "by": by}, Bytes: len(p.content), Result: "ok"})
+	h.guard.Record(AuditEntry{Guest: p.Guest, Name: p.GuestName, Tool: "approve", Args: map[string]any{"proposal": p.ID, "path": p.Path, "by": by}, Bytes: len(content), Result: "ok"})
 	h.fileChanged(rel)
 	return out, nil
 }
@@ -506,7 +507,13 @@ func (h *Host) runChecks(p *Proposal, names []string) {
 	case <-h.stopped:
 		return
 	}
-	results := h.checkCopy(p, names)
+	h.mu.Lock()
+	content, waiting := p.content, p.State == StateChecking
+	h.mu.Unlock()
+	var results []CheckResult
+	if waiting {
+		results = h.checkCopy(p, content, names)
+	}
 	<-h.checkRuns
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -517,7 +524,7 @@ func (h *Host) runChecks(p *Proposal, names []string) {
 	h.changed()
 }
 
-func (h *Host) checkCopy(p *Proposal, names []string) []CheckResult {
+func (h *Host) checkCopy(p *Proposal, content []byte, names []string) []CheckResult {
 	fail := func(output string) []CheckResult {
 		var out []CheckResult
 		for _, name := range names {
@@ -543,7 +550,7 @@ func (h *Host) checkCopy(p *Proposal, names []string) []CheckResult {
 		os.Chmod(target, info.Mode()|0o200) // approving replaces a read-only file; here it's written over
 	}
 	if err == nil {
-		err = writeCheckFile(target, p.content, 0o644)
+		err = writeCheckFile(target, content, 0o644)
 	}
 	if err != nil { // the checks would run on the old code and could pass
 		return fail("not run: couldn't put the edit in the copy: " + err.Error())

@@ -16,11 +16,12 @@ const mediaOk = (u: string) => {
     return false;
   }
 };
-// CSS has many ways to name a picture (url(), image-set(), either written with escapes), so only what can't is let through
+// The SVG attributes that can load something (tried them all in Chromium; a cursor loads once you point at it). CSS has
+// many ways to name a picture there (url(), image-set(), either written with escapes), so only what can't is let through.
+const LOADS = /^(fill|stroke|filter|mask|clip-path|marker.*|cursor)$/;
 const CSS_OK =
-  /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|calc|matrix|translate[xy]?|rotate|scale[xy]?|skew[xy]|var|min|max|clamp|light-dark|blur|brightness|contrast|drop-shadow|grayscale|hue-rotate|invert|opacity|saturate|sepia|circle|ellipse|inset|polygon|path)?$/i;
-const WORDS = /^(aria-|data-|(id|class|role|lang)$)/; // attributes that are only text
-/** Does an SVG attribute load nothing? A url() may only name a part of the same drawing. */
+  /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark|var|calc|min|max|clamp|blur|brightness|contrast|drop-shadow|grayscale|hue-rotate|invert|opacity|saturate|sepia|circle|ellipse|inset|polygon|path)?$/i;
+/** Does one of those load nothing? A url() may only name a part of the same drawing. */
 const cssOk = (value: string) =>
   !value.includes('\\') &&
   [...value.matchAll(/([\w-]*)\s*\(\s*(["']?#)?/g)].every(
@@ -39,7 +40,7 @@ DOMPurify.addHook('afterSanitizeAttributes', n => {
   if (n instanceof SVGElement)
     // an SVG picture's address (a link only loads when it's clicked), or a paint, mask or filter from elsewhere
     for (const { name, value } of [...n.attributes])
-      if ((/^(xlink:)?href$/.test(name) && n.tagName !== 'a' && !mediaOk(value)) || !(WORDS.test(name) || cssOk(value)))
+      if (/^(xlink:)?href$/.test(name) ? n.tagName !== 'a' && !mediaOk(value) : LOADS.test(name) && !cssOk(value))
         n.removeAttribute(name);
 });
 const PURIFY = {

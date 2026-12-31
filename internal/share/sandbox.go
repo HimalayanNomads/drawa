@@ -387,6 +387,11 @@ func (s *sandboxRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error
 		if real, err := filepath.EvalSymlinks(spec.Source); err == nil {
 			spec.Source = real // a check's copy is under /var/folders, which is /private/var/folders to the kernel
 		}
+		for _, folder := range slices.Clone(spec.ReadOnly) { // (cloned: the config's own list stays as it is)
+			if real, err := filepath.EvalSymlinks(folder); err == nil && !slices.Contains(spec.ReadOnly, real) {
+				spec.ReadOnly = append(slices.Clip(spec.ReadOnly), real)
+			}
+		}
 		argv = append([]string{s.bin, "-p", SandboxProfile(spec, home, tmp)}, limited(spec)...)
 		env = []string{"PATH=/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin", "HOME=" + tmp, "TMPDIR=" + tmp, "LANG=en_US.UTF-8", "GOFLAGS=-buildvcs=false"}
 		dir = spec.Source

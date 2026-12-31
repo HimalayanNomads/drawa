@@ -37,6 +37,7 @@ export async function openShare() {
   const own = hostDialog('Multiplayer', 'share-dialog');
   dialog = own;
   mode = '';
+  offline = undefined;
   dialog.addEventListener('close', () => {
     if (dialog !== own) return; // this comes after the closing, and it may be open again by then
     dialog = live = undefined; // codes being exchanged stay: the reply comes minutes later, by chat
@@ -333,8 +334,11 @@ interface OfflineWork {
 const sendingBack = new Set<string>(); // offline works on their way: the panel redraws its buttons meanwhile
 
 /** Offline handoffs taken on this machine: carried on here, and once connected again, sent back as proposals. */
+let offline: { connected: boolean; box: HTMLElement } | undefined; // drawn again only when it can have changed
 function offlineWorks(connected: boolean) {
+  if (offline?.connected === connected) return offline.box;
   const box = make('div', 'share-offline');
+  offline = { connected, box };
   void post('share', { op: 'offline-list' })
     .then(({ works }: { works: OfflineWork[] }) => {
       if (!works?.length) return;
@@ -363,6 +367,7 @@ function offlineWorks(connected: boolean) {
             toast((error as Error).message);
           } finally {
             sendingBack.delete(work.id);
+            offline = undefined;
             draw();
           }
         });

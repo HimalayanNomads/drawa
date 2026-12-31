@@ -109,7 +109,7 @@ func TestCheckOfAReadOnlyFile(t *testing.T) {
 	h := newHost(t, root)
 	h.runner = &fakeRunner{}
 	h.guard.SetConfig(&Config{Roles: DefaultConfig().Roles, Commands: map[string]Command{"lint": {Argv: []string{"true"}}}, Checks: []string{"lint"}})
-	if got := h.checkCopy(&Proposal{Path: "a.txt", content: []byte("b\n")}, []string{"lint"}); len(got) != 1 || !got[0].OK {
+	if got := h.checkCopy(&Proposal{Path: "a.txt"}, []byte("b\n"), []string{"lint"}); len(got) != 1 || !got[0].OK {
 		t.Errorf("%+v", got)
 	}
 }

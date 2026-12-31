@@ -405,6 +405,8 @@ export async function clearSession(S: Session, elsewhere = false) {
     ctx: { used: 0, max: 0 },
     segments: undefined,
     switching: undefined,
+    handedOff: undefined, // what a guest gives back, or a host wants back, isn't the new conversation
+    handoff: undefined,
   });
   S.asks.clear();
   S.sentRefs.clear();

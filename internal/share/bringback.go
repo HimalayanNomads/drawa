@@ -172,8 +172,8 @@ func (h *Host) changesIn(dir string, before map[string]string) (changed, removed
 		return nil
 	})
 	for rel := range before {
-		// gone for certain: a folder the command made unreadable isn't
-		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(rel))); errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		// gone for certain (or a folder now): one in a folder the command made unreadable isn't
+		if info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(rel))); errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || (err == nil && info.IsDir()) {
 			removed = append(removed, rel)
 		}
 	}

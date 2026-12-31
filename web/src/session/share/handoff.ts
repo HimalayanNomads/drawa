@@ -8,7 +8,6 @@ import { browserId, ownsServer } from '../../lib/tabs';
 import type { Session } from '../../types/session';
 import type { FeedLine, ShareGuest } from '../../types/share';
 import { offerGuests, refreshFallbackPicker } from '../card/backendpicker';
-import { onConversationGone } from '../card/gone';
 import { getResetTime } from '../card/handoverPolicy';
 import { reload, worksElsewhere } from '../card/history';
 import { onUsageLimit, send } from '../card/live';
@@ -29,10 +28,6 @@ function settleHandoff(id?: unknown) {
   card.handedOff = undefined;
   save();
 }
-// a cleared card works on something else: what the guest gives back isn't for its new conversation
-onConversationGone(session => {
-  session.handedOff = undefined;
-});
 let offer: HTMLElement | undefined;
 let incoming: string | undefined;
 let incomingOffer: HTMLElement | undefined;
@@ -336,6 +331,7 @@ export async function openOffline(work: { id: string; card: string; project: str
   if (open) return focus(open);
   const session = newSession({ backend: agentFor(agent => agent.ownDir, 'Claude Code') });
   session.offline = true;
+  session.handoff = work.id;
   refreshFallbackPicker(session);
   refreshButtons();
   try {
@@ -426,7 +422,7 @@ function offerRelease(line: FeedLine) {
   // this page may have reloaded, and the link may be a new one that knows no card
   const session =
     (line.id && cards.find(card => card.handoff === line.id)) ||
-    (holding ?? cards.find(card => card.cid === shareState?.guest?.card));
+    (holding?.handoff ? holding : cards.find(card => card.handoff && card.cid === shareState?.guest?.card));
   holding = undefined;
   if (session?.pending || session?.bg) session.stopBtn.click();
   if (!session || !line.id) {

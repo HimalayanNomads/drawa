@@ -354,7 +354,7 @@ func TestCIAndBuildFilesAlwaysAsk(t *testing.T) {
 func TestMissingCheckFails(t *testing.T) {
 	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
 	h.runner = &fakeRunner{}
-	got := h.checkCopy(&Proposal{Path: "a.txt", content: []byte("b\n")}, []string{"lint"})
+	got := h.checkCopy(&Proposal{Path: "a.txt"}, []byte("b\n"), []string{"lint"})
 	if len(got) != 1 || got[0].OK {
 		t.Fatalf("%+v", got)
 	}

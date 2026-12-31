@@ -194,7 +194,7 @@ func TestChecksSeeInstalledDependencies(t *testing.T) {
 	h.runner = runner
 	p := &Proposal{Path: "src/b.go", content: []byte("package b\n")}
 	for range 2 {
-		results := h.checkCopy(p, []string{"lint", "lint"})
+		results := h.checkCopy(p, p.content, []string{"lint", "lint"})
 		for _, check := range results {
 			if !check.OK || !strings.Contains(check.Output, "tool in node_modules") || !strings.Contains(check.Output, "tool in web/node_modules") || strings.Contains(check.Output, "moved aside") {
 				t.Fatalf("%+v", check)

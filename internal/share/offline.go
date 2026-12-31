@@ -481,7 +481,9 @@ func (l *Link) sinceSent(ctx context.Context, work *OfflineWork) ([]OfflineChang
 			return nil, err
 		case !bytes.Equal(data, base):
 			diff := resultDiff(rel, string(base), string(data), true)
-			out = append(out, OfflineChange{Path: rel, BaseHash: hash, Diff: diff, ByHand: diff == "" || binary(data) || !utf8.ValidString(diff)})
+			out = append(out, OfflineChange{Path: rel, BaseHash: hash, Diff: diff, ByHand: diff == "" || binary(data) || !utf8.ValidString(diff), ExecBit: now[rel].ExecBit})
+		case now[rel].ExecBit: // the host has the text, but an edit can't carry the bit
+			out = append(out, OfflineChange{Path: rel, ByHand: true, ExecBit: true})
 		}
 	}
 	return out, nil

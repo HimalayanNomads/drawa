@@ -430,7 +430,7 @@ function line(S: Session, m: Msg | undefined, raw: string) {
       if (m.usage_limit === true && S.fallback) {
         if (only) appendToLog(S, make('p', 'note', MOVED_ON));
         else void quotaReached(S, m.resets_at, attempt);
-      } else if (m.usage_limit === true) atLimit(S, m.resets_at, false);
+      } else if (m.usage_limit === true && !only) atLimit(S, m.resets_at, false);
     }
   } catch (x) {
     console.error(x, raw);
