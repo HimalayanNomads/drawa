@@ -539,6 +539,9 @@ func (h *Host) checkCopy(p *Proposal, names []string) []CheckResult {
 	// where approving writes: a link isn't copied, so writing its own name would leave what it points at unchanged
 	target := filepath.Join(dir, filepath.FromSlash(cmp.Or(p.real, p.Path)))
 	err = os.MkdirAll(filepath.Dir(target), 0o755)
+	if info, statErr := os.Stat(target); statErr == nil {
+		os.Chmod(target, info.Mode()|0o200) // approving replaces a read-only file; here it's written over
+	}
 	if err == nil {
 		err = writeCheckFile(target, p.content, 0o644)
 	}

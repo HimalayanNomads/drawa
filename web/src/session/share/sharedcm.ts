@@ -1,4 +1,4 @@
-import { Compartment, EditorState, Prec } from '@codemirror/state';
+import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import type { Copy } from './sharedsync';
@@ -13,6 +13,8 @@ export function collab(copy: Copy, editable: boolean) {
   return {
     extensions: [
       Prec.highest(keymap.of(yUndoManagerKeymap)),
+      // CodeMirror's own history would undo what others typed
+      EditorState.transactionExtender.of(() => ({ annotations: Transaction.addToHistory.of(false) })),
       yCollab(copy.text, copy.awareness, { undoManager: copy.undo }),
       slot.of(lock(editable)),
     ],

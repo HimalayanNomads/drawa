@@ -173,7 +173,8 @@ func unpackOffline(archive []byte, id, card, host string) (*OfflineWork, error) 
 			transcript = data
 		case strings.HasPrefix(name, "files/"):
 			rel, ok := safeRel(strings.TrimPrefix(name, "files/"))
-			if !ok || matchAny(BuiltinDeny, rel, true) || matchAny(BuiltinWriteDeny, rel, true) {
+			if !ok || matchAny(BuiltinDeny, rel, true) || matchAny(BuiltinWriteDeny, rel, true) || foldName(path.Base(rel)) == "head" {
+				// (HEAD makes a folder a git repository, whose config can run programs)
 				continue // the host's agent and editor config would run its hooks and servers on this machine
 			}
 			abs := filepath.Join(dir, filepath.FromSlash(rel))

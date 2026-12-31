@@ -171,6 +171,7 @@ async function openEditor(el: HTMLElement) {
       save: async () => true, // every change is shared as you type
       quit: () => closeEditor(el),
       extensions: binding.extensions,
+      history: copy.undo,
     });
     if (!el.isConnected || copyFor(el) !== copy) return editor.destroy(); // removed or reset while it loaded
     editors.set(el, { editor, setEditable: on => binding.setEditable(box, on) });

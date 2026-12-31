@@ -34,6 +34,23 @@ func currentHost() *share.Host {
 	return sharing
 }
 
+func startSharing() error {
+	shareMu.Lock()
+	defer shareMu.Unlock()
+	if sharing != nil {
+		return nil
+	}
+	started, err := share.NewHost(config.Root, shareFeed)
+	if err != nil {
+		return err
+	}
+	if _, err := started.ListenTailnet(); err != nil {
+		log.Printf("Drawa share: tailnet listener: %v", err) // WebRTC still works
+	}
+	sharing = started
+	return nil
+}
+
 func currentLink() *share.Link {
 	shareMu.Lock()
 	defer shareMu.Unlock()
@@ -156,20 +173,10 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			fail(403, errors.New("share only a project you trust: its share.json decides what guests may do and run"))
 			return
 		}
-		shareMu.Lock()
-		if sharing == nil {
-			started, err := share.NewHost(config.Root, shareFeed)
-			if err != nil {
-				shareMu.Unlock()
-				fail(400, err)
-				return
-			}
-			if _, err := started.ListenTailnet(); err != nil {
-				log.Printf("Drawa share: tailnet listener: %v", err) // WebRTC still works
-			}
-			sharing = started
+		if err := startSharing(); err != nil {
+			fail(400, err)
+			return
 		}
-		shareMu.Unlock()
 		okay(nil)
 	case "stop":
 		shareMu.Lock()

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -123,6 +124,9 @@ func LoadConfig(root string) (*Config, error) {
 	if err := decoder.Decode(cfg); err != nil {
 		return nil, fmt.Errorf("%s: %w", ConfigFile, err)
 	}
+	if _, err := decoder.Token(); err != io.EOF { // a brace too many: what comes after it, a "deny" say, wasn't read
+		return nil, fmt.Errorf("%s: there's more after the closing brace", ConfigFile)
+	}
 	if err := cfg.check(); err != nil {
 		return nil, fmt.Errorf("%s: %w", ConfigFile, err)
 	}
@@ -192,6 +196,9 @@ func (cfg *Config) check() error {
 
 // checkPattern refuses a pattern that would match nothing by mistake: one path.Match can't parse (an unclosed
 // "["), an empty segment ("a//b", a lone "/"), or ".." (paths never climb out). A denylist that fails open says nothing.
+// oddGlobRe finds a brace that isn't escaped, or a [! set.
+var oddGlobRe = regexp.MustCompile(`(^|[^\\])[{}]|\[!`)
+
 func checkPattern(pattern string) error {
 	if strings.TrimSpace(pattern) == "" || strings.ContainsRune(pattern, 0) {
 		return errors.New("empty path pattern")
@@ -202,6 +209,9 @@ func checkPattern(pattern string) error {
 	body := strings.TrimSuffix(strings.TrimPrefix(pattern, "/"), "/") // a leading "/" anchors, a trailing one is a folder
 	if body == "" {
 		return fmt.Errorf("pattern %q names no path", pattern)
+	}
+	if odd := oddGlobRe.FindString(strings.ReplaceAll(body, `\\`, "")); odd != "" { // they'd be ordinary characters, and match nothing
+		return fmt.Errorf("pattern %q: %s isn't supported: write one pattern per name, [^...] for \"not\", or \\{ for a brace in a name", pattern, odd[len(odd)-1:])
 	}
 	for _, part := range strings.Split(body, "/") {
 		switch {

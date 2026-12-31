@@ -592,33 +592,40 @@ func (c *call) gitDiff(args map[string]any) error {
 // files lists the project's files as git sees them (so .gitignore applies), or by walking a folder that isn't a repo.
 func (h *Host) files() []string {
 	var files []string
-	if repos := h.repos(); len(repos) > 0 && repos[0] == "" {
-		for _, repo := range repos {
-			out, _ := h.git(32<<20, "-C", h.at(repo), "ls-files", "-co", "--exclude-standard", "-z")
-			for _, f := range strings.Split(out, "\x00") {
-				if f != "" && !strings.HasSuffix(f, "/") { // (a repository in there: listed by itself)
-					files = append(files, path.Join(repo, f))
-				}
+	repos := h.repos()
+	for _, repo := range repos {
+		out, _ := h.git(32<<20, "-C", h.at(repo), "ls-files", "-co", "--exclude-standard", "-z")
+		for _, f := range strings.Split(out, "\x00") {
+			if f != "" && !strings.HasSuffix(f, "/") { // (a repository in there: listed by itself)
+				files = append(files, path.Join(repo, f))
 			}
 		}
+	}
+	sorted := func() []string {
 		sort.Strings(files)
 		return slices.Compact(files) // in a merge conflict git lists a file once per side
+	}
+	if len(repos) > 0 && repos[0] == "" {
+		return sorted()
 	}
 	root := h.guard.Root()
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || len(files) > 50_000 {
 			return nil
 		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if p != root && (d.Name() == ".git" || d.Name() == "node_modules") {
+			if p != root && (d.Name() == ".git" || d.Name() == "node_modules" || slices.Contains(repos, rel)) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if rel, err := filepath.Rel(root, p); err == nil {
-			files = append(files, filepath.ToSlash(rel))
-		}
+		files = append(files, rel)
 		return nil
 	})
-	return files
+	return sorted()
 }

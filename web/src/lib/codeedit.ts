@@ -40,6 +40,7 @@ interface Opts {
   max?: number;
   wrap?: boolean;
   extensions?: Extension[]; // more of the caller's own (a shared window's live text)
+  history?: { undo(): unknown; redo(): unknown }; // what Vim's u and Ctrl+R use instead of the editor's own
 }
 
 // the same token groups as highlight.js's colors in styles/markdown.css
@@ -99,6 +100,14 @@ function loadVim() {
         }),
         { bottom: true, duration: 5000 },
       );
+    for (const step of ['undo', 'redo'] as const) {
+      const own = m.CodeMirror.commands[step];
+      m.CodeMirror.commands[step] = cm => {
+        const history = of(cm)?.o.history;
+        if (history) history[step]();
+        else own(cm);
+      };
+    }
     m.Vim.defineEx('write', 'w', cm => void of(cm)?.o.save());
     m.Vim.defineEx('quit', 'q', (cm, p) => {
       const ed = of(cm),

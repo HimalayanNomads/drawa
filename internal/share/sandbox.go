@@ -165,7 +165,10 @@ func detectRunner() Runner {
 		if bin, err := exec.LookPath("bwrap"); err == nil {
 			// some systems have it and forbid it (Ubuntu's limit on user namespaces): every command would seem to fail
 			result, err := procx.RunLimitIn("/", 10*time.Second, 4<<10, "", nil, bin, "--unshare-all", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "/bin/sh", "-c", ":")
-			if err != nil || result.Code != 0 {
+			if err != nil {
+				return noRunner{why: err.Error()}
+			}
+			if result.Code != 0 {
 				return noRunner{why: strings.TrimSpace(limitText(result.Stderr, 300))}
 			}
 			return &sandboxRunner{name: "bwrap", bin: bin}
@@ -357,6 +360,12 @@ func (s *sandboxRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error
 	out := &tailBuffer{max: maxCommandOutput}
 	cmd.Stdout, cmd.Stderr = out, out
 	err := cmd.Run()
+	if cmd.Process != nil {
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // what it left running (macOS: bwrap's own namespace ends with it)
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // the command itself ended well; something it left running still held its output
+	}
 	result := RunResult{Output: out.String(), TimedOut: ctx.Err() == context.DeadlineExceeded}
 	if cmd.ProcessState != nil {
 		result.Code = cmd.ProcessState.ExitCode()

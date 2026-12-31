@@ -216,6 +216,9 @@ export function setHere(id: string, here: boolean) {
 /** May this page change the window now? */
 export const editable = (copy: Copy) => copy.right === SharedRight.Edit && copy.state !== SharedState.Stale;
 
+/** The editor counts any line end as one character and Yjs counts each one, so shared text has only \n. */
+const plainLines = (text: string) => text.replace(/\r\n?/g, '\n');
+
 /** An agent's new text for a window (canvas_update): only the part that differs changes, as an agent's edit. */
 export function agentWrite(id: string, next: string) {
   const copy = copies.get(id);
@@ -229,7 +232,7 @@ export function agentWrite(id: string, next: string) {
 
 /** Turn a copy's text into `next`, in transactions small enough that each one's update can go up. */
 function write(copy: Copy, next: string, origin?: symbol) {
-  const diff = textDiff(copy.text.toString(), next);
+  const diff = textDiff(copy.text.toString(), plainLines(next));
   let { at } = diff;
   splitText(diff.insert, PIECE).forEach((piece, index) => {
     copy.doc.transact(() => {
@@ -312,7 +315,7 @@ export const warningFor = (id: string) => {
 /** Share a window's text as a new shared window (the host's own). */
 export function shareNew(id: string, title: string, text: string) {
   const copy = openCopy({ id, side: SharedSide.Host, title, owner: 'host', right: SharedRight.Edit });
-  copy.doc.transact(() => copy.text.insert(0, text), REMOTE); // its first content goes up whole, with the create
+  copy.doc.transact(() => copy.text.insert(0, plainLines(text)), REMOTE); // its first content goes up whole, with the create
   store(copy); // now: the scratchpad it came from is gone
   return copy;
 }
