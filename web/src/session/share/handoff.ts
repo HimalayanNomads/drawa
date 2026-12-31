@@ -351,6 +351,7 @@ async function takeOffline(id: string, brief: string) {
     throw error;
   });
   holding = session;
+  session.handoff = id;
   handled(id, session.cid);
   nameOffline(session, project);
   const left =
@@ -409,7 +410,10 @@ function offerRelease(line: FeedLine) {
   released = String(line.id ?? '');
   incoming = undefined;
   incomingOffer?.remove();
-  const session = holding ?? cards.find(card => card.cid === shareState?.guest?.card); // (this page may have reloaded)
+  // this page may have reloaded, and the link may be a new one that knows no card
+  const session =
+    (line.id && cards.find(card => card.handoff === line.id)) ||
+    (holding ?? cards.find(card => card.cid === shareState?.guest?.card));
   holding = undefined;
   if (session?.pending || session?.bg) session.stopBtn.click();
   if (!session || !line.id) {

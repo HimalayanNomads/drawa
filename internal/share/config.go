@@ -68,7 +68,7 @@ var BuiltinDeny = []string{
 var BuiltinWriteDeny = []string{
 	".claude/", ".codex/", ".mcp.json", "opencode.json", "opencode.jsonc", ".opencode/", ".gemini/", ".cursor/",
 	".githooks/", ".husky/", ".pre-commit-config.yaml", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml",
-	"lefthook-local.yml", ".vscode/", ".idea/", ".zed/", ".nvim.lua", ".exrc", ".devcontainer/", ".devcontainer.json",
+	"lefthook-local.yml", ".vscode/", ".idea/", ".zed/", ".nvim.lua", ".nvimrc", ".exrc", ".vimrc", ".gvimrc", ".devcontainer/", ".devcontainer.json",
 	".envrc", ".gitmodules", ".gitattributes",
 }
 

@@ -320,7 +320,11 @@ func SandboxProfile(spec RunSpec, home, tmp string) string {
 	b.WriteString(")\n")
 	// Node looks at every folder above a script before it runs it: those may be looked at, not listed
 	var parents []string
-	for _, dir := range append([]string{spec.Source, spec.Root, tmp}, spec.ReadOnly...) {
+	below := append([]string{spec.Source, spec.Root, tmp}, spec.ReadOnly...)
+	for _, rel := range spec.Deps { // a copy's node_modules is a link to the project's
+		below = append(below, filepath.Join(spec.Root, filepath.FromSlash(rel)))
+	}
+	for _, dir := range below {
 		for dir != "" && dir != "/" && dir != "." {
 			if dir = filepath.Dir(dir); !contains(parents, dir) {
 				parents = append(parents, dir)

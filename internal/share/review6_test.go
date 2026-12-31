@@ -44,6 +44,11 @@ func TestDecisionOutlivesManyChanges(t *testing.T) {
 
 // Files that configure tools with code wait for the host under every setting.
 func TestToolConfigsAlwaysAsk(t *testing.T) {
+	for _, rel := range []string{".vimrc", ".gvimrc", ".nvimrc"} { // exrc reads these from the project, as it does .exrc
+		if !matchAny(BuiltinWriteDeny, rel, true) {
+			t.Errorf("%s can be written", rel)
+		}
+	}
 	for _, rel := range []string{".prettierrc.js", "web/.mocharc.cjs", ".lintstagedrc.mjs", "gulpfile.js", "Gruntfile.js", "a/BUILD.bazel", "WORKSPACE", "rules.bzl"} {
 		if !matchAny(BuiltinAlwaysAsk, rel, true) {
 			t.Errorf("%s doesn't", rel)
