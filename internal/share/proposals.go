@@ -413,6 +413,10 @@ func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 	if err := writeEdit(abs, content); err != nil {
 		h.mu.Lock()
 		p.writing = false
+		if by != ByHost { // nobody is there to read the error: it waits for the host, who should know why
+			p.Review, p.ReviewNote = ReviewFlagged, oneLine("it was approved, but couldn’t be written: "+err.Error())
+			h.changed()
+		}
 		stays := here()
 		h.mu.Unlock()
 		if !stays {

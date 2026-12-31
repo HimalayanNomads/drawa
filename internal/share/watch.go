@@ -3,11 +3,13 @@ package share
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -149,20 +151,30 @@ func (h *Host) fileChanged(rel string) {
 		return // leads out of the project
 	}
 	realAbs := filepath.Join(h.Root(), filepath.FromSlash(realRel))
-	if info, err := os.Stat(realAbs); err == nil && info.Size() > maxSharedFile {
+	info, err := os.Stat(realAbs)
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+		return // it may well be there: no hash would say it's deleted
+	}
+	if err == nil && info.Size() > maxSharedFile {
 		return // read_file refuses it, so no guest works from it; hashing a dump as it grows would keep the disk busy
 	} else if err == nil && info.IsDir() && ownRepo(realAbs) {
 		return // a submodule at another commit: its files are listed by themselves
 	} else if err != nil || !info.Mode().IsRegular() {
 		// deleted (announced with no hash), a folder, or something opening would block on (a FIFO a command made)
-	} else if f, err := os.Open(realAbs); err == nil {
-		if opened, err := openedPath(f); err != nil || h.isInside(opened) {
-			sum := sha256.New()
-			if _, err := io.Copy(sum, io.LimitReader(f, maxSharedFile)); err == nil {
-				hash = hex.EncodeToString(sum.Sum(nil))
-			}
+	} else {
+		f, err := os.Open(realAbs)
+		if err != nil {
+			return // there, but not for Drawa to read (or gone just now: the next scan says so)
 		}
-		f.Close()
+		defer f.Close()
+		if opened, err := openedPath(f); err == nil && !h.isInside(opened) {
+			return
+		}
+		sum := sha256.New()
+		if _, err := io.Copy(sum, io.LimitReader(f, maxSharedFile)); err != nil {
+			return
+		}
+		hash = hex.EncodeToString(sum.Sum(nil))
 	}
 	// a denied file's name and hash stay on the host, under either name. (Asked before the lock: it may walk the project)
 	cfg, may := h.guard.config(), map[string]bool{}

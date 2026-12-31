@@ -455,6 +455,10 @@ export async function shareNew(id: string, title: string, read: () => string) {
   }
 }
 
+/** The host's window is made again with a log of its own: nothing numbered in the old one counts there. */
+const startLog = (copy: Copy) =>
+  Object.assign(copy, { created: false, seq: 0, latest: 0, hashedSeq: 0, early: new Map() });
+
 /** Sharing started or stopped on this Drawa: the host's windows are made again on its server, or go quiet. */
 export function hostChanged() {
   for (const copy of copies.values()) {
@@ -462,7 +466,8 @@ export function hostChanged() {
     copy.refusedCreate = false;
     if (!hosting()) {
       makeWhole(copy);
-      Object.assign(copy, { created: false, seq: 0, latest: 0, inflight: null, pending: [] });
+      startLog(copy);
+      Object.assign(copy, { inflight: null, pending: [] });
       void reload(copy.id); // another tab may have heard more of it
     }
     settle(copy);
@@ -973,7 +978,7 @@ function refused(copy: Copy, reply: SharedReply) {
   if (error === 'sharing has stopped') return; // the share state says so next: hostChanged()
   if (copy.side === SharedSide.Host && error === 'no such window') {
     makeWhole(copy);
-    Object.assign(copy, { created: false, seq: 0, latest: 0 });
+    startLog(copy);
     return settle(copy);
   }
   if (copy.side === SharedSide.Guest && (error === 'no such window' || error === 'not a member of that window'))

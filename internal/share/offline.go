@@ -485,8 +485,13 @@ func (l *Link) sinceSent(ctx context.Context, work *OfflineWork) ([]OfflineChang
 			}
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(work.Dir, filepath.FromSlash(rel)))
+		data := now[rel].data // as git has it; a file it doesn't list is as in the snapshot, or ignored by now
+		if data == nil && !now[rel].Deleted {
+			data, err = work.readOwn(rel)
+		}
 		switch {
+		case now[rel].Deleted:
+			out = append(out, now[rel])
 		case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.EISDIR): // (a folder now)
 			out = append(out, OfflineChange{Path: rel, Deleted: true})
 		case err != nil:
@@ -499,6 +504,23 @@ func (l *Link) sinceSent(ctx context.Context, work *OfflineWork) ([]OfflineChang
 		}
 	}
 	return out, nil
+}
+
+// readOwn reads a file of the copy, never through a link: a folder swapped for one leads to files that aren't the
+// host's to see. Behind a link it counts as gone.
+func (work *OfflineWork) readOwn(rel string) ([]byte, error) {
+	at := work.Dir
+	for _, name := range strings.Split(rel, "/") {
+		at = filepath.Join(at, name)
+		info, err := os.Lstat(at)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, os.ErrNotExist
+		}
+	}
+	return os.ReadFile(at)
 }
 
 // keepSent remembers the version of each file that is about to go (sinceSent).
