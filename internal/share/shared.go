@@ -186,6 +186,10 @@ func (h *Host) sharedFrame(who string, f map[string]any, room *int, say bool) ma
 		right = h.sharedRight(w, who)
 	}
 	owner := who == hostName || (w != nil && who == w.Owner)
+	stranger := "not a member of that window"
+	if who == hostName { // a member of every window there is: its page makes this one again
+		stranger = "no such window"
+	}
 	switch op {
 	case "list":
 		mine := []map[string]any{}
@@ -266,9 +270,13 @@ func (h *Host) sharedFrame(who string, f map[string]any, room *int, say bool) ma
 		note("ok")
 	case "fetch":
 		if right == "" {
-			return fail("not a member of that window")
+			return fail(stranger)
 		}
 		after := max(intArg(f, "after"), 0)
+		if after > w.seq {
+			reply["reset"], reply["latest"] = true, w.seq // the numbers began again: sharing stopped and started
+			return reply
+		}
 		var out []sharedUpdate
 		more := false
 		for _, u := range w.log {
@@ -285,7 +293,7 @@ func (h *Host) sharedFrame(who string, f map[string]any, room *int, say bool) ma
 	case "update":
 		if right != RightEdit {
 			if right == "" {
-				return fail("not a member of that window")
+				return fail(stranger)
 			}
 			return fail("view only")
 		}

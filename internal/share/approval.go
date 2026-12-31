@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -219,7 +220,8 @@ func parseVerdict(answer string) (string, string) {
 	}
 	decoder := json.NewDecoder(strings.NewReader(answer))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&verdict); err != nil || decoder.More() {
+	err := decoder.Decode(&verdict)
+	if _, after := decoder.Token(); err != nil || after != io.EOF { // (More() takes a stray bracket for the end)
 		return ReviewFailed, "the reviewer’s answer didn’t parse"
 	}
 	reason := oneLine(verdict.Reason)

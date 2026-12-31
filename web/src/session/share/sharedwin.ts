@@ -9,7 +9,7 @@ import { W } from '../../canvas/core/placegeom';
 import { spotBeside } from '../../canvas/core/placement';
 import { referable } from '../../canvas/core/refs';
 import { creatable } from '../../canvas/core/tools';
-import { changed } from '../../canvas/core/view';
+import { changed, onChange } from '../../canvas/core/view';
 import { makeWindow, removeButton, winTitle } from '../../canvas/core/window';
 import { active } from '../../canvas/core/winkeys';
 import { forget } from '../../canvas/graph/graph';
@@ -100,13 +100,22 @@ function removeNow(el: HTMLElement) {
   changed();
 }
 
+const current = new Map<string, HTMLElement>(); // id -> its window, also while Undo can still bring that back
+let closed = false; // one that Undo could bring back isn't shared any more
+onChange(viewOnly => {
+  if (viewOnly || !closed) return;
+  for (const el of items('shared'))
+    if (el.dataset.side === SharedSide.Guest && current.get(idOf(el)) !== el) removeNow(el);
+});
+
 /** What sharedsync.ts tells the windows. */
 export const windowHooks = {
   /** A window is shared with this guest (or its right changed): make its window and copy. */
   made(info: SharedInfo) {
     if (!loaded || (info.right !== SharedRight.View && info.right !== SharedRight.Edit) || !ID.test(info.win)) return;
     // never one of your own windows by its id, open or not read yet
-    if (loaded.copyOf(info.win)?.side === SharedSide.Host || unread.has(info.win)) return;
+    const had = loaded.copyOf(info.win);
+    if (had?.side === SharedSide.Host || unread.has(info.win)) return;
     const copy = loaded.openCopy({
       id: info.win,
       side: SharedSide.Guest,
@@ -114,7 +123,8 @@ export const windowHooks = {
       owner: info.owner,
       right: info.right,
     });
-    if (!windowOf(info.win))
+    // (a copy without a window: you closed it, and Undo can still bring it back)
+    if (!had && !windowOf(info.win))
       sharedWindow({ id: info.win, side: SharedSide.Guest, title: copy.title, rect: places.get(info.win) });
     redraw(info.win);
     return copy;
@@ -125,7 +135,8 @@ export const windowHooks = {
     if (el) {
       places.set(id, savedRect(el));
       removeNow(el);
-    }
+    } else if (current.has(id)) closed = true;
+    current.delete(id);
     loaded?.closeCopy(id);
     if (title) toast(`“${title}” is no longer shared with you.`);
   },
@@ -150,10 +161,11 @@ function sharedWindow(o: { id: string; side: SharedSide; title: string; rect?: R
   pencil.classList.add('sdoc-pencil');
   const actions = [
     pencil,
-    removeButton(
-      o.side === SharedSide.Host ? 'Stop sharing and remove' : 'Remove from your canvas',
-      gone => void loaded?.removeShared(idOf(gone)),
-    ),
+    removeButton(o.side === SharedSide.Host ? 'Stop sharing and remove' : 'Remove from your canvas', gone => {
+      if (current.get(idOf(gone)) !== gone) return; // shared with you again meanwhile, in a new window
+      current.delete(idOf(gone));
+      void loaded?.removeShared(idOf(gone));
+    }),
   ];
   if (o.side === SharedSide.Host)
     actions.unshift(iconButton(LUCIDE.users, 'Who can see it', () => void openRights(el)));
@@ -168,6 +180,7 @@ function sharedWindow(o: { id: string; side: SharedSide; title: string; rect?: R
   });
   el.dataset.id = o.id;
   el.dataset.side = o.side;
+  current.set(o.id, el);
   if (o.side === SharedSide.Host) view.dataset.ink = `m:${o.id}`; // as on the scratchpad it was, and may be again
   view.append(make('div', 'md mdoc-md'));
   box.hidden = true;

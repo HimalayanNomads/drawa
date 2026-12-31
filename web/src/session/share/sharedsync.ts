@@ -68,6 +68,7 @@ export interface Copy {
   resend: { at: number; text: string } | null; // a change too big for one update: made again once the log is read to `at`
   anew: boolean; // made again from the log or a scratchpad: what's saved under its id isn't an older version of it
   reread: string | null; // the host's own, being read again from the start: the text it had, until it's all there
+  mine: Uint8Array | null; // what this copy held when the host's log started over: put back once that's read
   fetching: boolean;
   needFetch: boolean;
   catchUp: Uint8Array[] | null; // the host's own, reloaded: what the server had, to send it what only this copy has
@@ -145,6 +146,7 @@ export function openCopy(o: {
     resend: null,
     anew: false,
     reread: null,
+    mine: null,
     fetching: false,
     needFetch: o.side === SharedSide.Guest,
     catchUp: null,
@@ -715,13 +717,31 @@ async function compareHash(copy: Copy, n: number, hash: string) {
 }
 const restarted = new Map<string, number>(); // window -> the number a hash last made its copy start again at
 
+/** The host's log began again (sharing stopped and started): read it from the start, keeping what only this copy has. */
+function startOver(copy: Copy) {
+  const mine = copy.mine ?? Y.encodeStateAsUpdate(copy.doc);
+  const fresh = reset(copy);
+  if (fresh && copy.right === SharedRight.Edit) fresh.mine = mine;
+}
+
+/** Add what the copy before this one held and the log doesn't have, to go up as a change made here. Only when it's the
+ *  same text's history: a scratchpad shared again under its id is a new one, and both would show. */
+function putBack(copy: Copy) {
+  const mine = copy.mine!;
+  copy.mine = null;
+  const here = Y.decodeStateVector(Y.encodeStateVector(copy.doc));
+  const before = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(mine));
+  if ([...before.keys()].some(client => here.has(client))) Y.applyUpdate(copy.doc, mine);
+}
+
 /** This copy is broken (another editor's hash differs at the same number): start again from the host's log. */
 function reset(copy: Copy) {
-  if (!copies.has(copy.id)) return;
+  if (copies.get(copy.id) !== copy) return;
   const fresh = openAgain(copy);
   fresh.needFetch = true;
   if (copy.side === SharedSide.Host) fresh.reread = copy.reread ?? copy.text.toString();
   windowHooks.reset(fresh.id);
+  return fresh;
 }
 
 /* ---------- the batch to the host ---------- */
@@ -832,7 +852,8 @@ async function prepareHashes(side: SharedSide) {
 function framesFor(copy: Copy, frames: SharedFrame[], handlers: Handler[]) {
   const add = (frame: SharedFrame, handler: Handler) => {
     frames.push({ win: copy.id, ...frame });
-    handlers.push(handler);
+    // (a copy made again meanwhile has nothing to do with what the one before it asked)
+    handlers.push(reply => copies.get(copy.id) === copy && handler(reply));
   };
   if (copy.side === SharedSide.Host && !copy.created) {
     if (copy.inflight || copy.refusedCreate) return;
@@ -878,7 +899,6 @@ function framesFor(copy: Copy, frames: SharedFrame[], handlers: Handler[]) {
 }
 
 function created(copy: Copy, reply: SharedReply | null, big: boolean) {
-  if (copies.get(copy.id) !== copy) return;
   copy.inflight = null;
   if (!reply || reply.error) {
     if (reply?.error && reply.error !== 'sharing has stopped') {
@@ -900,6 +920,7 @@ function fetched(copy: Copy, reply: SharedReply | null) {
   copy.fetching = false;
   if (!reply) return;
   if (reply.error) return refused(copy, reply);
+  if (reply.reset) return startOver(copy);
   for (const update of reply.updates ?? []) if (update.n === copy.seq + 1) apply(copy, update, false);
   copy.latest = Math.max(copy.seq, reply.latest ?? 0);
   copy.needFetch = !!reply.more || copy.latest > copy.seq;
@@ -907,6 +928,7 @@ function fetched(copy: Copy, reply: SharedReply | null) {
     copy.reread = null;
     save(copy);
   }
+  if (!copy.needFetch && copy.mine) putBack(copy);
   if (!copy.needFetch && copy.catchUp) {
     const server = copy.catchUp.length ? Y.encodeStateVectorFromUpdate(Y.mergeUpdates(copy.catchUp)) : undefined;
     const missing = Y.encodeStateAsUpdate(copy.doc, server);
@@ -927,7 +949,7 @@ function updated(copy: Copy, reply: SharedReply | null, via: SharedVia) {
   if (reply.error === 'stale') {
     if (sent) copy.pending.unshift(sent);
     if (via === SharedVia.Agent) copy.pendingVia = via;
-    if (reply.reset) return reset(copy);
+    if (reply.reset) return startOver(copy);
     for (const update of reply.updates ?? []) take(copy, update);
     copy.latest = Math.max(copy.latest, reply.latest ?? 0);
     if (copy.latest > copy.seq) copy.needFetch = true;
