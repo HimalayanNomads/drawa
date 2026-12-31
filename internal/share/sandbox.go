@@ -452,8 +452,9 @@ func (t *tailBuffer) String() string {
 	return t.buf.String()
 }
 
-// runNamed runs a command share.json defines by name, never free text, in the sandbox: on the live project, which it
-// can only read, or, when it may write, on a copy whose changes are brought back after it (bringBack). Its
+// runNamed runs a command share.json defines by name, never free text, in the sandbox, on a copy of the project; when
+// it may write, its changes are brought back after it (bringBack). Never on the project itself: a mask over .env goes
+// away when the host's editor saves by renaming a new file over it, and one created meanwhile never had a mask. Its
 // answer is the exit code and the output's tail: data for the guest's agent.
 func (c *call) runNamed(ctx context.Context, args map[string]any) error {
 	name := str(args, "name")
@@ -495,26 +496,21 @@ func (c *call) runNamed(ctx context.Context, args map[string]any) error {
 		c.guest.running--
 		h.mu.Unlock()
 	}()
-	source, started := h.Root(), time.Now()
-	var before map[string]string
-	if command.Write {
-		dir, err := os.MkdirTemp("", "drawa-write-*")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(dir)
-		if before, err = h.copyProject(dir); err != nil {
-			return err
-		}
-		source = dir
+	started := time.Now()
+	source, err := os.MkdirTemp("", "drawa-write-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(source)
+	before, err := h.copyProject(source)
+	if err != nil {
+		return err
 	}
 	spec, err := runSpecFor(h.Root(), source, command, cfg)
 	if err != nil {
 		return err
 	}
-	if command.Write {
-		spec.Deps = h.dependencies()
-	}
+	spec.Deps = h.dependencies()
 	result, err := h.runner.Run(ctx, spec)
 	if err != nil {
 		return err

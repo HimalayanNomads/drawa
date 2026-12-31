@@ -55,8 +55,12 @@ func (c *call) bringBack(name string, command Command, dir string, before map[st
 				return err
 			}
 			for up := filepath.Dir(filepath.FromSlash(rel)); up != "."; up = filepath.Dir(up) {
-				if _, err := os.Lstat(filepath.Join(dir, up)); !errors.Is(err, os.ErrNotExist) || os.Remove(filepath.Join(h.Root(), up)) != nil {
-					break // (only an empty folder can be removed)
+				if _, err := os.Lstat(filepath.Join(dir, up)); !errors.Is(err, os.ErrNotExist) {
+					break
+				}
+				at := filepath.Join(h.Root(), up)
+				if info, err := os.Lstat(at); err != nil || !info.IsDir() || os.Remove(at) != nil {
+					break // (only an empty folder can be removed, but a link to a full one could be too)
 				}
 			}
 			return nil

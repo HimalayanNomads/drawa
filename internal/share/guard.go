@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -79,6 +80,13 @@ func (g *Guard) SetConfig(cfg *Config) {
 func Clean(p string) (string, error) {
 	if strings.ContainsRune(p, 0) || !utf8.ValidString(p) {
 		return "", ErrOutside
+	}
+	// a line break in a name would add lines of the guest's own to the diff the host approves, and a mark that turns the
+	// text's direction shows another name
+	if strings.ContainsFunc(p, func(r rune) bool {
+		return unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp, unicode.Bidi_Control)
+	}) {
+		return "", errors.New("paths with line breaks or other control characters aren't shared")
 	}
 	p = strings.ReplaceAll(p, "\\", "/") // a Windows guest's separators; a backslash in a Unix name can't escape anyway
 	if path.IsAbs(p) || filepath.IsAbs(p) || (len(p) > 1 && p[1] == ':') {
