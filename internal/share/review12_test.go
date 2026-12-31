@@ -1,6 +1,7 @@
 package share
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,5 +50,21 @@ func TestOfflineCopyNamesWhatItLeavesOut(t *testing.T) {
 		if !strings.Contains(" "+strings.Join(work.Skipped, " ")+" ", " "+rel+" ") {
 			t.Errorf("%s left out without a word: %q", rel, work.Skipped)
 		}
+	}
+}
+
+// The host hears that the copy arrived even when the guest's page reloaded meanwhile, which ends its request.
+func TestTheHostHearsOfACopyAfterAReload(t *testing.T) {
+	h, link, work := offlineWork(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	h.mu.Lock()
+	h.taken = false
+	h.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	link.TakeOffline(ctx, work.ID, work.Card)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.taken {
+		t.Error("the host still waits for the guest to fetch it")
 	}
 }

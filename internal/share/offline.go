@@ -89,7 +89,11 @@ func (l *Link) TakeOffline(ctx context.Context, id, card string) (*OfflineWork, 
 	if !handoffIDRe.MatchString(id) {
 		return nil, errors.New("bad handoff id")
 	}
-	taken := func() { l.CallRaw(ctx, "handoff_taken", map[string]any{"id": id}) } // unheard, the host offers it again
+	taken := func() { // not on ctx, the page's request: it may reload while this unpacks, and the host would stay online for nothing
+		ctx, cancel := context.WithTimeout(l.ctx, 30*time.Second)
+		defer cancel()
+		l.CallRaw(ctx, "handoff_taken", map[string]any{"id": id}) // unheard, the host offers it again
+	}
 	for _, work := range OfflineWorks() {
 		if work.ID == id && work.Host == l.Host {
 			taken()
