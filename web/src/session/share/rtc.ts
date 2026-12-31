@@ -189,6 +189,7 @@ export async function offerFor(guest: string, token: string, events: PeerEvents)
       events.ready();
       return;
     }
+    if (frame.told && peer.ready) return void post('share', { op: 'told', guest, seq: frame.told }).catch(() => {});
     if (frame.cancel) return peer.calls.get(frame.cancel)?.abort();
     if (frame.call && peer.ready) {
       const id = frame.call;
@@ -330,6 +331,7 @@ let guestPeer: { pc: RTCPeerConnection; channel?: RTCDataChannel } | undefined;
 
 export interface GuestCallbacks {
   welcomed: (token: string) => void; // the host took the invite code and gave this token for it: calls can go
+  stalled: () => void; // no route yet, and the host may not have pasted the reply: it can still come up
   failed: (why: string) => void; // ICE failed, the host refused, or the channel closed
 }
 
@@ -359,9 +361,13 @@ export async function answerInvite(offer: string, token: string, callbacks: Gues
       } else if (frame.refused) callbacks.failed(frame.refused);
       else if (frame.event) {
         const event = frame.event; // one after the other: a takeover must not overtake the release sent before it
-        events = events.then(() => post('share', { op: 'event', event })).catch(() => {});
+        const { type, seq } = frame.event as { type?: string; seq?: number };
+        events = events
+          .then(() => post('share', { op: 'event', event }))
+          .then(() => type === 'proposal' && seq && sendFrame(channel, { told: seq }))
+          .catch(() => {});
         // the host ended this guest's access: the channel closing next is no failure to fall back to Tailscale over
-        if ((frame.event as { type?: string }).type === 'kicked') closeGuestPeer();
+        if (type === 'kicked') closeGuestPeer();
       } else if (frame.answer) {
         const whole = take(frame.answer, frame);
         if (whole !== null) void answered(frame.answer, whole);
@@ -372,7 +378,9 @@ export async function answerInvite(offer: string, token: string, callbacks: Gues
   pc.onconnectionstatechange = () => {
     clearTimeout(dropping);
     if (guestPeer !== peer) return;
-    if (pc.connectionState === 'failed') callbacks.failed('no direct route between the two machines (NAT, no TURN)');
+    if (pc.connectionState === 'failed')
+      if (welcomed) callbacks.failed('no direct route between the two machines (NAT, no TURN)');
+      else callbacks.stalled();
     // a few lost packets (another Wi-Fi access point) read as disconnected too, and mostly come back by themselves
     if (pc.connectionState === 'disconnected' && welcomed)
       dropping = window.setTimeout(() => guestPeer === peer && callbacks.failed('the connection dropped'), DROPPED_MS);

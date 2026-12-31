@@ -144,6 +144,7 @@ export interface ChannelFrame {
   call?: string; // guest -> host: a call id; tool and args in `data` (JSON) across frames
   answer?: string; // host -> guest: the call it answers; chunks in `data` (NDJSON) across frames
   event?: unknown; // host -> guest: one host event
+  told?: number; // guest -> host: the decision (its seq) the guest's agent will hear of
   cancel?: string; // guest -> host: the call whose agent stopped waiting
   data?: string;
   last?: boolean;

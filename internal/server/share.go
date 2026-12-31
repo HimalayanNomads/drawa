@@ -155,6 +155,7 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		Role       string           `json:"role"`
 		Guest      string           `json:"guest"`
 		Guests     []string         `json:"guests"`
+		Seq        int              `json:"seq"`
 		Proposal   string           `json:"proposal"`
 		Approve    bool             `json:"approve"`
 		Markdown   string           `json:"markdown"`
@@ -388,6 +389,11 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 				return
 			}
 			host.Dropped(body.Guest)
+			okay(nil)
+		}
+	case "told": // a WebRTC guest has this decision
+		if needHost() {
+			host.Told(body.Guest, body.Seq)
 			okay(nil)
 		}
 	case "hello": // a WebRTC guest's first message, relayed by this page: is its token one of ours?

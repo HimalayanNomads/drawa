@@ -1,6 +1,6 @@
 import { post } from '../../lib/api';
 import { toast } from '../../lib/dom';
-import { browserId, onOwner, ownsServer } from '../../lib/tabs';
+import { browserId, ownsServer } from '../../lib/tabs';
 import { type InviteCode, ShareTransport } from '../../types/share';
 import { decodeCode, encodeCode } from './codes';
 import {
@@ -87,6 +87,7 @@ export async function join(pasted: string, show: (code: string) => void) {
       void post('share', { op: 'webrtc', token, browser: browserId }).then(refreshShare, failed);
     },
     failed,
+    stalled: () => void tailnetMeanwhile(),
   });
   const sdp = await answering.catch(error => webrtcFailed((error as Error).message)); // WebRTC is off in this browser
   if (!sdp) return;
@@ -97,6 +98,18 @@ export async function join(pasted: string, show: (code: string) => void) {
     CONNECT_WAIT_MS,
   );
   void refreshShare();
+}
+
+/** Browsers call a connection failed after some 15 seconds without an answer, and people paste a code later than that.
+ *  So the peer goes on waiting, and an address that needs no answer is tried meanwhile. */
+async function tailnetMeanwhile() {
+  if (tried.tailnet || !shareState?.guest?.tailnet) return;
+  tried.tailnet = true;
+  await post('share', { op: 'tailnet' }).catch(() => {});
+  await refreshShare();
+  if (shareState?.guest?.transport !== ShareTransport.Tailnet) return;
+  clearTimeout(waiting);
+  closeGuestPeer();
 }
 
 async function webrtcFailed(why: string) {
@@ -151,7 +164,6 @@ async function reconcile(state: NonNullable<typeof shareState>) {
     if (guest.transport === ShareTransport.WebRTC && !peerReady(guest.id) && !elsewhere.guests.has(guest.id))
       void dropped(guest.id);
 }
-onOwner(owner => owner && !reconciled && void refreshShare()); // the lock can come after the first state
 
 export async function leave() {
   clearTimeout(waiting);

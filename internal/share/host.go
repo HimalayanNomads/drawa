@@ -554,6 +554,16 @@ func (h *Host) pushLocked(guest *Guest, event Event) {
 	h.feed.Push(map[string]any{"type": "deliver", "guest": guest.ID, "event": event})
 }
 
+// Told drops an event a WebRTC guest has said it got (one on Tailscale says so with its next poll): a new connection
+// isn't told of it again.
+func (h *Host) Told(id string, seq int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if guest := h.guests[id]; guest != nil {
+		guest.events = slices.DeleteFunc(guest.events, func(event Event) bool { return event.Seq == seq })
+	}
+}
+
 // miss keeps a decision nobody was there to hear, for when the guest is back with a new code (heldLocked).
 func (guest *Guest) miss(events ...Event) {
 	for _, event := range events {

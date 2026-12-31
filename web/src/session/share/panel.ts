@@ -10,6 +10,7 @@ import { approvalPicker, forgetPickers, prunePickers } from './approval';
 import { type CodeView, invite, join, kick, leave, stopSharing, tryTailnet } from './connect';
 import { editsList, pendingCount } from './edits';
 import { handBack, handOff, hostCard, openOffline } from './handoff';
+import { guestPeerWaiting } from './rtc';
 import { hosting, joined, onShareChange, refreshShare, shareState } from './state';
 
 // The Multiplayer panel: start sharing and invite guests, or join someone's project. Its live part (guests,
@@ -59,7 +60,8 @@ function draw() {
     actions.append(button('Close', '', () => dialog?.close()));
     dialog.append(actions);
   }
-  if (shareState.guest?.transport || shareState.guest?.failures?.length) joinFlow?.replaceChildren(); // connected, or given up: the reply code is done
+  if (shareState.guest?.transport || (shareState.guest?.failures?.length && !guestPeerWaiting()))
+    joinFlow?.replaceChildren(); // connected, or given up: the reply code is done
   live!.replaceChildren(...(now === 'host' ? hostLive() : now === 'guest' ? guestLive() : []));
 }
 

@@ -1,7 +1,7 @@
 import { Awareness, removeAwarenessStates } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { post } from '../../lib/api';
-import { dropBlob, putBlob } from '../../lib/blobs';
+import { dropBlob, getBlob, putBlob } from '../../lib/blobs';
 import { toast } from '../../lib/dom';
 import {
   type SharedFrame,
@@ -66,6 +66,7 @@ export interface Copy {
   created: boolean; // the host's own: the host's server has it
   refusedCreate: boolean; // ...and won't take it: asking again won't change that
   resend: { at: number; text: string } | null; // a change too big for one update: made again once the log is read to `at`
+  anew: boolean; // made again from the log or a scratchpad: what's saved under its id isn't an older version of it
   reread: string | null; // the host's own, being read again from the start: the text it had, until it's all there
   fetching: boolean;
   needFetch: boolean;
@@ -138,6 +139,7 @@ export function openCopy(o: {
     created: false,
     refusedCreate: false,
     resend: null,
+    anew: false,
     reread: null,
     fetching: false,
     needFetch: o.side === SharedSide.Guest,
@@ -199,10 +201,78 @@ function save(copy: Copy) {
     }, SAVE_MS),
   );
 }
+const savedElsewhere = typeof BroadcastChannel === 'function' ? new BroadcastChannel('drawa:shared-saved') : undefined;
+if (savedElsewhere) savedElsewhere.onmessage = ({ data }: MessageEvent<string>) => void reload(data);
+/** Save a copy's text, together with what another tab saved there meanwhile. */
+async function keep(copy: Copy) {
+  const key = `shared:${copy.id}`;
+  const write = async () => {
+    const mine = Y.encodeStateAsUpdate(copy.doc);
+    const kept = copy.anew ? undefined : await getBlob(key);
+    const all = kept ? Y.mergeUpdates([new Uint8Array(await kept.arrayBuffer()), mine]) : mine;
+    await putBlob(key, new Blob([all as Uint8Array<ArrayBuffer>]));
+    copy.anew = false;
+  };
+  await (navigator.locks ? navigator.locks.request('drawa:shared-saved', write) : write()); // one tab at a time
+  savedElsewhere?.postMessage(copy.id);
+}
+let unsaved = false; // said so already
 const store = (copy: Copy) =>
-  void putBlob(`shared:${copy.id}`, new Blob([Y.encodeStateAsUpdate(copy.doc) as Uint8Array<ArrayBuffer>])).catch(
-    () => {},
+  void keep(copy).then(
+    () => {
+      unsaved = false;
+    },
+    error => {
+      if (!unsaved) toast(`“${copy.title}” can’t be saved in this browser: ${(error as Error)?.message ?? error}`);
+      unsaved = true;
+    },
   );
+
+/** While nothing is shared, a window's text is only in its saved copy, and another tab may have written there. */
+async function reload(id: string) {
+  const had = copies.get(id);
+  if (had?.side !== SharedSide.Host || hosting() || had.anew || had.resend || had.reread !== null) return;
+  const blob = await getBlob(`shared:${id}`).catch(() => undefined);
+  if (!blob) return;
+  const state = new Uint8Array(await blob.arrayBuffer());
+  if (copies.get(id) === had && !hosting()) Y.applyUpdate(had.doc, state, REMOTE);
+}
+
+/** Another tab of this Drawa took over: what's typed here and not saved yet is saved now, for it to read. */
+export function handedOver() {
+  for (const [id, timer] of saveTimers) {
+    clearTimeout(timer);
+    const copy = copies.get(id);
+    if (copy) store(copy);
+  }
+  saveTimers.clear();
+}
+
+/** This tab reads the host's events from now on (it took over, or lost its place): it didn't see the ones before. */
+export function catchUp() {
+  for (const copy of copies.values()) {
+    if (copy.side !== SharedSide.Host) continue;
+    if (!hosting()) void reload(copy.id);
+    else if (copy.created) copy.needFetch = true;
+  }
+  schedule(SharedSide.Host);
+  if ([...copies.values()].some(copy => copy.side === SharedSide.Guest)) void guestChanged();
+}
+
+/** Whether a window of the host's has the newest text, after asking for it. */
+export async function newest(id: string) {
+  const copy = copies.get(id);
+  if (!copy?.created || !hosting()) return true;
+  copy.needFetch = true;
+  schedule(copy.side, 0);
+  for (let tries = 0; tries < 40; tries++) {
+    await wait(100);
+    const now = copies.get(id);
+    if (!now || !hosting()) return true;
+    if (!now.needFetch && !now.fetching && now.latest <= now.seq) return true;
+  }
+  return false;
+}
 
 /* ---------- changes made here ---------- */
 
@@ -280,7 +350,7 @@ export const wholeText = (copy: Copy) => copy.resend?.text ?? copy.reread ?? cop
 function openAgain(copy: Copy) {
   const { id, side, title, owner, right, created, resend } = copy;
   closeCopy(id);
-  return Object.assign(openCopy({ id, side, title, owner, right }), { created, resend });
+  return Object.assign(openCopy({ id, side, title, owner, right }), { created, resend, anew: true });
 }
 
 /* ---------- who is here, who is editing ---------- */
@@ -312,12 +382,18 @@ export const warningFor = (id: string) => {
 
 /* ---------- the host's own windows ---------- */
 
-/** Share a window's text as a new shared window (the host's own). */
-export function shareNew(id: string, title: string, text: string) {
+/** Share a window's text as a new shared window (the host's own). Throws when it can't be saved: the scratchpad it came
+ *  from is the only copy then. */
+export async function shareNew(id: string, title: string, text: string) {
   const copy = openCopy({ id, side: SharedSide.Host, title, owner: 'host', right: SharedRight.Edit });
   copy.doc.transact(() => copy.text.insert(0, plainLines(text)), REMOTE); // its first content goes up whole, with the create
-  store(copy); // now: the scratchpad it came from is gone
-  return copy;
+  copy.anew = true;
+  try {
+    await keep(copy);
+  } catch (error) {
+    void removeShared(id);
+    throw error;
+  }
 }
 
 /** Sharing started or stopped on this Drawa: the host's windows are made again on its server, or go quiet. */
@@ -328,6 +404,7 @@ export function hostChanged() {
     if (!hosting()) {
       makeWhole(copy);
       Object.assign(copy, { created: false, seq: 0, latest: 0, inflight: null, pending: [] });
+      void reload(copy.id); // another tab may have heard more of it
     }
     settle(copy);
   }

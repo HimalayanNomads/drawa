@@ -22,7 +22,7 @@ import { command } from '../../lib/keys';
 import { enhance, md } from '../../lib/markdown';
 import { onPrefs, prefs } from '../../lib/prefs';
 import { persist, save } from '../../lib/store';
-import { saving } from '../../lib/tabs';
+import { onOwner, saving } from '../../lib/tabs';
 import {
   type SavedShared,
   SharedEvent,
@@ -35,7 +35,7 @@ import {
 import { openRights } from './shareddialog';
 import type * as SyncModule from './sharedsync';
 import { colorSlot, splitText } from './sharedtext';
-import { hosting, onFeed, onShareChange, shareState } from './state';
+import { hosting, onFeed, onShareChange, refreshShare, shareState } from './state';
 
 type Sync = typeof SyncModule;
 let loaded: Sync | undefined;
@@ -255,9 +255,6 @@ function draw(el: HTMLElement) {
   parsed.innerHTML = md(text);
   for (const el of parsed.content.querySelectorAll('*:not(a)'))
     if (['src', 'poster', 'href', 'xlink:href'].some(name => fetchesHere(el.getAttribute(name)))) el.remove();
-    else
-      for (const { name, value } of [...el.attributes])
-        if (name === 'srcset' || /url\s*\((?!\s*["']?#)/i.test(value)) el.removeAttribute(name); // these load too
   // a diagram can load pictures too (Mermaid's image nodes, url() in its styles, written plainly or with escapes), past the
   // check above: such a block stays code
   for (const code of parsed.content.querySelectorAll('code.language-mermaid'))
@@ -304,10 +301,14 @@ async function shareDoc(doc: HTMLElement) {
   const id = ID.test(idOf(doc)) ? idOf(doc) : uuid();
   const title = winTitle(doc) || 'Scratchpad';
   const text = doc.dataset.src ?? '';
+  try {
+    await module.shareNew(id, title, text);
+  } catch (error) {
+    return void toast(`Couldn’t share “${title}”: this browser can’t save it (${(error as Error)?.message ?? error}).`);
+  }
   const rect = savedRect(doc);
   const ink = takeInk(doc);
   removeNow(doc);
-  module.shareNew(id, title, text);
   const el = sharedWindow({ id, side: SharedSide.Host, title, rect });
   inkOnto(part(el, '.mdoc-b'), ink);
   void openRights(el);
@@ -318,6 +319,10 @@ async function shareDoc(doc: HTMLElement) {
 export async function unshare(el: HTMLElement) {
   const id = idOf(el);
   const title = winTitle(el);
+  if (loaded && !(await loaded.newest(id)))
+    return void toast(
+      `Couldn’t get what others wrote in “${title}” last, so it’s still shared. Try again in a moment.`,
+    );
   const rect = savedRect(el);
   const [text, ...more] = splitText(textOf(el), MAX);
   const ink = takeInk(el);
@@ -450,6 +455,13 @@ async function checkShared() {
   const ids = new Set([...items('shared').map(idOf), ...unread.keys()]);
   await sync().then(module => module.removeUnlisted(ids));
 }
+
+onOwner(on => {
+  if (!loaded) return;
+  if (on) void refreshShare().then(loaded.catchUp);
+  else loaded.handedOver();
+});
+onFeed('gap', () => loaded?.catchUp());
 
 let wasHosting = false;
 let guestKey = '';

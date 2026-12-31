@@ -30,7 +30,7 @@ import { command } from '../../lib/keys';
 import { saveSoon } from '../../lib/store';
 import { keepImages } from './drafts';
 import { boxSent, finishSpeech, micButton } from './dictate';
-import { notSent, voiceModeButton } from './voicemode';
+import { askedFirst, keptBack, notSent, voiceModeButton } from './voicemode';
 import { settingsButton } from './sheet';
 
 command({
@@ -149,7 +149,10 @@ export function composer(S: Session, body: HTMLElement) {
     // a shared window others are editing: your agent reads it as it is now, and may write over what they type.
     // Advice only; nothing has been taken from the message box yet, so waiting leaves it as it was
     const warning = refWarnings(S.refs);
-    if (warning && !(await confirmBox('Others are editing', warning, 'Send anyway', 'Wait'))) return;
+    if (warning) {
+      askedFirst(S);
+      if (!(await confirmBox('Others are editing', warning, 'Send anyway', 'Wait'))) return keptBack(S);
+    }
     ta.value = '';
     ta.style.height = '';
     const refs = S.refs.splice(0),

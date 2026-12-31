@@ -1,7 +1,7 @@
 import { api } from '../../lib/api';
 import { toast } from '../../lib/dom';
 import { only } from '../../lib/only';
-import { ownsServer } from '../../lib/tabs';
+import { onOwner, ownsServer } from '../../lib/tabs';
 import type { FeedLine, ShareState } from '../../types/share';
 import { restream, streamWith } from '../card/live';
 
@@ -10,6 +10,7 @@ import { restream, streamWith } from '../card/live';
 
 export let shareState: ShareState | null = null;
 let offset = -1; // feed lines read so far; -1: not reading the feed
+let heard = -1; // how far the tab that reads the feed has got, while this one doesn't
 let gaps = 0; // in the stream's key, so a gap re-opens it although it still carries the share feed
 let skipping = false; // a gap arrived: drop the stream's remaining lines until it re-opens at the fresh offset
 let loading: Promise<void> | undefined;
@@ -20,7 +21,9 @@ let again = false; // asked for while a read was under way, whose answer may be 
 const readSoFar = typeof BroadcastChannel === 'function' ? new BroadcastChannel('drawa:share-feed') : undefined;
 if (readSoFar)
   readSoFar.onmessage = ({ data }: MessageEvent<number>) => {
-    if (!ownsServer() && offset >= 0) offset = data;
+    if (ownsServer()) return;
+    heard = data;
+    if (offset >= 0) offset = data;
   };
 const moveTo = (line: number) => {
   offset = line;
@@ -70,13 +73,16 @@ function readState() {
       const wasReading = offset >= 0;
       shareState = state;
       const reading = state.host.sharing || !!state.guest;
-      if (!reading) offset = -1;
-      else if (!wasReading) moveTo(state.feed); // only what happens from now on: older lines were for an earlier page
+      if (!wasReading && reading) moveTo(heard >= 0 ? heard : state.feed); // only what no page has read yet: older lines were for an earlier one
+      if (!reading) offset = heard = -1;
       if (wasReading !== reading) restream();
       changeListeners.forEach(listener => listener());
     })
     .catch(error => toast(`Multiplayer: ${(error as Error).message}`));
 }
+
+// the tab that had the stream until now may have started sharing or joined since this one last looked
+onOwner(on => on && void refreshShare());
 
 streamWith({
   key: () => (offset >= 0 ? `share${gaps}` : ''),
@@ -91,8 +97,8 @@ streamWith({
       // would run twice), so start again from the state as it is
       skipping = true;
       gaps++;
-      offset = -1;
-      void refreshShare();
+      offset = heard = -1;
+      void refreshShare().then(() => handlers.get('gap')?.forEach(handler => handler(message)));
       return;
     }
     moveTo(offset + 1);

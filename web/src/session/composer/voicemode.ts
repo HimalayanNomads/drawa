@@ -160,6 +160,11 @@ export function finishVoice(S: Session) {
 /** You sent the box yourself while it was listening: drop that listening turn, or its pause would send the same
  *  words again. */
 export function sentByHand(S: Session) {
+  if (asking === S) {
+    asking = undefined;
+    if (still(S)) S.pending ? thinking(S) : couldNotSend(S);
+    return;
+  }
   if (!still(S) || !withYou() || !on!.turn) return;
   const { hearing } = on!;
   on!.turn = on!.hearing = undefined;
@@ -197,11 +202,29 @@ function interrupt(S: Session, said?: Overheard) {
   void listen(S, said);
 }
 
+let asking: Session | undefined; // a question about the message is on screen: it's sent or not once you answer
+/** The box asks you something before it sends (composer.ts): neither listen nor say it wasn't sent meanwhile. */
+export function askedFirst(S: Session) {
+  if (!still(S)) return;
+  asking = S;
+  on!.turn = undefined;
+  on!.hearing?.abort();
+  on!.hearing = undefined;
+  set(VoiceState.Waiting);
+}
+/** You said to wait: the message stays in the box. */
+export function keptBack(S: Session) {
+  if (asking !== S) return;
+  asking = undefined;
+  if (still(S)) couldNotSend(S);
+}
+
 /** Send what's in the box, as the send button would. */
 function send(S: Session) {
   const before = S.pending;
   on!.turn = undefined; // this turn is done: sentByHand() is for sends that aren't ours
   S.ta.form?.requestSubmit();
+  if (asking === S) return;
   if (S.pending > before) return thinking(S);
   couldNotSend(S); // the card can't take a message now
 }
