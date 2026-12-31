@@ -187,7 +187,7 @@ func (c *call) proposeEdit(ctx context.Context, args map[string]any) error {
 	if realRel != rel {
 		p.LeadsTo = realRel
 	}
-	p.Steers = c.host.guard.steers(rel, realRel)
+	p.Steers = c.host.guard.asks(rel, realRel)
 	checks := c.host.guard.config().Checks
 	if len(checks) > 0 {
 		p.State = StateChecking
@@ -386,7 +386,7 @@ func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 	if (exists && HashBytes(current) != p.BaseHash) || (!exists && p.BaseHash != "") {
 		return h.finish(p, StateBounced, "the file changed on the host since the guest read it", nil), nil
 	}
-	steers := h.guard.steers(rel, realRel) // (may walk the project: not under the lock)
+	steers := h.guard.asks(rel, realRel) // (may walk the project: not under the lock)
 	h.mu.Lock()
 	if by != ByHost { // a mode approving for the host: checked again now, against the file as it is
 		why := heldBack(p, steers)

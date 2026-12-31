@@ -48,6 +48,10 @@ export async function openShare() {
   dialog.showModal();
 }
 
+/** What a click started: said if it fails (a guest you kicked may still be there), and the panel shows how things are. */
+const orSay = (work: Promise<unknown>) =>
+  void work.catch(error => toast(`That didn’t work: ${(error as Error).message}. Try again.`)).then(refreshShare);
+
 function draw() {
   if (!dialog || !shareState) return;
   const now = hosting() ? 'host' : joined() ? 'guest' : 'idle';
@@ -58,8 +62,8 @@ function draw() {
     const forms = now === 'host' ? hostForms() : now === 'guest' ? (joinFlow ? [joinFlow] : []) : idleForms();
     dialog.append(...forms, live);
     const actions = make('div', 'row');
-    if (now === 'host') actions.append(button('Stop sharing', '', () => void stopSharing()));
-    if (now === 'guest') actions.append(button('Leave', '', () => void leave()));
+    if (now === 'host') actions.append(button('Stop sharing', '', () => orSay(stopSharing())));
+    if (now === 'guest') actions.append(button('Leave', '', () => orSay(leave())));
     actions.append(button('Close', '', () => dialog?.close()));
     dialog.append(actions);
   }
@@ -264,7 +268,7 @@ function guestRow(guest: ShareGuest, index: number, list: ShareGuest[]) {
     const ids = list.map(each => each.id);
     ids.splice(index, 1);
     ids.splice(index + by, 0, guest.id);
-    void post('share', { op: 'order', guests: ids }).then(refreshShare);
+    orSay(post('share', { op: 'order', guests: ids }));
   };
   const tools = make('div', 'row share-tools');
   if (index > 0) tools.append(iconButton(ICON.up, 'Earlier in the handoff order', () => move(-1)));
@@ -276,7 +280,7 @@ function guestRow(guest: ShareGuest, index: number, list: ShareGuest[]) {
   // gone: a page that reloaded, or a tailnet guest who stopped asking for events (every 25s while there)
   if (!guest.transport || (guest.transport === ShareTransport.Tailnet && Date.now() / 1000 - guest.seen > 90))
     tools.append(button('New code', '', () => void makeInvite(guest.name, guest.role, guest.id)));
-  tools.append(button('Kick', '', () => void kick(guest.id)));
+  tools.append(button('Kick', '', () => orSay(kick(guest.id))));
   row.append(about, tools);
   return row;
 }
@@ -305,7 +309,7 @@ function guestLive() {
   const box = make('input');
   box.type = 'checkbox';
   box.checked = guest.autoAccept;
-  box.onchange = () => void post('share', { op: 'auto', on: box.checked }).then(refreshShare);
+  box.onchange = () => orSay(post('share', { op: 'auto', on: box.checked }));
   auto.append(box, 'Take over automatically when the host hands work to me');
   parts.push(auto);
   const actions = make('div', 'row share-tools');

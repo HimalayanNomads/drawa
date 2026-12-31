@@ -367,7 +367,7 @@ async function takeOffline(id: string, brief: string) {
   nameOffline(session, project);
   const left =
     Array.isArray(skipped) && skipped.length
-      ? `\n\nLeft out of the copy (too big, or a repository of its own): ${skipped.join(', ')}.`
+      ? `\n\nLeft out of the copy (too big, a link, a repository of its own, or settings that run code): ${skipped.slice(0, 40).join(', ')}${skipped.length > 40 ? ` and ${skipped.length - 40} more` : ''}.`
       : '';
   const prompt = `${takeoverHeading}
 

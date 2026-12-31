@@ -182,6 +182,12 @@ func (g *Guard) steers(rel, realRel string) bool {
 	return alwaysAsk(rel, realRel) || inAny(g.led(g.config()).ask, realRel)
 }
 
+// asks is steers for an edit a guest proposes, where any name with a dot in front waits too: those configure tools, and
+// no list has them all. (A named command's outputs may have one, .next say: bringBack asks steers.)
+func (g *Guard) asks(rel, realRel string) bool {
+	return strings.Contains("/"+rel, "/.") || strings.Contains("/"+realRel, "/.") || g.steers(rel, realRel)
+}
+
 // links are where the project's own denied and protected links lead inside it: paths relative to the root.
 type links struct {
 	mu               sync.Mutex

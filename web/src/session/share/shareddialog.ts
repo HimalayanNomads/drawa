@@ -20,7 +20,11 @@ export async function openRights(el: HTMLElement) {
   const module = await sync();
   await Promise.all([refreshShare(), module.whenCreated(id)]);
   const [listing] = await module.request(SharedSide.Host, [{ op: SharedOp.List }]).catch(() => []);
-  const members: Record<string, SharedRight> = listing?.windows?.find(info => info.win === id)?.members ?? {};
+  const listed = listing?.windows?.find(info => info.win === id);
+  if (!listed)
+    // showing everyone as "No access" could be wrong
+    return void toast(`Couldn’t read who can see “${winTitle(el)}”. Is sharing on? Try again in a moment.`);
+  const members = listed.members ?? {};
   const dialog = hostDialog(`Share “${winTitle(el)}”`, 'share-dialog');
   dialog.append(
     make(

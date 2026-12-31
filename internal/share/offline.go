@@ -143,6 +143,7 @@ func unpackOffline(archive []byte, id, card, host string) (*OfflineWork, error) 
 	}
 	var info SnapshotInfo
 	var brief, transcript []byte
+	var refused []string
 	written := int64(0)
 	tr := tar.NewReader(gz)
 	for {
@@ -176,6 +177,7 @@ func unpackOffline(archive []byte, id, card, host string) (*OfflineWork, error) 
 			rel, ok := safeRel(strings.TrimPrefix(name, "files/"))
 			if !ok || matchAny(BuiltinDeny, rel, true) || matchAny(BuiltinWriteDeny, rel, true) || foldName(path.Base(rel)) == "head" {
 				// (HEAD makes a folder a git repository, whose config can run programs)
+				refused = append(refused, rel)
 				continue // the host's agent and editor config would run its hooks and servers on this machine
 			}
 			abs := filepath.Join(dir, filepath.FromSlash(rel))
@@ -206,7 +208,7 @@ func unpackOffline(archive []byte, id, card, host string) (*OfflineWork, error) 
 	}
 	work := &OfflineWork{
 		ID: id, Card: card, Host: host, Project: cleanName(info.Project), Dir: dir, Base: base, Head: info.Head, Branch: info.Branch,
-		Brief: string(brief), Skipped: info.Skipped, Created: time.Now().Unix(),
+		Brief: string(brief), Skipped: append(info.Skipped, refused...), Created: time.Now().Unix(),
 	}
 	if err := saveOffline(work); err != nil {
 		return fail(err)

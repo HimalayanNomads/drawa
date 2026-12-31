@@ -60,6 +60,7 @@ const (
 var BuiltinDeny = []string{
 	".env*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
 	".netrc", "_netrc", ".git-credentials", ".pgpass", ".npmrc", ".pypirc", "credentials.json", ".ssh/", ".aws/", "secrets/", ".git/", ".drawa/",
+	"*.tfstate", "*.tfstate.*", "*.tfvars", "*.tfvars.json", ".terraform/", ".kube/", "kubeconfig", ".docker/", ".htpasswd", "*.kdbx", "*.ppk", ".vault-token",
 }
 
 // BuiltinWriteDeny are files that make a tool run code on the host later (agent hooks, plugins and MCP servers,
@@ -68,7 +69,7 @@ var BuiltinDeny = []string{
 var BuiltinWriteDeny = []string{
 	".claude/", ".codex/", ".mcp.json", "opencode.json", "opencode.jsonc", ".opencode/", ".gemini/", ".cursor/",
 	".githooks/", ".husky/", ".pre-commit-config.yaml", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml",
-	"lefthook-local.yml", ".vscode/", ".idea/", ".zed/", ".nvim.lua", ".nvimrc", ".exrc", ".vimrc", ".gvimrc", ".devcontainer/", ".devcontainer.json",
+	"lefthook-local.yml", ".vscode/", "*.code-workspace", ".idea/", ".zed/", ".nvim.lua", ".nvimrc", ".exrc", ".vimrc", ".gvimrc", ".devcontainer/", ".devcontainer.json",
 	".envrc", ".gitmodules", ".gitattributes",
 }
 
@@ -79,16 +80,16 @@ var BuiltinWriteDeny = []string{
 var BuiltinAlwaysAsk = []string{
 	"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md", ".agents/", ".agent/", ".cursorrules", ".windsurfrules",
 	".windsurf/", ".clinerules", ".github/", "package.json", ".pnpmfile.cjs", ".pnpmfile.mjs", "pnpm-workspace.yaml", "package-lock.json",
-	"npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "bunfig.toml", ".yarn/", ".cargo/", "go.work", ".bundle/",
-	"mise.toml", ".mise.toml", "flake.nix", "shell.nix", "turbo.json", "nx.json", "*.mk", "build.sbt", "mix.exs", "Directory.Build.props", ".npmrc",
-	".yarnrc", ".yarnrc.yml", "Makefile", "makefile", "GNUmakefile", "go.mod", "pyproject.toml", "setup.py", "setup.cfg",
-	"Cargo.toml", "build.rs", "justfile", "Justfile", "Dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
+	"npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", ".yarn/", ".cargo/", "go.work", ".bundle/",
+	"turbo.json", "nx.json", "*.mk", "build.sbt", "mix.exs", "Directory.Build.props", ".npmrc",
+	".yarnrc", ".yarnrc.yml", "Makefile", "makefile", "GNUmakefile", "go.mod", "setup.py", "setup.cfg",
+	"build.rs", "justfile", "Justfile", "Dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
 	".gitlab-ci.yml", ".circleci/", ".buildkite/", ".woodpecker/", ".woodpecker.yml", ".drone.yml", ".travis.yml",
 	"Jenkinsfile", "azure-pipelines.yml", "bitbucket-pipelines.yml", "appveyor.yml", ".appveyor.yml",
 	"CMakeLists.txt", "meson.build", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
 	"gradlew", "gradlew.bat", "gradle-wrapper.properties", "pom.xml", "mvnw", "mvnw.cmd", "Rakefile", "Gemfile",
 	"composer.json", "Taskfile.yml", "Taskfile.yaml", "tox.ini", "noxfile.py", "Containerfile", "Package.swift",
-	"*.lock", "go.sum", "Pipfile", "requirements*.txt", "constraints*.txt", "environment.yml", "libs.versions.toml", "*.gradle", "*.gradle.kts",
+	"*.lock", "go.sum", "Pipfile", "requirements*.txt", "constraints*.txt", "environment.yml", "*.gradle", "*.gradle.kts",
 	"*.gemspec", "Podfile", "*.podspec", "Vagrantfile", "Procfile", "Dockerfile.*", "*.dockerfile", "docker-compose*.yml",
 	"docker-compose*.yaml", "compose*.yml", "compose*.yaml", "*.cmake", "*.csproj", "*.targets", "deno.json", "deno.jsonc",
 	"*.config.js", "*.config.cjs", "*.config.mjs", "*.config.ts", "*.config.cts", "*.config.mts", "conftest.py", ".*rc", ".*rc.*", "gulpfile.*", "Gruntfile.*", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel", "*.bzl",
@@ -96,7 +97,7 @@ var BuiltinAlwaysAsk = []string{
 	"*.gyp", "*.gypi", "configure", "configure.ac", "configure.in", "autogen.sh", "Makefile.*", "SConstruct", "SConscript", "wscript",
 	"build.zig", "build.zig.zon", "*.sbt", "buildSrc/", "*.nix", "*.props", "*.fsproj", "*.vbproj", "*.vcxproj", "rebar.config",
 	"pytest.ini", "jest.config.json", "angular.json", "project.json", "lerna.json", ".pnp.*", "dodo.py", "fabfile.py", ".justfile",
-	"uv.toml", "poetry.toml", "pdm.toml", "hatch.toml", "rust-toolchain", "rust-toolchain.toml", ".tool-versions", ".mise/", ".config/",
+	"*.toml", "vercel.json", "buildspec.yml", "buildspec.yaml", "cloudbuild.yaml", "cloudbuild.yml", ".mvn/", ".goreleaser.yml", ".goreleaser.yaml", "rust-toolchain", ".tool-versions", ".mise/", ".config/",
 }
 
 var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)

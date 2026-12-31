@@ -79,7 +79,7 @@ type SnapshotInfo struct {
 	Head    string   `json:"head,omitempty"`    // the host's commit when the snapshot was taken
 	Branch  string   `json:"branch,omitempty"`  // and its branch
 	Files   []string `json:"files"`             // every file in the snapshot, under files/
-	Skipped []string `json:"skipped,omitempty"` // readable, but left out: too big, or a repository that isn't copied
+	Skipped []string `json:"skipped,omitempty"` // readable, but left out: too big, a link, or a repository that isn't copied
 	Created int64    `json:"created"`
 }
 
@@ -467,8 +467,11 @@ func (h *Host) buildSnapshot(role Role, id string, doc HandoffDoc) ([]byte, erro
 		seen[rel] = true
 		abs := filepath.Join(h.guard.Root(), filepath.FromSlash(rel))
 		mode := int64(0o644)
-		if fi, err := os.Lstat(abs); err != nil || !fi.Mode().IsRegular() {
-			continue // deleted in the working tree, a symlink, or not a file
+		if fi, err := os.Lstat(abs); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			info.Skipped = append(info.Skipped, rel)
+			continue
+		} else if err != nil || !fi.Mode().IsRegular() {
+			continue // deleted in the working tree, or not a file
 		} else if fi.Size() > maxSnapshotFile {
 			info.Skipped = append(info.Skipped, rel)
 			continue
