@@ -79,7 +79,7 @@ type SnapshotInfo struct {
 	Head    string   `json:"head,omitempty"`    // the host's commit when the snapshot was taken
 	Branch  string   `json:"branch,omitempty"`  // and its branch
 	Files   []string `json:"files"`             // every file in the snapshot, under files/
-	Skipped []string `json:"skipped,omitempty"` // readable, but left out: too big, a link, or a repository that isn't copied
+	Skipped []string `json:"skipped,omitempty"` // readable, but left out: too big, a link, one Drawa can’t read, or a repository that isn't copied
 	Created int64    `json:"created"`
 }
 
@@ -484,11 +484,13 @@ func (h *Host) buildSnapshot(role Role, id string, doc HandoffDoc) ([]byte, erro
 		}
 		f, err := h.openGuarded(role, rel, abs)
 		if err != nil {
+			info.Skipped = append(info.Skipped, rel)
 			continue
 		}
 		data, err := io.ReadAll(io.LimitReader(f, maxSnapshotFile+1))
 		f.Close()
 		if err != nil || len(data) > maxSnapshotFile {
+			info.Skipped = append(info.Skipped, rel)
 			continue
 		}
 		if total += len(data); total > maxSnapshotBytes {

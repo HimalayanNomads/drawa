@@ -63,7 +63,7 @@ type Guest struct {
 	events  []Event
 	missed  []Event // decisions on their edits while they were gone, for a new connection
 	seq     int
-	wake    chan struct{}
+	wake    chan struct{} // closed, and made anew, when there's something to tell (rouse)
 }
 
 // Event is something a guest should know about, delivered in order with a sequence number. Its text fields are
@@ -255,7 +255,7 @@ func (h *Host) Invite(name, role string) (Guest, string, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	guest := &Guest{
 		ID: "g-" + randomHex(6), Name: name, Role: role, Joined: time.Now().Unix(), Approval: ApproveAsk,
-		invited: time.Now(), hash: sha256.Sum256([]byte(token)), wake: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
+		invited: time.Now(), hash: sha256.Sum256([]byte(token)), wake: make(chan struct{}), ctx: ctx, cancel: cancel,
 	}
 	h.guests[guest.ID] = guest
 	h.order = append(h.order, guest.ID)
@@ -302,10 +302,7 @@ func (h *Host) Reinvite(id string) (Guest, string, error) {
 	}
 	guest.Transport, guest.invited = "", time.Now()
 	guest.events = nil // for the connection that's gone; what still matters is told again (Held)
-	select {
-	case guest.wake <- struct{}{}: // if it isn't gone, its wait ends now
-	default:
-	}
+	guest.rouse()      // if it isn't gone, its wait ends now
 	h.changed()
 	return *guest, token, nil
 }
@@ -554,10 +551,7 @@ func (h *Host) pushLocked(guest *Guest, event Event) {
 		}))
 		guest.events = slices.Delete(guest.events, drop, drop+1)
 	}
-	select {
-	case guest.wake <- struct{}{}:
-	default:
-	}
+	guest.rouse()
 	if guest.Transport != "tailnet" {
 		h.feed.Push(map[string]any{"type": "deliver", "guest": guest.ID, "event": event})
 	}
@@ -591,6 +585,13 @@ func (h *Host) broadcast(event Event) {
 	for _, guest := range h.guests {
 		h.pushLocked(guest, event)
 	}
+}
+
+// rouse ends every wait for this guest's events: after a dropped network the old connection's may still be there next
+// to the new one's, and must not take the news for it. Callers hold h.mu.
+func (g *Guest) rouse() {
+	close(g.wake)
+	g.wake = make(chan struct{})
 }
 
 // Events waits (up to wait) for a guest's events after seq.
@@ -627,12 +628,13 @@ func (h *Host) Events(ctx context.Context, token string, after int, wait time.Du
 			}
 		}
 		guest.events = kept
+		wake := guest.wake
 		h.mu.Unlock()
 		if len(out) > 0 {
 			return out, nil
 		}
 		select {
-		case <-guest.wake:
+		case <-wake:
 		case <-timer.C:
 			return nil, nil
 		case <-ctx.Done():

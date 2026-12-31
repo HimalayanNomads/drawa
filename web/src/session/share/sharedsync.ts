@@ -103,6 +103,24 @@ const fromBase64 = (text: string) => Uint8Array.from(atob(text), char => char.ch
 /** Can this side talk to the host now? The host's own: while sharing. A guest's: while connected. */
 const reachable = (side: SharedSide) => (side === SharedSide.Host ? hosting() : !!shareState?.guest?.transport);
 
+/** Where a copy stands in the host's log: all of it starts over when the log does. */
+const newLog = () => ({
+  created: false,
+  seq: 0,
+  latest: 0,
+  early: new Map<number, SharedUpdate>(),
+  pending: [],
+  inflight: null,
+  fetching: false,
+  needFetch: false,
+  resend: null,
+  reread: null,
+  mine: null,
+  catchUp: null,
+  hash: null,
+  hashedSeq: 0,
+});
+
 /** Make (or return) a window's copy. `state`: the host's own content, saved on this machine. */
 export function openCopy(o: {
   id: string;
@@ -135,25 +153,13 @@ export function openCopy(o: {
     text,
     awareness,
     undo: new Y.UndoManager(text, { trackedOrigins: new Set([AGENT]) }), // and the editor's own (sharedcm.ts)
-    seq: 0,
-    latest: 0,
-    early: new Map(),
-    pending: [],
-    pendingVia: SharedVia.Hand,
-    inflight: null,
-    created: false,
-    refusedCreate: false,
-    resend: null,
-    anew: false,
-    reread: null,
-    mine: null,
-    fetching: false,
+    ...newLog(),
     needFetch: o.side === SharedSide.Guest,
-    catchUp: null,
+    pendingVia: SharedVia.Hand,
+    refusedCreate: false,
+    anew: false,
     behindSince: 0,
     state: SharedState.Live,
-    hash: null,
-    hashedSeq: 0,
     hashedAt: 0,
     presenceDue: false,
     edits: new Map(),
@@ -380,14 +386,15 @@ function remake(copy: Copy) {
   save(copy);
 }
 
-/** The log can't be read to its end any more (sharing stopped, the server restarted): put back the text a half-read
- *  copy had, or its first part is all that's left. */
-function makeWhole(copy: Copy) {
-  if (copy.resend) return remake(copy);
-  if (copy.reread === null) return;
-  const text = copy.reread;
-  copy.reread = null;
+/** The host's window gets a log of its own again (sharing stopped, the server restarted), and the old one can't be read
+ *  to its end any more: a half-read copy takes back the text it had, or its first part is all that's left. */
+function startLog(copy: Copy) {
+  const half = copy.resend || copy.reread !== null;
+  const text = wholeText(copy);
+  Object.assign(copy, newLog());
+  if (!half) return;
   write(copy, text);
+  copy.pending = []; // goes up whole, with the create
   save(copy);
 }
 
@@ -455,19 +462,13 @@ export async function shareNew(id: string, title: string, read: () => string) {
   }
 }
 
-/** The host's window is made again with a log of its own: nothing numbered in the old one counts there. */
-const startLog = (copy: Copy) =>
-  Object.assign(copy, { created: false, seq: 0, latest: 0, hashedSeq: 0, early: new Map() });
-
 /** Sharing started or stopped on this Drawa: the host's windows are made again on its server, or go quiet. */
 export function hostChanged() {
   for (const copy of copies.values()) {
     if (copy.side !== SharedSide.Host) continue;
     copy.refusedCreate = false;
     if (!hosting()) {
-      makeWhole(copy);
       startLog(copy);
-      Object.assign(copy, { inflight: null, pending: [] });
       void reload(copy.id); // another tab may have heard more of it
     }
     settle(copy);
@@ -623,15 +624,20 @@ export function onEvent(line: Record<string, any>) {
 function take(copy: Copy, update: SharedUpdate) {
   copy.latest = Math.max(copy.latest, update.n);
   if (update.n > copy.seq) copy.early.set(update.n, update);
+  drain(copy);
+  // a gap with nothing of ours in flight is updates this page missed (dropped events, a reload): fetch them
+  if (copy.latest > copy.seq && !copy.inflight) copy.needFetch = true;
+  settle(copy);
+  schedule(copy.side);
+}
+
+/** Apply what came early and is next in line now. */
+function drain(copy: Copy) {
   for (let next = copy.early.get(copy.seq + 1); next; next = copy.early.get(copy.seq + 1)) {
     copy.early.delete(next.n);
     apply(copy, next, true);
   }
   for (const n of copy.early.keys()) if (n <= copy.seq) copy.early.delete(n);
-  // a gap with nothing of ours in flight is updates this page missed (dropped events, a reload): fetch them
-  if (copy.latest > copy.seq && !copy.inflight) copy.needFetch = true;
-  settle(copy);
-  schedule(copy.side);
 }
 
 /** `live`: it just happened (an event, or one a refusal brought), so its member is editing now; a fetched one is
@@ -746,7 +752,7 @@ function reset(copy: Copy) {
   if (copies.get(copy.id) !== copy) return;
   const fresh = openAgain(copy);
   fresh.needFetch = true;
-  if (copy.side === SharedSide.Host) fresh.reread = copy.reread ?? copy.text.toString();
+  if (copy.side === SharedSide.Host) fresh.reread = wholeText(copy);
   windowHooks.reset(fresh.id);
   return fresh;
 }
@@ -857,10 +863,11 @@ async function prepareHashes(side: SharedSide) {
 }
 
 function framesFor(copy: Copy, frames: SharedFrame[], handlers: Handler[]) {
+  const { early } = copy; // each log has its own
   const add = (frame: SharedFrame, handler: Handler) => {
     frames.push({ win: copy.id, ...frame });
-    // (a copy made again meanwhile has nothing to do with what the one before it asked)
-    handlers.push(reply => copies.get(copy.id) === copy && handler(reply));
+    // (a copy made again meanwhile, or one on a new log, has nothing to do with what was asked before)
+    handlers.push(reply => copies.get(copy.id) === copy && copy.early === early && handler(reply));
   };
   if (copy.side === SharedSide.Host && !copy.created) {
     if (copy.inflight || copy.refusedCreate) return;
@@ -929,7 +936,8 @@ function fetched(copy: Copy, reply: SharedReply | null) {
   if (reply.error) return refused(copy, reply);
   if (reply.reset) return startOver(copy);
   for (const update of reply.updates ?? []) if (update.n === copy.seq + 1) apply(copy, update, false);
-  copy.latest = Math.max(copy.seq, reply.latest ?? 0);
+  drain(copy); // events that overtook this answer
+  copy.latest = Math.max(copy.seq, reply.latest ?? 0, ...copy.early.keys());
   copy.needFetch = !!reply.more || copy.latest > copy.seq;
   if (!copy.needFetch && copy.reread !== null) {
     copy.reread = null;
@@ -977,7 +985,6 @@ function refused(copy: Copy, reply: SharedReply) {
   const error = reply.error ?? '';
   if (error === 'sharing has stopped') return; // the share state says so next: hostChanged()
   if (copy.side === SharedSide.Host && error === 'no such window') {
-    makeWhole(copy);
     startLog(copy);
     return settle(copy);
   }
