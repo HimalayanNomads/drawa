@@ -64,6 +64,7 @@ export interface Copy {
   pendingVia: SharedVia;
   inflight: Uint8Array | null; // sent, not answered yet
   created: boolean; // the host's own: the host's server has it
+  full: boolean; // the host's log takes no more: what's typed here since stays only here, and no more can be
   refusedCreate: boolean; // ...and won't take it: asking again won't change that
   resend: { at: number; text: string; state: Uint8Array } | null; // a change too big for one update: made again once the log is read to `at` (`state`: the copy that had it)
   anew: boolean; // made again from the log or a scratchpad: what's saved under its id isn't an older version of it
@@ -106,6 +107,7 @@ const reachable = (side: SharedSide) => (side === SharedSide.Host ? hosting() : 
 /** Where a copy stands in the host's log: all of it starts over when the log does. */
 const newLog = () => ({
   created: false,
+  full: false,
   seq: 0,
   latest: 0,
   early: new Map<number, SharedUpdate>(),
@@ -337,7 +339,8 @@ export function setHere(id: string, here: boolean) {
 }
 
 /** May this page change the window now? */
-export const editable = (copy: Copy) => copy.right === SharedRight.Edit && copy.state !== SharedState.Stale;
+export const editable = (copy: Copy) =>
+  copy.right === SharedRight.Edit && copy.state !== SharedState.Stale && !copy.full;
 
 /** The editor counts any line end as one character and Yjs counts each one, so shared text has only \n. */
 const plainLines = (text: string) => text.replace(/\r\n?/g, '\n');
@@ -347,6 +350,7 @@ export function agentWrite(id: string, next: string) {
   const copy = copies.get(id);
   if (!copy) throw new Error('That shared window isn’t open here.');
   if (copy.right !== SharedRight.Edit) throw new Error('You can only view this shared window, not change it.');
+  if (copy.full) throw new Error('This shared window is full: its host has to stop sharing it and share it again.');
   if (copy.state === SharedState.Stale || copy.resend || copy.needFetch)
     // (half read: the rest would double what's in `next`)
     throw new Error('This shared window is catching up with the host: try again in a moment.');
@@ -834,10 +838,12 @@ async function flush(side: SharedSide) {
     schedule(side, failed ? RETRY_MS : BATCH_MS);
 }
 
+const unsent = (copy: Copy) => copy.pending.length > 0 && copy.right === SharedRight.Edit && !copy.full;
+
 const wants = (copy: Copy) =>
   (copy.side === SharedSide.Host && !copy.created && !copy.refusedCreate) ||
   copy.needFetch ||
-  (copy.pending.length > 0 && copy.right === SharedRight.Edit) ||
+  unsent(copy) ||
   copy.presenceDue ||
   !!copy.hash;
 
@@ -883,7 +889,7 @@ function framesFor(copy: Copy, frames: SharedFrame[], handlers: Handler[]) {
   if (copy.needFetch && !copy.fetching && !copy.inflight) {
     copy.fetching = true;
     add({ op: SharedOp.Fetch, after: copy.seq }, reply => fetched(copy, reply));
-  } else if (copy.pending.length && !copy.inflight && !copy.fetching && copy.right === SharedRight.Edit) {
+  } else if (unsent(copy) && !copy.inflight && !copy.fetching) {
     let count = 0;
     for (let size = 0; count < copy.pending.length; count++) {
       size += copy.pending[count].length;
@@ -973,6 +979,12 @@ function updated(copy: Copy, reply: SharedReply | null, via: SharedVia) {
     copy.latest = Math.max(copy.latest, reply.latest ?? 0);
     if (copy.latest > copy.seq) copy.needFetch = true;
     return settle(copy);
+  }
+  if (reply.error === 'this shared window is full') {
+    if (sent) copy.pending.unshift(sent); // (not taken back: this may be the only place it is)
+    copy.full = true;
+    toast(`“${copy.title}” is full: your last change is only on this page`);
+    return windowHooks.changed(copy.id);
   }
   if (reply.error) return refused(copy, reply);
   copy.seq = reply.n ?? copy.seq;

@@ -315,6 +315,12 @@ function drawBar(el: HTMLElement) {
   if (copy.state === SharedState.Stale) words.push('Out of date, fetching the latest version');
   else if (copy.state === SharedState.Unshared) words.push('Not shared now: start sharing in Multiplayer');
   else if (copy.right === SharedRight.View) words.push('View only');
+  else if (copy.full)
+    words.push(
+      copy.side === SharedSide.Host
+        ? 'Full: stop sharing it and share it again to go on'
+        : 'Full: copy your last change, and ask the host to share it again',
+    );
   if (copy.lastChange) {
     const { by, via, at } = copy.lastChange;
     words.push(`Edited by ${by}${via === SharedVia.Agent ? ' via agent' : ''} · ${ago(at / 1000)}`);
