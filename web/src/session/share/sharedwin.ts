@@ -23,6 +23,7 @@ import { enhance, md } from '../../lib/markdown';
 import { onPrefs, prefs } from '../../lib/prefs';
 import { persist, save } from '../../lib/store';
 import { onOwner, saving } from '../../lib/tabs';
+import type { Session } from '../../types/session';
 import {
   type SavedShared,
   SharedEvent,
@@ -34,7 +35,7 @@ import {
 } from '../../types/shared';
 import { openRights } from './shareddialog';
 import type * as SyncModule from './sharedsync';
-import { colorSlot, splitText } from './sharedtext';
+import { colorSlot, rebase, splitText } from './sharedtext';
 import { hosting, onFeed, onShareChange, refreshShare, shareState } from './state';
 
 type Sync = typeof SyncModule;
@@ -313,6 +314,7 @@ function drawBar(el: HTMLElement) {
   const bar = part(el, '.sdoc-bar');
   const words: string[] = [];
   if (copy.state === SharedState.Stale) words.push('Out of date, fetching the latest version');
+  else if (copy.refusedCreate) words.push('Couldn’t be shared: stop sharing it, then share it again');
   else if (copy.state === SharedState.Unshared) words.push('Not shared now: start sharing in Multiplayer');
   else if (copy.right === SharedRight.View) words.push('View only');
   else if (copy.full)
@@ -400,12 +402,33 @@ referable('shared', {
   warn: el => loaded?.warningFor(idOf(el)) ?? '',
 });
 
+// what each session's agent last knew a window to say: its update is a change to that, not to what others wrote since
+const given = new WeakMap<Session, Map<string, string>>();
+function remember(S: Session, el: HTMLElement, text: string) {
+  const known = given.get(S) ?? new Map<string, string>();
+  given.set(S, known.set(idOf(el), text));
+}
+
 creatable('shared', {
   size: () => ({ w: W.M, h: H }),
   create: () => {
     throw new Error('Shared windows are made by sharing a scratchpad: make a doc, and the user can share it.');
   },
-  update: (el, args) => sync().then(module => module.agentWrite(idOf(el), String(args.text ?? ''))),
+  read: (el, S) => remember(S, el, textOf(el)),
+  update: async (el, args, S) => {
+    const module = await sync();
+    const next = String(args.text ?? '').replace(/\r\n?/g, '\n');
+    const read = S && given.get(S)?.get(idOf(el));
+    if (read === undefined)
+      throw new Error('Others write in this shared window too: canvas_read it first, then update.');
+    const text = rebase(read, next, textOf(el));
+    if (text === null)
+      throw new Error(
+        'Someone changed the same part of this shared window since you read it. canvas_read it again and make your change to what it says now.',
+      );
+    module.agentWrite(idOf(el), text);
+    remember(S!, el, next);
+  },
 });
 
 const shareable = (el?: HTMLElement) => el?.dataset.kind === 'doc';
@@ -444,6 +467,7 @@ function keepUnread(saved: SavedShared, why: string) {
       unread.delete(saved.id);
       loaded?.closeCopy(saved.id);
       save();
+      void takeBack();
     }),
   );
 }
@@ -498,6 +522,11 @@ persist(
 async function checkShared() {
   if (!restored || checked || !hosting() || !saving()) return;
   checked = true;
+  await takeBack();
+}
+
+async function takeBack() {
+  if (!hosting() || !saving()) return;
   const ids = new Set([...items('shared').map(idOf), ...unread.keys()]);
   await sync().then(module => module.removeUnlisted(ids));
 }

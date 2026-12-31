@@ -766,7 +766,7 @@ function reset(copy: Copy) {
 /** Is the copy behind? Stale (read-only) once it has been behind for STALE_MS. */
 function settle(copy: Copy) {
   let next = SharedState.Live;
-  if (copy.side === SharedSide.Host && !hosting()) next = SharedState.Unshared;
+  if (copy.side === SharedSide.Host && (!hosting() || copy.refusedCreate)) next = SharedState.Unshared;
   else {
     const behind =
       !reachable(copy.side) ||
@@ -923,6 +923,7 @@ function created(copy: Copy, reply: SharedReply | null, big: boolean) {
   if (!reply || reply.error) {
     if (reply?.error && reply.error !== 'sharing has stopped') {
       copy.refusedCreate = true;
+      settle(copy);
       toast(`Couldn’t share “${copy.title}”: ${reply.error}`);
     }
     return;

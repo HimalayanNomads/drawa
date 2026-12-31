@@ -61,6 +61,19 @@ export function textDiff(from: string, to: string) {
   return { at: start, remove: from.length - start - end, insert: to.slice(start, to.length - end) };
 }
 
+/** `next` was written from `read`, and the text is `now` by now: `now` with only that change made. Null when others
+ *  changed the same part. */
+export function rebase(read: string, next: string, now: string) {
+  const ours = textDiff(read, next);
+  const theirs = textDiff(read, now);
+  if (!ours.remove && !ours.insert) return now;
+  if (!theirs.remove && !theirs.insert) return next;
+  const before = ours.at + ours.remove < theirs.at;
+  if (!before && theirs.at + theirs.remove >= ours.at) return null;
+  const at = before ? ours.at : ours.at + theirs.insert.length - theirs.remove;
+  return now.slice(0, at) + ours.insert + now.slice(at + ours.remove);
+}
+
 /** Text in parts of at most `most` characters, cut after a line where there is one, never inside a character. */
 export function splitText(text: string, most: number) {
   const parts: string[] = [];

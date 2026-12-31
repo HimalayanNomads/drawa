@@ -100,12 +100,13 @@ type Host struct {
 
 	bg sync.WaitGroup // work started in the background (decisions, reviews, checks, the watcher)
 
-	mu       sync.Mutex
-	guests   map[string]*Guest
-	order    []string // guest ids in the order the host wants handoffs offered
-	cfgStamp time.Time
-	cfgError string // why share.json's latest edit isn't in force ("": it is)
-	dirs     dirCache
+	mu        sync.Mutex
+	guests    map[string]*Guest
+	order     []string // guest ids in the order the host wants handoffs offered
+	cfgStamp  time.Time
+	reloading sync.Mutex // one reloadConfig at a time; taken before mu
+	cfgError  string     // why share.json's latest edit isn't in force ("": it is)
+	dirs      dirCache
 
 	// each part's own state, kept in its file
 	watchState             // watch.go
@@ -505,6 +506,8 @@ func (h *Host) changed() { h.feed.Push(map[string]any{"type": "state"}) }
 // reloadConfig picks up share.json edits. One that doesn't parse, or that disappears (a branch without it, a stash),
 // keeps the rules already in force: the defaults share more than the host's own rules did.
 func (h *Host) reloadConfig() {
+	h.reloading.Lock() // calls overlap, and the older of two edits must not win
+	defer h.reloading.Unlock()
 	info, err := os.Stat(filepath.Join(h.Root(), ConfigFile))
 	var stamp time.Time
 	if err == nil {

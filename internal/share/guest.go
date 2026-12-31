@@ -120,12 +120,12 @@ func (l *Link) Carry(old *Link) {
 	}
 	old.mu.Lock()
 	cards, proposed, sentBack := maps.Clone(old.cards), maps.Clone(old.proposed), maps.Clone(old.sentBack)
-	notices, noticed, heard := slices.Clone(old.notices), old.noticed, maps.Clone(old.heard)
+	notices, noticed, heard, auto := slices.Clone(old.notices), old.noticed, maps.Clone(old.heard), old.autoAccept
 	old.mu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.cards, l.proposed, l.sentBack = cards, proposed, sentBack
-	l.notices, l.noticed, l.heard = notices, noticed, heard
+	l.notices, l.noticed, l.heard, l.autoAccept = notices, noticed, heard, auto
 }
 
 // Leave drops the link; calls in flight are answered with an error.

@@ -103,7 +103,12 @@ function editRow(edit: ShareEdit) {
         diffs.set(edit.id, answer.proposal.diff);
         show();
       })
-      .catch(error => diff.replaceChildren(make('p', 'share-error', `Couldn’t load it: ${(error as Error).message}`)));
+      .catch(error =>
+        diff.replaceChildren(
+          make('p', 'share-error', `Couldn’t load it: ${(error as Error).message}`),
+          button('Try again', '', show),
+        ),
+      );
   };
   if (row.open) show();
   else row.addEventListener('toggle', show, { once: true });

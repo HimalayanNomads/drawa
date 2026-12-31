@@ -7,6 +7,7 @@ import {
   EDITING_NOW_MS,
   editingWarning,
   editorsWithin,
+  rebase,
   splitText,
   textDiff,
 } from './sharedtext';
@@ -15,6 +16,14 @@ const eq = (got: unknown, want: unknown, what: string) => {
   if (JSON.stringify(got) !== JSON.stringify(want))
     throw new Error(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
 };
+
+// an agent's rewrite keeps what others wrote elsewhere since it read the text, and never replaces it unseen
+eq(rebase('a b c', 'a b X', 'NEW a b c'), 'NEW a b X', 'theirs before ours');
+eq(rebase('a b c', 'X b c', 'a b c NEW'), 'X b c NEW', 'theirs after ours');
+eq(rebase('a b c', 'X b X', 'a b NEW c'), null, 'theirs inside ours');
+eq(rebase('a b c', 'a b c X', 'a b c NEW'), null, 'both at the end');
+eq(rebase('a b c', 'a X c', 'a b c'), 'a X c', 'nobody else');
+eq(rebase('a b c', 'a b c', 'NEW'), 'NEW', 'no change of ours');
 
 // the hash input doesn't depend on key order
 eq(
