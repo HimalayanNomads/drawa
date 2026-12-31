@@ -50,6 +50,9 @@ func streamEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "", 400)
 		return
 	}
+	if browser := q.Get("browser"); !only && loopback(r) && pageRe.MatchString(browser) {
+		defer browserOpen(browser)()
+	}
 	type sub struct {
 		start int
 		gen   string

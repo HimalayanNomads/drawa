@@ -18,6 +18,17 @@ const listeners: ((on: boolean) => void)[] = [];
 export const onOwner = (f: (on: boolean) => void) => listeners.push(f);
 /** Is this the tab that owns the server (streams and saves)? */
 export const ownsServer = () => owner;
+/** Names this browser to the server (a second one can't see this one's tabs, nor what they hold open). */
+export const browserId = (() => {
+  const made = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+  try {
+    const kept = localStorage.getItem('drawa:browser') ?? made;
+    localStorage.setItem('drawa:browser', kept);
+    return kept;
+  } catch {
+    return made; // storage is off: this tab stands for itself
+  }
+})();
 /** Whether this tab may save the layout. */
 export const saving = () => owner && !stale && !only;
 

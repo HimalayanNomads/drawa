@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -374,8 +375,9 @@ func (l *Link) Event(event Event) {
 	if note != "" {
 		l.noticed++
 		l.notices = append(l.notices, notice{l.noticed, card, event.Proposal, cleanItem(note)})
-		if len(l.notices) > maxNotices {
-			l.notices = l.notices[len(l.notices)-maxNotices:]
+		if len(l.notices) > maxNotices { // changed files go first: propose_edit promised its decision
+			oldest := max(0, slices.IndexFunc(l.notices, func(one notice) bool { return one.proposal == "" }))
+			l.notices = slices.Delete(l.notices, oldest, oldest+1)
 		}
 	}
 	l.mu.Unlock()

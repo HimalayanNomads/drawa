@@ -1,6 +1,6 @@
 import { post } from '../../lib/api';
 import { toast } from '../../lib/dom';
-import { onOwner, ownsServer } from '../../lib/tabs';
+import { browserId, onOwner, ownsServer } from '../../lib/tabs';
 import { type InviteCode, ShareTransport } from '../../types/share';
 import { decodeCode, encodeCode } from './codes';
 import {
@@ -74,6 +74,7 @@ export async function join(pasted: string, show: (code: string) => void) {
   const code = await decodeCode('invite', pasted);
   await post('share', {
     op: 'join',
+    browser: browserId,
     join: { project: code.project, role: code.role, token: code.token, host: code.host, tailnet: code.tailnet },
   });
   tried = { webrtc: false, tailnet: false };
@@ -83,7 +84,7 @@ export async function join(pasted: string, show: (code: string) => void) {
   const answering = answerInvite(code.sdp, code.token, {
     welcomed: token => {
       clearTimeout(waiting);
-      void post('share', { op: 'webrtc', token }).then(refreshShare, failed);
+      void post('share', { op: 'webrtc', token, browser: browserId }).then(refreshShare, failed);
     },
     failed,
   });
@@ -103,7 +104,11 @@ async function webrtcFailed(why: string) {
   if (tried.webrtc || !shareState?.guest) return; // one failure per attempt: a closing channel reports twice
   tried.webrtc = true;
   closeGuestPeer();
-  await post('share', { op: 'failed', kind: 'webrtc', why }).catch(() => {});
+  const answer = await post('share', { op: 'failed', kind: 'webrtc', why, browser: browserId }).catch(() => undefined);
+  if (answer?.held) {
+    tried.webrtc = false; // another browser on this machine has the connection
+    return;
+  }
   await tryTailnet();
 }
 
@@ -122,7 +127,8 @@ export async function tryTailnet() {
 }
 
 /** A WebRTC guest whose channel this page no longer holds: the server stops counting it as connected. */
-const dropped = (guest: string) => post('share', { op: 'dropped', guest }).then(refreshShare, () => {});
+const dropped = (guest: string) =>
+  post('share', { op: 'dropped', guest, browser: browserId }).then(refreshShare, () => {});
 
 // The data channels live in the page that set them up: after a reload (or with that tab closed) they're gone, while
 // both servers still count them. The tab that owns the server sets the record straight once, on its first state,

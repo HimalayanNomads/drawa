@@ -23,7 +23,7 @@ import { expireAsks } from '../stream/asks';
 import { reload } from './history';
 import { canUnsend, who } from '../../lib/agents';
 import { rewindButton } from './rewind';
-import { onOwner, ownsServer } from '../../lib/tabs';
+import { browserId, onOwner, ownsServer } from '../../lib/tabs';
 import { only } from '../../lib/only';
 import { addHandoverContext, canSendWithFallback, handoverAfterLimit } from './handover';
 import { save } from '../../lib/store';
@@ -282,9 +282,12 @@ async function readStream(ctrl: AbortController) {
   try {
     const more = parts.map(part => part.query()).filter(Boolean);
     if (only) more.push('only=1'); // no canvas here: tool calls that draw on it go to the canvas tab
-    res = await fetch(`/api/events?page=${page}&c=${c}${more.map(query => `&${query}`).join('')}`, {
-      signal: ctrl.signal,
-    });
+    res = await fetch(
+      `/api/events?page=${page}&browser=${browserId}&c=${c}${more.map(query => `&${query}`).join('')}`,
+      {
+        signal: ctrl.signal,
+      },
+    );
   } catch {
     return;
   }

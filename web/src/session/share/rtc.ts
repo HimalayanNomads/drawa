@@ -1,4 +1,5 @@
 import { post } from '../../lib/api';
+import { browserId } from '../../lib/tabs';
 import type { ChannelFrame } from '../../types/share';
 import { relaySlots } from './slots';
 
@@ -172,7 +173,9 @@ export async function offerFor(guest: string, token: string, events: PeerEvents)
       // the guest proves it holds this invite's code; the server says whether it's (still) a guest and swaps the
       // code for a token only this page and that guest hold, so the code is spent
       const fresh = frame.hello === peer.token && !peer.ready;
-      const answer = fresh ? await post('share', { op: 'hello', token: frame.hello }).catch(() => null) : null;
+      const answer = fresh
+        ? await post('share', { op: 'hello', token: frame.hello, browser: browserId }).catch(() => null)
+        : null;
       if (!answer || typeof answer.token !== 'string') {
         sendFrame(channel, { refused: 'The host didn’t accept this invite (it may have expired or been revoked).' });
         pc.close();
@@ -392,7 +395,7 @@ function answered(id: string, ndjson: string) {
         return [];
       }
     });
-  return post('share', { op: 'answer', id, chunks }).catch(() => {});
+  return post('share', { op: 'answer', id, chunks, browser: browserId }).catch(() => {});
 }
 
 const relayed = new Set<string>(); // ponytail: ids for the page's lifetime, a few bytes a call

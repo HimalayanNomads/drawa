@@ -92,6 +92,7 @@ var BuiltinAlwaysAsk = []string{
 	"*.gemspec", "Podfile", "*.podspec", "Vagrantfile", "Procfile", "Dockerfile.*", "*.dockerfile", "docker-compose*.yml",
 	"docker-compose*.yaml", "compose*.yml", "compose*.yaml", "*.cmake", "*.csproj", "*.targets", "deno.json", "deno.jsonc",
 	"*.config.js", "*.config.cjs", "*.config.mjs", "*.config.ts", "*.config.cts", "*.config.mts", "conftest.py", ".eslintrc*", ".babelrc*",
+	".*rc.js", ".*rc.cjs", ".*rc.mjs", ".*rc.ts", "gulpfile.*", "Gruntfile.*", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel", "*.bzl",
 }
 
 var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)

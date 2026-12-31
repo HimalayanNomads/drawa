@@ -33,6 +33,7 @@ type RunSpec struct {
 	Argv         []string
 	Timeout      time.Duration
 	MemoryMB     int
+	TmpMB        int      // the most /tmp holds (0: no limit)
 	Write        bool     // Source mounted writable
 	ReadOnly     []string // extra folders mounted read-only
 	// Hide are paths under Source the command never sees (the denylist): a folder shows empty, a file can't be
@@ -164,7 +165,17 @@ func detectRunner() Runner {
 	case "linux":
 		if bin, err := exec.LookPath("bwrap"); err == nil {
 			// some systems have it and forbid it (Ubuntu's limit on user namespaces): every command would seem to fail
-			result, err := procx.RunLimitIn("/", 10*time.Second, 4<<10, "", nil, bin, "--unshare-all", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "/bin/sh", "-c", ":")
+			probe := func(more ...string) (*procx.Result, error) {
+				argv := append([]string{"--unshare-all", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev"}, more...)
+				return procx.RunLimitIn("/", 10*time.Second, 4<<10, "", nil, append(append([]string{bin}, argv...), "/bin/sh", "-c", ":")...)
+			}
+			// ponytail: a bwrap older than 0.7 has no --size, so there /tmp isn't capped (tmpfs's own limit is half the
+			// memory); running commands in a cgroup would cap them too.
+			sized, err := probe("--size", "1048576", "--tmpfs", "/tmp")
+			if err == nil && sized.Code == 0 {
+				return &sandboxRunner{name: "bwrap", bin: bin, sized: true}
+			}
+			result, err := probe()
 			if err != nil {
 				return noRunner{why: err.Error()}
 			}
@@ -188,7 +199,10 @@ func (noRunner) Run(context.Context, RunSpec) (RunResult, error) {
 	return RunResult{}, errNoSandbox
 }
 
-type sandboxRunner struct{ name, bin string }
+type sandboxRunner struct {
+	name, bin string
+	sized     bool // bwrap knows --size
+}
 
 func (s *sandboxRunner) Name() string { return s.name }
 
@@ -213,7 +227,13 @@ func BwrapArgv(bin string, spec RunSpec) []string {
 	for _, dir := range systemDirs {
 		argv = append(argv, "--ro-bind-try", dir, dir)
 	}
-	argv = append(argv, "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp")
+	argv = append(argv, "--proc", "/proc", "--dev", "/dev")
+	for _, dir := range []string{"/dev/shm", "/tmp"} { // files there are memory ulimit doesn't count
+		if spec.TmpMB > 0 {
+			argv = append(argv, "--size", strconv.Itoa(spec.TmpMB<<20))
+		}
+		argv = append(argv, "--tmpfs", dir)
+	}
 	for _, dir := range spec.ReadOnly {
 		argv = append(argv, "--ro-bind-try", dir, dir)
 	}
@@ -234,6 +254,7 @@ func BwrapArgv(bin string, spec RunSpec) []string {
 			argv = append(argv, "--ro-bind", "/dev/null", dest)
 		}
 	}
+	argv = append(argv, "--remount-ro", "/dev", "--remount-ro", "/") // both are memory too
 	argv = append(argv, "--chdir", spec.Root,
 		"--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin",
 		"--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp", "--setenv", "LANG", "C.UTF-8",
@@ -326,6 +347,9 @@ func (s *sandboxRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error
 	dir := spec.Root
 	switch s.name {
 	case "bwrap":
+		if s.sized {
+			spec.TmpMB = spec.MemoryMB
+		}
 		argv = BwrapArgv(s.bin, spec)
 		// not Drawa's own environment: bwrap is process 1 in there, so /proc/1/environ would show the host's API keys
 		env = []string{"PATH=/usr/bin:/bin"}

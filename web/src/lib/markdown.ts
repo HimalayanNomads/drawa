@@ -26,6 +26,14 @@ DOMPurify.addHook('afterSanitizeAttributes', n => {
     const v = n.getAttribute(a);
     if (v != null && !mediaOk(v)) n.removeAttribute(a);
   } // the alt text stays
+  if (n instanceof SVGElement)
+    // an SVG picture's address, or a paint or filter from elsewhere; a link only loads when it's clicked
+    for (const { name, value } of [...n.attributes])
+      if (
+        (/^(xlink:)?href$/.test(name) && n.tagName !== 'a' && !mediaOk(value)) ||
+        /url\(\s*["']?\s*[^#"'\s]/i.test(value)
+      )
+        n.removeAttribute(name);
 });
 const PURIFY = {
   FORBID_TAGS: ['form', 'button', 'textarea', 'select', 'style', 'iframe', 'object', 'embed'],

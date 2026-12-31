@@ -79,6 +79,42 @@ func init() {
 	share.Reviewer, share.CanReview = live.Review, live.CanReview
 }
 
+// A WebRTC connection lives in a page, and pages see only the other tabs of their own browser. So the server keeps
+// which browser holds each one (by guest, "" for this Drawa's own link) and which have the canvas open: a second
+// browser can't tell that one is up, and mustn't end it.
+var peers = struct {
+	sync.Mutex
+	holder map[string]string
+	open   map[string]int
+}{holder: map[string]string{}, open: map[string]int{}}
+
+func holdPeer(peer, browser string) {
+	peers.Lock()
+	peers.holder[peer] = browser
+	peers.Unlock()
+}
+
+// peerElsewhere says whether another browser that's still open holds peer's connection.
+func peerElsewhere(peer, browser string) bool {
+	peers.Lock()
+	defer peers.Unlock()
+	holder := peers.holder[peer]
+	return holder != browser && peers.open[holder] > 0
+}
+
+// browserOpen counts a page's event stream for its browser, until the returned func is called.
+func browserOpen(browser string) func() {
+	count := func(by int) {
+		peers.Lock()
+		if peers.open[browser] += by; peers.open[browser] == 0 {
+			delete(peers.open, browser)
+		}
+		peers.Unlock()
+	}
+	count(1)
+	return func() { count(-1) }
+}
+
 // StopSharing ends a sharing session and a guest link, before the server exits or restarts: guests are told,
 // and their tokens die with the process anyway.
 func StopSharing() {
@@ -135,6 +171,7 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		On         bool             `json:"on"`
 		Cid        string           `json:"cid"`
 		Kind       string           `json:"kind"`
+		Browser    string           `json:"browser"` // which browser this page is in: it may hold a WebRTC connection
 		Why        string           `json:"why"`
 		Mode       string           `json:"mode"`
 		Backend    string           `json:"backend"`
@@ -346,6 +383,10 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		}
 	case "dropped": // this page reloaded: the WebRTC guests it carried are gone until they're invited again
 		if needHost() {
+			if peerElsewhere(body.Guest, body.Browser) {
+				okay(map[string]any{"held": true})
+				return
+			}
 			host.Dropped(body.Guest)
 			okay(nil)
 		}
@@ -358,6 +399,7 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 			fail(401, err)
 			return
 		}
+		holdPeer(guest.ID, body.Browser)
 		// token: the page relays this guest's calls with it from now on; the invite code no longer works
 		okay(map[string]any{"guest": guest.ID, "project": host.Name, "role": guest.Role, "token": token, "held": host.Held(guest.ID)})
 	case "call": // a WebRTC guest's tool call, relayed by this page: the answer streams back as NDJSON chunks
@@ -396,6 +438,7 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		if old != nil {
 			old.Leave()
 		}
+		holdPeer("", body.Browser)
 		okay(map[string]any{"token": joined.Token()})
 	case "leave":
 		shareMu.Lock()
@@ -416,17 +459,22 @@ func shareOp(w http.ResponseWriter, r *http.Request, raw []byte) {
 		}
 	case "webrtc": // the page's data channel is open and the host said hello back
 		if needLink() {
+			holdPeer("", body.Browser)
 			link.UseWebRTC(body.Token)
 			okay(nil)
 		}
 	case "failed":
 		if needLink() {
+			if body.Kind == "webrtc" && peerElsewhere("", body.Browser) {
+				okay(map[string]any{"held": true})
+				return
+			}
 			link.Failed(body.Kind, body.Why)
 			okay(nil)
 		}
 	case "answer":
 		if needLink() {
-			okay(map[string]any{"taken": link.Answer(body.ID, body.Chunks)})
+			okay(map[string]any{"taken": !peerElsewhere("", body.Browser) && link.Answer(body.ID, body.Chunks)})
 		}
 	case "event":
 		if needLink() {

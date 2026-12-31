@@ -13,6 +13,7 @@ import { changed } from '../../canvas/core/view';
 import { makeWindow, removeButton, winTitle } from '../../canvas/core/window';
 import { active } from '../../canvas/core/winkeys';
 import { forget } from '../../canvas/graph/graph';
+import { inkOnto, takeInk } from '../../canvas/ink/stroke';
 import { docWindow, MAX } from '../../items/doc';
 import { getBlob } from '../../lib/blobs';
 import type { Editor } from '../../lib/codeedit';
@@ -137,6 +138,7 @@ function sharedWindow(o: { id: string; side: SharedSide; title: string; rect?: R
   });
   el.dataset.id = o.id;
   el.dataset.side = o.side;
+  if (o.side === SharedSide.Host) view.dataset.ink = `m:${o.id}`; // as on the scratchpad it was, and may be again
   view.append(make('div', 'md mdoc-md'));
   box.hidden = true;
   body.append(bar, view, box);
@@ -303,9 +305,11 @@ async function shareDoc(doc: HTMLElement) {
   const title = winTitle(doc) || 'Scratchpad';
   const text = doc.dataset.src ?? '';
   const rect = savedRect(doc);
+  const ink = takeInk(doc);
   removeNow(doc);
   module.shareNew(id, title, text);
   const el = sharedWindow({ id, side: SharedSide.Host, title, rect });
+  inkOnto(part(el, '.mdoc-b'), ink);
   void openRights(el);
 }
 
@@ -316,8 +320,10 @@ export async function unshare(el: HTMLElement) {
   const title = winTitle(el);
   const rect = savedRect(el);
   const [text, ...more] = splitText(textOf(el), MAX);
+  const ink = takeInk(el);
   removeNow(el);
-  docWindow({ id, title, text, rect });
+  const doc = docWindow({ id, title, text, rect });
+  inkOnto(part(doc, '.mdoc-b'), ink);
   more.forEach((part, index) => docWindow({ title: `${title} (${index + 2})`, text: part }));
   if (more.length) toast(`“${title}” is longer than one scratchpad holds, so it’s in ${more.length + 1}.`);
   await loaded?.removeShared(id);

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -474,13 +475,13 @@ func (l *Link) sinceSent(ctx context.Context, work *OfflineWork) ([]OfflineChang
 		}
 		data, err := os.ReadFile(filepath.Join(work.Dir, filepath.FromSlash(rel)))
 		switch {
-		case errors.Is(err, os.ErrNotExist):
+		case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.EISDIR): // (a folder now)
 			out = append(out, OfflineChange{Path: rel, Deleted: true})
 		case err != nil:
 			return nil, err
 		case !bytes.Equal(data, base):
 			diff := resultDiff(rel, string(base), string(data), true)
-			out = append(out, OfflineChange{Path: rel, BaseHash: hash, Diff: diff, ByHand: diff == "" || binary(data)})
+			out = append(out, OfflineChange{Path: rel, BaseHash: hash, Diff: diff, ByHand: diff == "" || binary(data) || !utf8.ValidString(diff)})
 		}
 	}
 	return out, nil
