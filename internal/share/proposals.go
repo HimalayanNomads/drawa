@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -57,7 +58,7 @@ func init() {
 	})
 	onKick = append(onKick, func(h *Host, guest string) {
 		for _, p := range h.proposals {
-			if p.Guest == guest {
+			if p.Guest == guest && !p.writing {
 				p.decide(StateBounced, "the guest was removed from the session")
 			}
 		}
@@ -91,6 +92,7 @@ type Proposal struct {
 	Review     string        `json:"review,omitempty"`     // Auto: what the host's agent made of it
 	ReviewNote string        `json:"reviewNote,omitempty"` // its reason, or why it couldn't review
 
+	writing bool            // approved, its file being written: too late to bounce
 	n       int             // counts up: the order they came in
 	content []byte          // the file as it will be written
 	done    chan struct{}   // closed once decided
@@ -356,8 +358,8 @@ func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 	if (exists && HashBytes(current) != p.BaseHash) || (!exists && p.BaseHash != "") {
 		return h.finish(p, StateBounced, "the file changed on the host since the guest read it", nil), nil
 	}
+	h.mu.Lock()
 	if by != ByHost { // a mode approving for the host: checked again now, against the file as it is
-		h.mu.Lock()
 		why := heldBack(p, rel, realRel)
 		if why == "" && (p.mode != modeFor(by) || guest.Approval != p.mode || h.guests[p.Guest] != guest) {
 			why = "the guest's approval mode changed since it proposed this"
@@ -369,9 +371,21 @@ func (h *Host) decide(id string, approve bool, by string) (Proposal, error) {
 			h.mu.Unlock()
 			return snapshot, errors.New("left for the host: " + why)
 		}
-		h.mu.Unlock()
 	}
-	if err := writeAtomic(abs, p.content); err != nil {
+	here := func() bool { return h.guests[p.Guest] == guest }
+	if p.writing = here(); !p.writing {
+		h.mu.Unlock()
+		return h.finish(p, StateBounced, "the guest is no longer in the session", nil), nil
+	}
+	h.mu.Unlock()
+	if err := writeEdit(abs, p.content); err != nil {
+		h.mu.Lock()
+		p.writing = false
+		stays := here()
+		h.mu.Unlock()
+		if !stays {
+			h.finish(p, StateBounced, "the guest is no longer in the session", nil)
+		}
 		return Proposal{}, fmt.Errorf("couldn't write %s: %w", rel, err)
 	}
 	out := h.finish(p, StateApproved, "", func() {
@@ -406,6 +420,9 @@ func (h *Host) finish(p *Proposal, state, reason string, also func()) Proposal {
 	h.changed()
 	return p.public()
 }
+
+// writeEdit writes an approved edit (a variable so a test can act while it does).
+var writeEdit = writeAtomic
 
 // writeAtomic replaces abs through a temp file in its folder, keeping an existing file's mode.
 func writeAtomic(abs string, data []byte) error {
@@ -504,7 +521,7 @@ func (h *Host) checkCopy(p *Proposal, names []string) []CheckResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cfg := h.guard.config()
+	cfg, deps := h.guard.config(), h.dependencies()
 	var out []CheckResult
 	for _, name := range names {
 		command, ok := cfg.Commands[name]
@@ -513,6 +530,7 @@ func (h *Host) checkCopy(p *Proposal, names []string) []CheckResult {
 			continue
 		}
 		spec, err := runSpecFor(h.Root(), dir, command, cfg)
+		spec.Deps = deps
 		var result RunResult
 		if err == nil {
 			result, err = h.runner.Run(ctx, spec)
@@ -571,6 +589,26 @@ func (h *Host) copyProject(dir string) error {
 		}
 	}
 	return nil
+}
+
+// dependencies are the project's node_modules folders that git ignores: too big to copy, and a check without them can't
+// run npm's tools at all.
+// ponytail: only node_modules; another tool's folder has to sit outside the project and be named in sandbox.readOnly
+func (h *Host) dependencies() []string {
+	var found []string
+	for _, repo := range h.repos() {
+		out, err := h.git(16<<20, "-C", h.at(repo), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+		if err != nil {
+			continue
+		}
+		for _, name := range strings.Split(out, "\x00") {
+			rel := path.Join(repo, name)
+			if strings.HasSuffix(name, "/") && path.Base(rel) == "node_modules" && !h.guard.Denied(rel, true) {
+				found = append(found, rel)
+			}
+		}
+	}
+	return found
 }
 
 func copyFile(src, dst string, mode os.FileMode) error {

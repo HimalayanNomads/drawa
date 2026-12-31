@@ -138,29 +138,36 @@ function hostForms() {
   for (const each of shareState?.host.roles ?? []) role.append(new Option(each, each));
   role.value = (shareState?.host.roles ?? []).includes('editor') ? 'editor' : role.value;
   inviteFlow ??= make('div', 'share-flow');
-  const flow = inviteFlow;
   const fields = make('div', 'row share-invite');
   fields.append(
     name,
     role,
-    button('Make invite code', 'primary', () => void makeInvite(name.value, role.value, flow)),
+    button('Make invite code', 'primary', () => void makeInvite(name.value, role.value)),
   );
-  form.append(make('h3', '', 'Invite a teammate'), fields, flow);
+  form.append(make('h3', '', 'Invite a teammate'), fields, inviteFlow);
   queueMicrotask(() => enhance(role));
   return [form];
 }
 
 /** `guest`: someone already invited, who comes back as themselves. */
-async function makeInvite(name: string, role: string, flow: HTMLElement, guest?: string) {
+async function makeInvite(name: string, role: string, guest?: string) {
   if (!name.trim()) return toast('Give the guest a name: it’s how their edits and calls are labelled.');
+  // a box each: another guest's reply may still be on its way. Finished ones go, and so does this guest's older code
+  inviteFlow?.querySelectorAll<HTMLElement>(':scope > div').forEach(box => {
+    if (box.dataset.done || (guest && box.dataset.name === name.trim())) box.remove();
+  });
+  const flow = make('div');
+  flow.dataset.name = name.trim();
+  inviteFlow?.append(flow);
   const reply = make('textarea', 'share-code');
   reply.rows = 3;
   reply.placeholder = 'Paste their reply code (drawa-reply.…)';
   try {
     const view: CodeView = {
       show: code => {
-        showCode(flow, code, 'Send this to them by any chat. It holds a one-time key: send it only to them.');
+        showCode(flow, code, `Send this to ${name.trim()} by any chat. It holds a one-time key: send it only to them.`);
         flow.append(reply);
+        flow.scrollIntoView({ block: 'nearest' });
       },
       ask: () =>
         new Promise(resolve => {
@@ -171,8 +178,10 @@ async function makeInvite(name: string, role: string, flow: HTMLElement, guest?:
     flow.replaceChildren(
       make('p', 'share-hint', `Reply accepted: ${name} shows as connected below once the link is up.`),
     );
+    flow.dataset.done = '1';
   } catch (error) {
     flow.replaceChildren(make('p', 'share-error', `Invite failed: ${(error as Error).message}`));
+    flow.dataset.done = '1';
   }
   await refreshShare();
 }
@@ -196,7 +205,16 @@ function hostLive() {
   if (host.active) guests.append(button('Take the work back', 'primary', () => void handBack()));
   const edits = make('section', 'share-section');
   edits.append(make('h3', '', 'Proposed edits'), editsList(host.proposals ?? []));
-  return [facts, guests, edits];
+  const broken = host.configError
+    ? [
+        make(
+          'p',
+          'share-error',
+          `Your change to the sharing rules isn’t in force, the earlier rules are: ${host.configError}`,
+        ),
+      ]
+    : [];
+  return [...broken, facts, guests, edits];
 }
 
 function guestRow(guest: ShareGuest, index: number, list: ShareGuest[]) {
@@ -227,13 +245,7 @@ function guestRow(guest: ShareGuest, index: number, list: ShareGuest[]) {
     tools.append(button('Hand off', '', () => void handOff(cur && !worksElsewhere(cur) ? cur : undefined, guest)));
   // gone: a page that reloaded, or a tailnet guest who stopped asking for events (every 25s while there)
   if (!guest.transport || (guest.transport === ShareTransport.Tailnet && Date.now() / 1000 - guest.seen > 90))
-    tools.append(
-      button('New code', '', () => {
-        if (!inviteFlow) return;
-        void makeInvite(guest.name, guest.role, inviteFlow, guest.id);
-        inviteFlow.scrollIntoView({ block: 'nearest' });
-      }),
-    );
+    tools.append(button('New code', '', () => void makeInvite(guest.name, guest.role, guest.id)));
   tools.append(button('Kick', '', () => void kick(guest.id)));
   row.append(about, tools);
   return row;
@@ -305,7 +317,7 @@ function offlineWorks(connected: boolean) {
             const gone = deleted?.length ? ` Delete by hand on the host: ${deleted.join(', ')}.` : '';
             if (byHand?.length) {
               const told = notice(
-                `Changed, but edits can’t carry them (binary or empty files, links, repositories, the executable bit): ${byHand.join(', ')}. Pass them on another way.`,
+                `Changed, but edits can’t carry them (binary or empty files, text that isn’t UTF-8, links, repositories, the executable bit): ${byHand.join(', ')}. Pass them on another way.`,
                 button('OK', '', () => told.remove()),
               );
             }

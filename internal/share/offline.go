@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"drawa/internal/config"
 	"drawa/internal/procx"
@@ -90,6 +91,7 @@ func (l *Link) TakeOffline(ctx context.Context, id, card string) (*OfflineWork, 
 	for _, work := range OfflineWorks() {
 		if work.ID == id && work.Host == l.Host {
 			taken()
+			l.Handled(id, "") // or the page would offer it again on every reload
 			return nil, errors.New("this copy is already on this machine: open it from Multiplayer")
 		}
 	}
@@ -112,6 +114,7 @@ func (l *Link) TakeOffline(ctx context.Context, id, card string) (*OfflineWork, 
 	work, err := unpackOffline(archive.Bytes(), id, card, l.Host)
 	if err == nil {
 		taken()
+		l.Handled(id, card) // here, not when the page says so: it may be reloading
 	}
 	return work, err
 }
@@ -312,7 +315,7 @@ type OfflineChange struct {
 	Path     string `json:"path"`
 	BaseHash string `json:"baseHash"` // "" for a new file
 	Diff     string `json:"diff"`
-	ByHand   bool   `json:"byHand,omitempty"`  // nor carry this change (a binary or empty file, a link, a mode): listed too
+	ByHand   bool   `json:"byHand,omitempty"`  // nor carry this change (a binary or empty file, one that isn't UTF-8, a link): listed too
 	ExecBit  bool   `json:"execBit,omitempty"` // goes as a proposal, which leaves out that it can (or can't) be run now
 	Deleted  bool   `json:"deleted,omitempty"` // proposals can't delete: listed for the host to do by hand
 }
@@ -393,6 +396,7 @@ func (work *OfflineWork) Changes() ([]OfflineChange, error) {
 			from = "/dev/null"
 		}
 		change.Diff = "--- " + from + "\n+++ b/" + rel + diff[at:]
+		change.ByHand = !utf8.ValidString(change.Diff) // it travels as JSON, which would replace those bytes
 		changes = append(changes, change)
 	}
 	return changes, nil
@@ -512,7 +516,10 @@ func (work *OfflineWork) keepSent(changes []OfflineChange) error {
 	return err
 }
 
-var returnRetry = 5 * time.Second
+var (
+	returnRetry = 5 * time.Second
+	returnPace  = time.Second // between two returned files: half the calls a guest gets by default
+)
 
 var undecidedRe = regexp.MustCompile(`^proposal (p-[0-9a-f]+) for `)
 
@@ -604,22 +611,30 @@ func (l *Link) ReturnOffline(ctx context.Context, work *OfflineWork) (sent, dele
 			var text string
 			var failed bool
 			for {
+				// one file starts at a time, and one the host has no room for holds up the rest: hundreds of them asking
+				// again each would use up the calls the guest's agent needs
+				l.returning.Lock()
+				next := sync.OnceFunc(l.returning.Unlock)
+				l.mu.Lock()
+				replaced := l.returns[key] != turn
+				l.mu.Unlock()
+				if replaced || l.ctx.Err() != nil {
+					next()
+					return
+				}
+				pace := time.AfterFunc(returnPace, next) // the call itself lasts until the host decides
 				ctx, cancel := context.WithTimeout(l.ctx, decisionWait+time.Minute)
 				text, failed = l.CallRaw(ctx, "propose_edit", map[string]any{"path": change.Path, "diff": change.Diff, "baseHash": change.BaseHash})
 				cancel()
 				if !failed || (text != ErrRateLimited.Error() && text != errTooManyEdits.Error()) {
 					break
 				}
+				pace.Stop()
 				select {
 				case <-l.ctx.Done():
 				case <-time.After(returnRetry):
 				}
-				l.mu.Lock()
-				replaced := l.returns[key] != turn
-				l.mu.Unlock()
-				if replaced || l.ctx.Err() != nil {
-					return
-				}
+				next()
 			}
 			if m := undecidedRe.FindStringSubmatch(text); m != nil && !failed {
 				l.awaitDecision(m[1], work.ID)

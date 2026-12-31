@@ -45,6 +45,7 @@ func (h *Host) watch() {
 		h.mu.Unlock()
 		h.dropQuiet()
 		if anyone {
+			h.reloadConfig() // so a mistake in it shows while the host is still at it
 			h.scan()
 		}
 	}
@@ -98,6 +99,8 @@ func (h *Host) fileChanged(rel string) {
 	realAbs := filepath.Join(h.Root(), filepath.FromSlash(realRel))
 	if info, err := os.Stat(realAbs); err == nil && info.Size() > maxSharedFile {
 		return // read_file refuses it, so no guest works from it; hashing a dump as it grows would keep the disk busy
+	} else if err == nil && info.IsDir() && ownRepo(realAbs) {
+		return // a submodule at another commit: its files are listed by themselves
 	} else if err != nil || !info.Mode().IsRegular() {
 		// deleted (announced with no hash), a folder, or something opening would block on (a FIFO a command made)
 	} else if f, err := os.Open(realAbs); err == nil {

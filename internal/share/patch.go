@@ -27,13 +27,15 @@ const maxFuzz = 200 // lines a hunk may have drifted from where its header says
 // (trailing whitespace aside); a hunk may sit up to maxFuzz lines from where its header puts it, since agents often
 // miscount. A diff touching more than one file is refused: propose_edit is one file at a time.
 func ApplyPatch(original, diff string) (string, error) {
+	diff = unwrap(diff)
 	hunks, err := parseHunks(diff)
 	if err != nil {
 		return "", err
 	}
 	lines, endsNL := splitLines(original)
-	// the diff's own line ends are gone (parseHunks reads it with \r\n as \n), so added lines take the file's:
-	// a CRLF file keeps CRLF on the lines a guest adds
+	// an agent's diff often leaves out the \r at the end of a CRLF file's lines: the lines it adds then take the
+	// file's. One that has them (git's own, from an offline copy) means exactly what it says
+	exact := original == "" || strings.Contains(diff, "\r\n")
 	eol := ""
 	if crlf(lines) {
 		eol = "\r"
@@ -69,7 +71,11 @@ func ApplyPatch(original, diff string) (string, error) {
 			case '-':
 				oldIndex++
 			case '+':
-				out = append(out, strings.TrimSuffix(line.text, "\r")+eol)
+				if exact || (len(old) > 0 && matchesAt(lines, old, at, false)) {
+					out = append(out, line.text)
+				} else {
+					out = append(out, strings.TrimSuffix(line.text, "\r")+eol)
+				}
 			}
 		}
 		cursor = at + len(old)
@@ -88,6 +94,15 @@ func ApplyPatch(original, diff string) (string, error) {
 		text += "\n"
 	}
 	return text, nil
+}
+
+// unwrap undoes line ends that aren't the diff's: when every line of it, headers too, ends in \r\n, whatever carried it
+// put them there.
+func unwrap(diff string) string {
+	if n := strings.Count(diff, "\n"); n > 0 && strings.Count(diff, "\r\n") == n {
+		return strings.ReplaceAll(diff, "\r\n", "\n")
+	}
+	return diff
 }
 
 // crlf: most of the file's lines end in \r (a Windows file; a lone stray \r doesn't make one).
@@ -141,7 +156,6 @@ func matchesAt(lines []string, old []hunkLine, at int, loose bool) bool {
 }
 
 func parseHunks(diff string) ([]hunk, error) {
-	diff = strings.ReplaceAll(diff, "\r\n", "\n")
 	var hunks []hunk
 	var current *hunk
 	oldLeft, newLeft := 0, 0 // lines the current hunk's header says are still to come
@@ -187,8 +201,8 @@ func parseHunks(diff string) ([]hunk, error) {
 				}
 			}
 			continue
-		case line == "": // a blank context line whose leading space an editor stripped
-			line = " "
+		case line == "" || line == "\r": // a blank context line whose leading space an editor stripped
+			line = " " + line
 		case line[0] != ' ' && line[0] != '-' && line[0] != '+':
 			current = nil // trailing text after the diff
 			continue

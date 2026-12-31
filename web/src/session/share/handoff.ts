@@ -267,6 +267,8 @@ async function takeOver(id: string, offline = false) {
     const session = await hostCard();
     if (incoming !== id) return;
     holding = session;
+    session.handoff = id;
+    save();
     handled(id, session.cid);
     const prompt = `${takeoverHeading}
 
@@ -351,6 +353,12 @@ function offerTakeover(line: FeedLine) {
   incomingOffer?.remove();
   incoming = id;
   const offline = line.offline === true;
+  // back with a new code: the host tells again what this guest holds, and a card here has it already
+  const mine = cards.find(card => card.shared && card.handoff === id);
+  if (mine) {
+    holding = mine;
+    return handled(id, mine.cid);
+  }
   if (line.auto && !offline && !failedOnce.has(id)) return void takeOver(id);
   const asking = notice(
     offline

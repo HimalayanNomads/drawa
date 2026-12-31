@@ -85,6 +85,7 @@ export interface HostState {
   checks?: string[];
   sandbox?: string; // '' when named commands can't run here
   tailnet?: string;
+  configError?: string; // why the latest share.json isn't in force ('' when it is)
   returned?: FeedLine | null; // a conversation a guest gave back, until you've dealt with it
   reviewer?: boolean; // an agent here can review edits (Auto)
 }

@@ -49,6 +49,7 @@ export interface Session {
   switching?: boolean; // the next send starts a new CLI on this same card
   shared?: boolean; // works on a host's shared project (multiplayer): its agent's file tools are the host's
   host?: string; // which host (its id, from the invite): the card works with no other
+  handoff?: string; // the host's handoff it took over (its id)
   offline?: boolean; // works in an offline copy of a host's project (multiplayer)
   transferring?: boolean; // waiting for the old CLI's send request to settle
   title: string;

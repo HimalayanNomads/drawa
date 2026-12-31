@@ -48,6 +48,7 @@ type Link struct {
 	sentBack   map[string]string // proposals from offline work not decided yet -> their handoff (offline.go)
 	decided    map[string]Event  // decisions heard before the proposal they're for was known
 	returns    map[string]int    // offline work's files on their way back: which send is the latest (offline.go)
+	returning  sync.Mutex        // held by the returned file being sent now (offline.go)
 }
 
 // JoinInfo is what an invite code carries for this side's server (the WebRTC offer stays in the page).

@@ -99,6 +99,7 @@ type Host struct {
 	guests   map[string]*Guest
 	order    []string // guest ids in the order the host wants handoffs offered
 	cfgStamp time.Time
+	cfgError string // why share.json's latest edit isn't in force ("": it is)
 	dirs     dirCache
 
 	// each part's own state, kept in its file
@@ -172,6 +173,7 @@ func (h *Host) Stop() {
 	}
 	h.guests = map[string]*Guest{}
 	h.mu.Unlock()
+	h.writes.Wait() // Drawa may be about to exit: what those commands planted is moved away first
 	for _, also := range onStop {
 		also(h)
 	}
@@ -247,10 +249,26 @@ func (h *Host) Invite(name, role string) (Guest, string, error) {
 }
 
 // ID names this project on this machine to guests, the same in every session, so their cards and offline copies know
-// which host they belong to.
+// which host they belong to. A project moved to another folder is another one.
 func (h *Host) ID() string {
-	name, _ := os.Hostname()
-	return HashBytes([]byte(name + "\x00" + h.Root()))[:16]
+	return HashBytes([]byte(machineID() + "\x00" + h.Root()))[:16]
+}
+
+var machineIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// machineID is a random name for this machine, kept in ~/.drawa: its hostname changes with the network on some.
+func machineID() string {
+	home, _ := os.UserHomeDir()
+	file := filepath.Join(home, ".drawa", "machine-id")
+	if raw, err := os.ReadFile(file); err == nil && machineIDRe.Match(raw) {
+		return string(raw)
+	}
+	id := randomHex(16)
+	if err := writeAtomic(file, []byte(id)); err != nil {
+		name, _ := os.Hostname()
+		return name
+	}
+	return id
 }
 
 // Reinvite makes a new code for a guest whose connection is gone for good (a reloaded page ends WebRTC): they come
@@ -484,11 +502,16 @@ func (h *Host) reloadConfig() {
 	if _, gone := os.Stat(filepath.Join(h.Root(), ConfigFile)); gone != nil { // after the read, which takes no file for the defaults
 		err = fmt.Errorf("%s is gone: %w", ConfigFile, gone)
 	}
+	why := ""
 	if err == nil {
 		h.guard.SetConfig(cfg)
 	} else {
-		fmt.Fprintf(os.Stderr, "Drawa share: %v (keeping the rules already in force)\n", err)
+		why = err.Error()
 	}
+	h.mu.Lock()
+	h.cfgError = why
+	h.changed()
+	h.mu.Unlock()
 }
 
 /* ---------- events to guests ---------- */

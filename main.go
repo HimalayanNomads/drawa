@@ -45,6 +45,7 @@ import (
 	"drawa/internal/qr"
 	"drawa/internal/remote"
 	"drawa/internal/server"
+	"drawa/internal/share"
 	"drawa/internal/tailnet"
 	"drawa/internal/term"
 	"drawa/internal/update"
@@ -381,6 +382,11 @@ func main() {
 	}
 	if _, err := prefs.Load(); err != nil { // writes ~/.drawa/config.json with the defaults on the first run
 		fmt.Println("Settings:", err)
+	}
+	if !config.Untrusted() {
+		if moved := share.Recover(config.Root); len(moved) > 0 {
+			fmt.Println("Drawa stopped while a guest's command ran. Moved to .drawa/set-aside what it left:", strings.Join(moved, ", "))
+		}
 	}
 	go restartOnChange()
 	go func() { // each claude runs in its own process group, so Ctrl+C in this terminal no longer reaches it

@@ -414,7 +414,13 @@ func ownRepo(dir string) bool {
 		return err == nil
 	}
 	pointer, _ := os.ReadFile(filepath.Join(dir, ".git"))
-	return !bytes.Contains(pointer, []byte("/worktrees/"))
+	gitDir := strings.TrimSpace(strings.TrimPrefix(string(pointer), "gitdir:"))
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(dir, gitDir)
+	}
+	// not by the path: a submodule of a linked worktree has its git folder under .git/worktrees/ too
+	_, err = os.Stat(filepath.Join(gitDir, "commondir"))
+	return err != nil
 }
 
 // buildSnapshot packs what the guest's role may read: tracked and untracked files git doesn't ignore, never a denied

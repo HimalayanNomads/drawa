@@ -8,6 +8,7 @@ import { ago, button, make, notice, project, toast, truncate, uuid } from '../..
 import { command } from '../../lib/keys';
 import { onOwner, ownsServer } from '../../lib/tabs';
 import type { Session } from '../../types/session';
+import { worksElsewhere } from './history';
 import { askPermission, browserNotify } from './notify';
 import { cards, cur, focus } from './session';
 
@@ -88,6 +89,7 @@ export function canSendLocally(session: Session) {
 function canHandOff(session: Session) {
   return (
     enabled &&
+    !worksElsewhere(session) && // the host would run it in this project
     session.card.isConnected &&
     !session.pending &&
     !session.bg &&
@@ -105,9 +107,9 @@ function updateCard(session: Session) {
   const current = runs.find(run => run.cardId === session.cid && isActive(run));
   const run = current ?? latest;
   const running = locked(session);
-  controls.hidden = !enabled && !running && !run;
+  controls.hidden = (!enabled || worksElsewhere(session)) && !running && !run;
   const start = controls.querySelector<HTMLButtonElement>('.host-run-start')!;
-  start.hidden = !enabled || running;
+  start.hidden = !enabled || running || worksElsewhere(session);
   const view = controls.querySelector<HTMLButtonElement>('.host-run-view')!;
   view.hidden = !running && !run;
   view.textContent = current ? runLabel(current) : running ? 'Host run pending' : run ? runLabel(run) : '';
@@ -183,7 +185,13 @@ function toPreviewURL(value: string) {
 
 function continueOnHost(session: Session) {
   if (!canHandOff(session)) {
-    return toast(locked(session) ? 'This card already has a host run.' : 'Wait for this card to be idle.');
+    return toast(
+      worksElsewhere(session)
+        ? 'This card works on another person’s project, not this one.'
+        : locked(session)
+          ? 'This card already has a host run.'
+          : 'Wait for this card to be idle.',
+    );
   }
   const dialog = makeDialog('Continue on host', 'host-run-form');
   const form = make('form');
