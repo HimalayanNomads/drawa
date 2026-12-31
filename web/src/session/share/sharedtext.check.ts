@@ -43,6 +43,9 @@ eq(editorsWithin(marks, now, EDITING_NOW_MS), ['Now'], 'editing now');
 // an agent's rewrite touches only what changed
 eq(textDiff('hello world', 'hello brave world'), { at: 6, remove: 0, insert: 'brave ' }, 'insert');
 eq(textDiff('abcabc', 'abc'), { at: 3, remove: 3, insert: '' }, 'delete at the end');
+eq(textDiff('is 🔴 now', 'is 🟢 now'), { at: 3, remove: 2, insert: '🟢' }, 'an emoji changes whole');
+eq(textDiff('a🔴', 'a🔴🔴'), { at: 3, remove: 0, insert: '🔴' }, 'one more emoji');
+eq(textDiff('\u{1F534}', '\u{1F934}'), { at: 0, remove: 2, insert: '\u{1F934}' }, 'a shared second half');
 eq(textDiff('same', 'same'), { at: 4, remove: 0, insert: '' }, 'unchanged');
 
 // a long text in parts: nothing lost, none too long, cut after lines, never inside a character

@@ -33,10 +33,12 @@ const TRANSPORT_WORDS: Record<ShareTransport, string> = {
 
 export async function openShare() {
   await refreshShare();
-  if (!shareState) return;
-  dialog?.close();
-  dialog = hostDialog('Multiplayer', 'share-dialog');
+  if (!shareState || dialog?.open) return; // (opened twice in a row: both waited for the state)
+  const own = hostDialog('Multiplayer', 'share-dialog');
+  dialog = own;
+  mode = '';
   dialog.addEventListener('close', () => {
+    if (dialog !== own) return; // this comes after the closing, and it may be open again by then
     dialog = live = undefined; // codes being exchanged stay: the reply comes minutes later, by chat
     mode = '';
     forgetPickers();
@@ -62,7 +64,22 @@ function draw() {
   }
   if (shareState.guest?.transport || (shareState.guest?.failures?.length && !guestPeerWaiting()))
     joinFlow?.replaceChildren(); // connected, or given up: the reply code is done
+  const at = keepPlace(live!);
   live!.replaceChildren(...(now === 'host' ? hostLive() : now === 'guest' ? guestLive() : []));
+  at();
+}
+
+/** Where you were in what's drawn again (a diff scrolled halfway, the focus), put back by the returned function for
+ *  the parts that are still there: taking an element out of the page forgets both. */
+function keepPlace(el: HTMLElement) {
+  const focused = document.activeElement;
+  const scrolled = [...el.querySelectorAll('*')]
+    .filter(each => each.scrollTop || each.scrollLeft)
+    .map(each => [each, each.scrollTop, each.scrollLeft] as const);
+  return () => {
+    for (const [each, top, left] of scrolled) if (each.isConnected) each.scrollTo(left, top);
+    if (focused instanceof HTMLElement && el.contains(focused)) focused.focus({ preventScroll: true });
+  };
 }
 
 /* ---------- before sharing or joining ---------- */

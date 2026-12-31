@@ -8,6 +8,7 @@ import { browserId, ownsServer } from '../../lib/tabs';
 import type { Session } from '../../types/session';
 import type { FeedLine, ShareGuest } from '../../types/share';
 import { offerGuests, refreshFallbackPicker } from '../card/backendpicker';
+import { onConversationGone } from '../card/gone';
 import { getResetTime } from '../card/handoverPolicy';
 import { reload, worksElsewhere } from '../card/history';
 import { onUsageLimit, send } from '../card/live';
@@ -28,6 +29,10 @@ function settleHandoff(id?: unknown) {
   card.handedOff = undefined;
   save();
 }
+// a cleared card works on something else: what the guest gives back isn't for its new conversation
+onConversationGone(session => {
+  session.handedOff = undefined;
+});
 let offer: HTMLElement | undefined;
 let incoming: string | undefined;
 let incomingOffer: HTMLElement | undefined;
@@ -271,7 +276,10 @@ export async function hostCard() {
   renderCard(session);
   focus(session);
   session.ta.focus({ preventScroll: true });
-  await post('share', { op: 'card', cid: session.cid });
+  await post('share', { op: 'card', cid: session.cid }).catch(error => {
+    closeSession(session); // without the host's tools it's of no use
+    throw error;
+  });
   return session;
 }
 

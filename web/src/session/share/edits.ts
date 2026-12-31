@@ -35,16 +35,33 @@ const stateWords = (edit: ShareEdit) =>
  *  (newest first) folded underneath. */
 export function editsList(edits: ShareEdit[]) {
   const list = make('div', 'share-edits');
-  for (const id of diffs.keys()) if (!edits.some(edit => edit.id === id)) diffs.delete(id);
+  for (const id of [...diffs.keys(), ...rows.keys()])
+    if (!edits.some(edit => edit.id === id)) {
+      diffs.delete(id);
+      rows.delete(id);
+    }
   if (!edits.length) {
     list.append(make('p', 'share-empty', 'No proposed edits yet.'));
     return list;
   }
   const open = (edit: ShareEdit) => edit.state === EditState.Pending || edit.state === EditState.Checking;
-  for (const edit of [...edits.filter(open).reverse(), ...edits.filter(edit => !open(edit))])
-    list.append(editRow(edit));
+  for (const edit of [...edits.filter(open).reverse(), ...edits.filter(edit => !open(edit))]) list.append(rowFor(edit));
   return list;
 }
+
+const rows = new Map<string, { of: string; row: HTMLElement }>(); // by edit, kept while it's the same: you may be reading it
+function rowFor(edit: ShareEdit) {
+  const of = JSON.stringify(edit);
+  const had = rows.get(edit.id);
+  if (had?.of === of) {
+    had.row.querySelector('.share-meta')!.textContent = meta(edit);
+    return had.row;
+  }
+  const row = editRow(edit);
+  rows.set(edit.id, { of, row });
+  return row;
+}
+const meta = (edit: ShareEdit) => `${edit.guestName} · ${stateWords(edit)} · ${ago(edit.created)}`;
 
 function editRow(edit: ShareEdit) {
   const row = make('details', 'share-edit');
@@ -53,7 +70,7 @@ function editRow(edit: ShareEdit) {
   const summary = make('summary');
   summary.append(
     make('b', '', visible(edit.leadsTo ? `${edit.path} → ${edit.leadsTo}` : edit.path)),
-    make('span', 'share-meta', `${edit.guestName} · ${stateWords(edit)} · ${ago(edit.created)}`),
+    make('span', 'share-meta', meta(edit)),
   );
   row.append(summary);
   if (edit.steers && edit.state === EditState.Pending)

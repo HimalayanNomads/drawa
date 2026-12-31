@@ -525,6 +525,9 @@ var (
 	returnPace  = time.Second // between two returned files: half the calls a guest gets by default
 )
 
+// linkEndedText: the link ended (left, joined again, or ended by the host) with files still to go or undecided.
+const linkEndedText = "the connection ended before the host took it: join again and send the changes back once more"
+
 var undecidedRe = regexp.MustCompile(`^proposal (p-[0-9a-f]+) for `)
 
 // returnedLine tells the page how the host decided one file of an offline handoff.
@@ -622,9 +625,14 @@ func (l *Link) ReturnOffline(ctx context.Context, work *OfflineWork) (sent, dele
 				l.mu.Lock()
 				replaced := l.returns[key] != turn
 				l.mu.Unlock()
-				if replaced || l.ctx.Err() != nil {
+				if replaced {
 					next()
 					return
+				}
+				if l.ctx.Err() != nil {
+					next()
+					failed = true
+					break
 				}
 				pace := time.AfterFunc(returnPace, next) // the call itself lasts until the host decides
 				ctx, cancel := context.WithTimeout(l.ctx, decisionWait+time.Minute)
@@ -639,6 +647,9 @@ func (l *Link) ReturnOffline(ctx context.Context, work *OfflineWork) (sent, dele
 				case <-time.After(returnRetry):
 				}
 				next()
+			}
+			if failed && l.ctx.Err() != nil {
+				text = linkEndedText
 			}
 			if m := undecidedRe.FindStringSubmatch(text); m != nil && !failed {
 				l.awaitDecision(m[1], work.ID)

@@ -48,6 +48,8 @@ export function editingWarning(names: string[]) {
 export function textDiff(from: string, to: string) {
   let start = 0;
   while (start < from.length && start < to.length && from[start] === to[start]) start++;
+  // never between the halves of an emoji: Yjs writes each as a broken character
+  if (start && /[\uD800-\uDBFF]/.test(from[start - 1])) start--;
   let end = 0;
   while (
     end < from.length - start &&
@@ -55,6 +57,7 @@ export function textDiff(from: string, to: string) {
     from[from.length - 1 - end] === to[to.length - 1 - end]
   )
     end++;
+  if (end && /[\uDC00-\uDFFF]/.test(from[from.length - end])) end--;
   return { at: start, remove: from.length - start - end, insert: to.slice(start, to.length - end) };
 }
 

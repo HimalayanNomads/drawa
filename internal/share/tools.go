@@ -528,14 +528,17 @@ func (c *call) gitStatus(map[string]any) error {
 	return c.say(out.String())
 }
 
+const maxPathArgs = 64 << 10 // bytes of paths on one git command line: systems limit how long it may be
+
 // gitDiff: the working tree's (or with staged, the index's) diff, of one path or of every changed path the role
 // may read. The changed files are always listed first and each one is checked on its own, so a folder (or ".")
 // can't pull in files the denylist or the role keep from the guest. Paths go to git as literal pathspecs, so a
 // name can't act as a glob or a flag.
 func (c *call) gitDiff(args map[string]any) error {
 	// relative: the shared folder may be a repository's subfolder. submodule: the host's own setting could show the
-	// changes inside one under its folder's name, past the check of each file
-	base := []string{"diff", "--no-ext-diff", "--no-textconv", "--relative", "--submodule=short"}
+	// changes inside one under its folder's name, past the check of each file. no-renames: a rename lists only the new
+	// name, and the old file's end would go unsaid
+	base := []string{"diff", "--no-ext-diff", "--no-textconv", "--relative", "--submodule=short", "--no-renames"}
 	if args["staged"] == true {
 		base = append(base, "--cached")
 	}
@@ -577,11 +580,17 @@ func (c *call) gitDiff(args map[string]any) error {
 		if repo != "" {
 			in = append(in, "--src-prefix=a/"+repo+"/", "--dst-prefix=b/"+repo+"/")
 		}
-		diff, err := c.host.git(maxDiffBytes-len(out), append(append(in, "--"), paths...)...)
-		if err != nil {
-			return err
+		for in = append(in, "--"); len(paths) > 0 && len(out) < maxDiffBytes; {
+			n, size := 0, 0
+			for ; n < len(paths) && size < maxPathArgs; n++ {
+				size += len(paths[n]) + 1
+			}
+			diff, err := c.host.git(maxDiffBytes-len(out), append(slices.Clone(in), paths[:n]...)...)
+			if err != nil {
+				return err
+			}
+			out, paths = out+diff, paths[n:]
 		}
-		out += diff
 	}
 	if out == "" {
 		out = "no differences\n"

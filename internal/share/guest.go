@@ -106,17 +106,18 @@ func Join(info JoinInfo, feed *Feed) (*Link, error) {
 }
 
 // Carry takes over what an earlier link to the same host knew of its cards: an agent still at work there goes on with
-// the host's tools, and hears what became of its edits.
+// the host's tools, and it and the guest hear what became
+// of their edits.
 func (l *Link) Carry(old *Link) {
 	if old == nil || old == l || l.Host == "" || old.Host != l.Host {
 		return
 	}
 	old.mu.Lock()
-	cards, proposed := maps.Clone(old.cards), maps.Clone(old.proposed)
+	cards, proposed, sentBack := maps.Clone(old.cards), maps.Clone(old.proposed), maps.Clone(old.sentBack)
 	old.mu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.cards, l.proposed = cards, proposed
+	l.cards, l.proposed, l.sentBack = cards, proposed, sentBack
 }
 
 // Leave drops the link; calls in flight are answered with an error.

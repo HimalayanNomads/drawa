@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -58,11 +59,17 @@ func (h *Host) scan() {
 		return
 	}
 	now := map[string]fileStamp{}
-	for _, entry := range entries {
-		if info, err := os.Stat(filepath.Join(h.Root(), filepath.FromSlash(entry.path))); err == nil && info.Mode().IsRegular() {
-			now[entry.path] = fileStamp{info.Size(), info.ModTime()}
+	stamp := func(rel string) {
+		if info, err := os.Stat(filepath.Join(h.Root(), filepath.FromSlash(rel))); err == nil && info.Mode().IsRegular() {
+			now[rel] = fileStamp{info.Size(), info.ModTime()}
 		} else {
-			now[entry.path] = fileStamp{size: -1}
+			now[rel] = fileStamp{size: -1}
+		}
+	}
+	for _, entry := range entries {
+		stamp(entry.path)
+		if strings.Contains(entry.code, "R") { // the old name is gone (a copy's is still there, unchanged)
+			stamp(entry.from)
 		}
 	}
 	h.mu.Lock()

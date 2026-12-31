@@ -163,6 +163,7 @@ var errDelete = errors.New("propose_edit can't delete a file: ask the user to ha
 func parseHunks(diff string) ([]hunk, error) {
 	var hunks []hunk
 	var current *hunk
+	var blanks []hunkLine        // after the lines the header promised
 	oldLeft, newLeft := 0, 0     // lines the current hunk's header says are still to come
 	headers, stopped := 0, false // stopped: at text after the diff
 	for _, line := range strings.Split(strings.TrimRight(diff, "\n"), "\n") {
@@ -177,7 +178,7 @@ func parseHunks(diff string) ([]hunk, error) {
 				newLeft, _ = strconv.Atoi(m[4])
 			}
 			hunks = append(hunks, hunk{oldStart: start, oldCount: oldLeft})
-			current, stopped = &hunks[len(hunks)-1], false
+			current, stopped, blanks = &hunks[len(hunks)-1], false, nil
 			continue
 		}
 		if !inCount && (strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "diff ")) {
@@ -187,7 +188,7 @@ func parseHunks(diff string) ([]hunk, error) {
 					return nil, errors.New("the diff changes more than one file (propose one at a time), or a hunk's @@ line counts too few lines")
 				}
 			}
-			current, stopped = nil, false
+			current, stopped, blanks = nil, false, nil
 			continue
 		}
 		// more changes after it: that text was a line of the hunk, and leaving the rest out would write half of the edit
@@ -214,12 +215,17 @@ func parseHunks(diff string) ([]hunk, error) {
 			}
 			continue
 		case line == "" || line == "\r": // a blank context line whose leading space an editor stripped
+			if !inCount { // or only a gap before the next hunk: the hunk's own if more of its lines follow
+				blanks = append(blanks, hunkLine{' ', line})
+				continue
+			}
 			line = " " + line
 		case line[0] != ' ' && line[0] != '-' && line[0] != '+':
-			current, stopped = nil, true
+			current, stopped, blanks = nil, true, nil
 			continue
 		}
-		current.lines = append(current.lines, hunkLine{line[0], line[1:]})
+		current.lines = append(append(current.lines, blanks...), hunkLine{line[0], line[1:]})
+		blanks = nil
 		if line[0] != '+' {
 			oldLeft--
 		}
