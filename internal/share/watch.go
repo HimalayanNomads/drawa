@@ -87,14 +87,15 @@ func (h *Host) scan() {
 	if before == nil { // the first look only sets the baseline
 		return
 	}
+	var changed []string
 	for rel, stamp := range now {
 		if old, ok := before[rel]; !ok || old != stamp {
-			h.fileChanged(rel)
+			changed = append(changed, rel)
 		}
 	}
 	for rel := range before {
 		if _, ok := now[rel]; !ok { // left the list: committed, reverted or checked out; its content may differ
-			h.fileChanged(rel)
+			changed = append(changed, rel)
 		}
 	}
 	for repo, head := range heads {
@@ -102,10 +103,36 @@ func (h *Host) scan() {
 			names, _ := h.git(4<<20, "-C", h.at(repo), "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--relative", old, head)
 			for _, name := range strings.Split(names, "\x00") {
 				if name != "" {
-					h.fileChanged(path.Join(repo, name))
+					changed = append(changed, path.Join(repo, name))
 				}
 			}
 		}
+	}
+	if len(changed) > maxAnnounced {
+		h.manyChanged(changed)
+		return
+	}
+	for _, rel := range changed {
+		h.fileChanged(rel)
+	}
+}
+
+// maxAnnounced is how many files one look may announce by name.
+const maxAnnounced = 100
+
+// manyChanged tells the guests once that a lot of files changed (another branch): one event each would push a decision
+// or a handoff out of what the page and the guests' queues hold, and no agent reads a thousand notices.
+func (h *Host) manyChanged(paths []string) {
+	for _, rel := range paths {
+		h.dirs.invalidate(rel)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, rel := range paths {
+		delete(h.announced, rel)
+	}
+	for _, guest := range h.guests {
+		h.pushLocked(guest, Event{Type: "file_changed"})
 	}
 }
 

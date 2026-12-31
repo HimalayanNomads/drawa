@@ -363,6 +363,9 @@ func (l *Link) Event(event Event) {
 		if event.Hash == "" {
 			note = event.Path + " was deleted on the host"
 		}
+		if event.Path == "" {
+			note = "many files changed on the host at once (another branch, say): re-read any file before editing it"
+		}
 	case "proposal":
 		card = l.proposed[event.Proposal] // none known (this Drawa joined again since): every card is told
 		delete(l.proposed, event.Proposal)

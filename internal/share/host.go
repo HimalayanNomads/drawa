@@ -73,7 +73,7 @@ type Event struct {
 	Seq      int    `json:"seq"`
 	Type     string `json:"type"` // file_changed, proposal, takeover, release, kicked; su, sp, sh, sm, sx (shared.go)
 	Path     string `json:"path,omitempty"`
-	Hash     string `json:"hash,omitempty"` // file_changed: the new sha256 ("" when the file was deleted); sh: a content hash
+	Hash     string `json:"hash,omitempty"` // file_changed: the new sha256 ("" when the file was deleted; no path either: a lot of files); sh: a content hash
 	Proposal string `json:"proposal,omitempty"`
 	State    string `json:"state,omitempty"`
 	Reason   string `json:"reason,omitempty"`
@@ -556,7 +556,9 @@ func (h *Host) pushLocked(guest *Guest, event Event) {
 	case guest.wake <- struct{}{}:
 	default:
 	}
-	h.feed.Push(map[string]any{"type": "deliver", "guest": guest.ID, "event": event})
+	if guest.Transport != "tailnet" {
+		h.feed.Push(map[string]any{"type": "deliver", "guest": guest.ID, "event": event})
+	}
 }
 
 // Told drops an event a WebRTC guest has said it got (one on Tailscale says so with its next poll): a new connection

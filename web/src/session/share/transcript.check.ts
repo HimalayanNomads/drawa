@@ -14,4 +14,11 @@ for (let most = 200; most < 900; most++) {
   if (!cut.startsWith('_Earlier turns omitted._') || !cut.includes('turn 39 '))
     throw new Error(`cut wrongly at ${most}`);
 }
+// one turn over the limit is cut, not dropped with everything before it
+for (const mark of ['x', 'é', '👩‍💻'])
+  for (let most = 1000; most < 1040; most++) {
+    const log = transcriptOf([...turns, { role: 'user', text: `Fix this: ${mark.repeat(5000)} the end` }], most);
+    if (handoffSize(log) > most) throw new Error(`${handoffSize(log)} bytes for a limit of ${most}`);
+    if (!log.includes('Fix this') || !log.endsWith('the end')) throw new Error('a big last turn is lost');
+  }
 console.log('transcript: ok');
