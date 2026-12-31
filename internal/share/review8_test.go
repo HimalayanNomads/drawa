@@ -1,6 +1,9 @@
 package share
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A WebRTC guest back with a new code hears the decisions they missed, not the ones they said they got.
 func TestToldDecisionsAreNotToldAgain(t *testing.T) {
@@ -19,5 +22,22 @@ func TestToldDecisionsAreNotToldAgain(t *testing.T) {
 	h.Dropped(sam.ID)
 	if held := h.Held(sam.ID); len(held) != 1 || held[0].Proposal != "p-2" {
 		t.Errorf("%+v", held)
+	}
+}
+
+// A glob whose braces would be taken as they are finds nothing, which reads as "nothing uses this".
+func TestGrepRefusesAGlobItCantRead(t *testing.T) {
+	h := newHost(t, project(t, map[string]string{"a.ts": "oldName\n"}))
+	_, token := invite(t, h, "Sam", "editor")
+	if _, token, _ = h.Connected(token, "webrtc"); token == "" {
+		t.Fatal("not connected")
+	}
+	for _, glob := range []string{"*.{ts,tsx}", "[!b].ts"} {
+		if text, failed := run(t, h, token, "grep", map[string]any{"pattern": "oldName", "glob": glob}); !failed {
+			t.Errorf("%s: %q", glob, text)
+		}
+	}
+	if text, failed := run(t, h, token, "grep", map[string]any{"pattern": "oldName", "glob": "*.ts"}); failed || !strings.Contains(text, "a.ts") {
+		t.Errorf("%v %q", failed, text)
 	}
 }

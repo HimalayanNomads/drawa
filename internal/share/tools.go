@@ -266,6 +266,11 @@ func (c *call) grep(ctx context.Context, args map[string]any) error {
 	if len(glob) > maxGlob || strings.Count(glob, "/") >= maxGlobSegments {
 		return fmt.Errorf("glob is too long (at most %d characters and %d segments)", maxGlob, maxGlobSegments)
 	}
+	if glob != "" {
+		if err := checkPattern(glob); err != nil { // it would match nothing, which reads as "no matches"
+			return err
+		}
+	}
 	limit := num(args, "maxResults", defaultGrepN, maxGrepN)
 	var batch strings.Builder
 	found, inBatch := 0, 0

@@ -384,12 +384,23 @@ export const warningFor = (id: string) => {
 
 /** Share a window's text as a new shared window (the host's own). Throws when it can't be saved: the scratchpad it came
  *  from is the only copy then. */
-export async function shareNew(id: string, title: string, text: string) {
+export async function shareNew(id: string, title: string, read: () => string) {
+  let first = !copies.has(id);
   const copy = openCopy({ id, side: SharedSide.Host, title, owner: 'host', right: SharedRight.Edit });
-  copy.doc.transact(() => copy.text.insert(0, plainLines(text)), REMOTE); // its first content goes up whole, with the create
   copy.anew = true;
   try {
-    await keep(copy);
+    // again when it changed while it was being saved
+    for (let text: string | undefined; text !== read(); ) {
+      const next = read();
+      const write = () => {
+        copy.text.delete(0, copy.text.length);
+        copy.text.insert(0, plainLines(next));
+      };
+      copy.doc.transact(write, first ? REMOTE : undefined); // its first content goes up whole, with the create
+      first = false;
+      text = next;
+      await keep(copy);
+    }
   } catch (error) {
     void removeShared(id);
     throw error;

@@ -99,7 +99,7 @@ func settingsArgs(untrusted bool) []string {
 // goes through the approval flow here as well as the host's.
 var shareArgs = []string{
 	"--allowedTools", "mcp__drawa_host__" + strings.Join(share.ReadOnly, ",mcp__drawa_host__"),
-	"--disallowedTools", "Read,Write,Edit,MultiEdit,NotebookEdit,Glob,Grep,LS,Bash",
+	"--disallowedTools", "Read,Write,Edit,MultiEdit,NotebookEdit,Glob,Grep,LS,Bash,PowerShell,Monitor,REPL,LSP,EnterWorktree,ExitWorktree",
 }
 
 // An offline handoff's folder (s.Dir) holds another person's files, so it's untrusted whatever this project is.

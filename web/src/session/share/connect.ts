@@ -144,22 +144,39 @@ const dropped = (guest: string) =>
   post('share', { op: 'dropped', guest, browser: browserId }).then(refreshShare, () => {});
 
 // The data channels live in the page that set them up: after a reload (or with that tab closed) they're gone, while
-// both servers still count them. The tab that owns the server sets the record straight once, on its first state,
-// after asking the other tabs: one that took the stream over from the tab holding the channels mustn't drop them.
+// both servers still count them. The tab that owns the server sets the record straight, on its first state and now and
+// then after it (a tab that's closed or crashes can't be relied on to say so), after asking the other tabs: one that
+// took the stream over from the tab holding the channels mustn't drop them.
+const RECONCILE_MS = 10_000;
 let reconciled = false;
+let reconciling = false;
 onShareChange(() => {
   if (reconciled || !shareState || !ownsServer()) return;
   reconciled = true;
   void reconcile(shareState);
 });
+setInterval(() => shareState && ownsServer() && void reconcile(shareState), RECONCILE_MS);
+
+/** Does the server count a connection (or a join under way) that this tab doesn't hold? */
+const notHere = ({ guest, host }: NonNullable<typeof shareState>) =>
+  (guest?.transport === ShareTransport.WebRTC && !guestPeerOpen()) ||
+  (guest && !guest.transport && !guest.ended && !guest.failures?.length && !guestPeerWaiting()) ||
+  host.guests?.some(each => each.transport === ShareTransport.WebRTC && !peerReady(each.id));
 
 async function reconcile(state: NonNullable<typeof shareState>) {
-  const elsewhere = await heldElsewhere();
+  if (reconciling || !notHere(state)) return;
+  reconciling = true;
+  const elsewhere = await heldElsewhere().finally(() => {
+    reconciling = false;
+  });
+  if (!guestPeerWaiting()) tried = { webrtc: false, tailnet: false }; // it was another tab's attempt, or an earlier one
   if (state.guest?.transport === ShareTransport.WebRTC && !guestPeerOpen() && !elsewhere.guest)
-    void webrtcFailed('this page reloaded, which ends the direct connection: join with a new invite, or use Tailscale');
+    void webrtcFailed(
+      'the page that held the direct connection was closed or reloaded: join with a new invite, or use Tailscale',
+    );
   const guest = state.guest;
   if (guest && !guest.transport && !guest.ended && !guest.failures?.length && !guestPeerWaiting() && !elsewhere.joining)
-    void webrtcFailed('this page reloaded before the host pasted the reply code, which ends that attempt');
+    void webrtcFailed('the page was closed or reloaded before the host pasted the reply code, which ends that attempt');
   for (const guest of state.host.guests ?? [])
     if (guest.transport === ShareTransport.WebRTC && !peerReady(guest.id) && !elsewhere.guests.has(guest.id))
       void dropped(guest.id);

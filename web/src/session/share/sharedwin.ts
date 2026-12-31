@@ -291,6 +291,7 @@ function drawBar(el: HTMLElement) {
 
 /* ---------- sharing and unsharing (the host) ---------- */
 
+const sharing = new Set<string>(); // being saved before their scratchpad goes
 async function shareDoc(doc: HTMLElement) {
   if (!hosting()) {
     toast('Start sharing in Multiplayer first, then share a window.');
@@ -300,12 +301,16 @@ async function shareDoc(doc: HTMLElement) {
   const module = await sync();
   const id = ID.test(idOf(doc)) ? idOf(doc) : uuid();
   const title = winTitle(doc) || 'Scratchpad';
-  const text = doc.dataset.src ?? '';
+  if (sharing.has(id)) return;
+  sharing.add(id);
   try {
-    await module.shareNew(id, title, text);
+    await module.shareNew(id, title, () => doc.dataset.src ?? '');
   } catch (error) {
     return void toast(`Couldn’t share “${title}”: this browser can’t save it (${(error as Error)?.message ?? error}).`);
+  } finally {
+    sharing.delete(id);
   }
+  if (!doc.isConnected) return void module.removeShared(id); // closed meanwhile
   const rect = savedRect(doc);
   const ink = takeInk(doc);
   removeNow(doc);

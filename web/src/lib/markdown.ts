@@ -18,7 +18,8 @@ const mediaOk = (u: string) => {
 };
 // CSS has many ways to name a picture (url(), image-set(), either written with escapes), so only what can't is let through
 const CSS_OK =
-  /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|calc|matrix|translate[xy]?|rotate|scale[xy]?|skew[xy])?$/i;
+  /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|calc|matrix|translate[xy]?|rotate|scale[xy]?|skew[xy]|var|min|max|clamp|light-dark|blur|brightness|contrast|drop-shadow|grayscale|hue-rotate|invert|opacity|saturate|sepia|circle|ellipse|inset|polygon|path)?$/i;
+const WORDS = /^(aria-|data-|(id|class|role|lang)$)/; // attributes that are only text
 /** Does an SVG attribute load nothing? A url() may only name a part of the same drawing. */
 const cssOk = (value: string) =>
   !value.includes('\\') &&
@@ -38,7 +39,7 @@ DOMPurify.addHook('afterSanitizeAttributes', n => {
   if (n instanceof SVGElement)
     // an SVG picture's address (a link only loads when it's clicked), or a paint, mask or filter from elsewhere
     for (const { name, value } of [...n.attributes])
-      if ((/^(xlink:)?href$/.test(name) && n.tagName !== 'a' && !mediaOk(value)) || !cssOk(value))
+      if ((/^(xlink:)?href$/.test(name) && n.tagName !== 'a' && !mediaOk(value)) || !(WORDS.test(name) || cssOk(value)))
         n.removeAttribute(name);
 });
 const PURIFY = {

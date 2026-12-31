@@ -267,18 +267,20 @@ function guestRow(guest: ShareGuest, index: number, list: ShareGuest[]) {
 
 function guestLive() {
   const guest = shareState!.guest!;
+  // a Tailscale try can fail while the reply code still waits for the host to paste it
+  const failed = !guest.transport && !guest.ended && !guestPeerWaiting() && !!guest.failures?.length;
   const facts = make('p', 'share-hint');
   facts.textContent = guest.ended
     ? `${guest.ended} Leave, then join with a new code to work on ${guest.project} again.`
     : guest.transport
       ? `Joined ${guest.project} as ${guest.role}, over ${TRANSPORT_WORDS[guest.transport]}.`
-      : guest.failures?.length
+      : failed
         ? `Not connected to ${guest.project}. Leave, then join with a new code from the host (New code, on your row in their panel).`
         : `Joining ${guest.project} as ${guest.role}…`;
   const parts: HTMLElement[] = [facts];
-  if (guest.failures?.length && !guest.ended) {
+  if (failed) {
     const failures = make('ul', 'share-error');
-    for (const failure of guest.failures) failures.append(make('li', '', failure));
+    for (const failure of guest.failures ?? []) failures.append(make('li', '', failure));
     parts.push(make('p', 'share-error', 'What failed:'), failures);
   }
   const auto = make('label', 'share-check-row');
