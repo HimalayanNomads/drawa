@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -546,7 +547,11 @@ func (h *Host) checkCopy(p *Proposal, content []byte, names []string) []CheckRes
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cfg, deps, wrote := h.guard.config(), h.dependencies(), false
+	cfg, wrote := h.guard.config(), false
+	deps, hide, err := h.dependencies(cfg)
+	if err != nil {
+		return fail("not run: " + err.Error())
+	}
 	var out []CheckResult
 	for _, name := range names {
 		command, ok := cfg.Commands[name]
@@ -563,7 +568,7 @@ func (h *Host) checkCopy(p *Proposal, content []byte, names []string) []CheckRes
 		}
 		wrote = command.Write
 		spec, err := runSpecFor(h.Root(), dir, command, cfg)
-		spec.Deps = deps
+		spec.Deps, spec.Hide = deps, append(spec.Hide, hide...)
 		var result RunResult
 		if err == nil {
 			result, err = h.runner.Run(ctx, spec)
@@ -709,8 +714,8 @@ func (h *Host) copyProject(dir string) (map[string]string, error) {
 // dependencies are the project's node_modules folders that git ignores: too big to copy, and a command without them can't
 // run npm's tools at all.
 // ponytail: only node_modules; another tool's folder has to sit outside the project and be named in sandbox.readOnly
-func (h *Host) dependencies() []string {
-	var found []string
+// hide is what's in them that the host's own denylist covers (the built-in one there would only hide what packages ship).
+func (h *Host) dependencies(cfg *Config) (found, hide []string, err error) {
 	for _, repo := range h.repos() {
 		out, err := h.git(16<<20, "-C", h.at(repo), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
 		if err != nil {
@@ -723,7 +728,42 @@ func (h *Host) dependencies() []string {
 			}
 		}
 	}
-	return found
+	if len(cfg.Deny) == 0 {
+		return found, nil, nil // no walk through all of it on every run
+	}
+	root := h.guard.Root()
+	for _, dep := range found {
+		filepath.WalkDir(h.at(dep), func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			rel, _ := filepath.Rel(root, p)
+			if rel = filepath.ToSlash(rel); !matchAny(cfg.Deny, rel, true) {
+				return nil
+			}
+			if d.Type()&fs.ModeSymlink != 0 { // pnpm's: the package is where it leads
+				real, err := resolve(p)
+				if err != nil {
+					return nil
+				}
+				if rel, err = h.guard.relInside(real); err != nil || !inAny(found, rel) {
+					return nil // not in there: the copy has it without what's denied, or the sandbox has nothing
+				}
+			}
+			info, err := os.Stat(p)
+			if err != nil {
+				return nil
+			}
+			if name := maskName(rel, info.IsDir()); !slices.Contains(hide, name) {
+				hide = append(hide, name)
+			}
+			return skipDir(d)
+		})
+	}
+	if len(hide) > maxMasks {
+		return nil, nil, fmt.Errorf("node_modules has over %d denied files, too many to mask in the sandbox", maxMasks)
+	}
+	return found, hide, nil
 }
 
 // copyFile copies in to dst, closes it, and returns the hash of what it copied.

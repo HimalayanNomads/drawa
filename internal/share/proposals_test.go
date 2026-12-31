@@ -282,7 +282,7 @@ func TestSandboxCommandLines(t *testing.T) {
 	for _, want := range []string{"(deny network*)", "(deny appleevent-send)", `(global-name "com.apple.coreservices.launchservicesd")`,
 		`(literal "/usr/bin/osascript")`, `(subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/Users/me"))`,
 		`(allow file-read* (subpath "/tmp/copy") (subpath "/private/var/folders/x/T/drawa-run-1")`, `(allow file-write*`,
-		`(deny file-read* file-write* (literal "/tmp/copy/.env") (subpath "/tmp/copy/secrets"))`} {
+		`(deny file-read* file-write* (literal "/tmp/copy/.env") (literal "/work/app/.env") (subpath "/tmp/copy/secrets") (subpath "/work/app/secrets"))`} {
 		if !strings.Contains(profile, want) {
 			t.Errorf("profile lacks %q:\n%s", want, profile)
 		}

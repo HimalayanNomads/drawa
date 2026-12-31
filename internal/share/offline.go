@@ -327,6 +327,7 @@ type OfflineChange struct {
 	ByHand   bool   `json:"byHand,omitempty"`  // nor carry this change (a binary or empty file, one that isn't UTF-8, a link): listed too
 	ExecBit  bool   `json:"execBit,omitempty"` // goes as a proposal, which leaves out that it can (or can't) be run now
 	Deleted  bool   `json:"deleted,omitempty"` // proposals can't delete: listed for the host to do by hand
+	data     []byte // the file as Diff leaves it: the guest's agent may write to it again before it goes
 }
 
 // Changes are the files that differ from the snapshot as received, committed or not. A throwaway index lets new
@@ -406,6 +407,11 @@ func (work *OfflineWork) Changes() ([]OfflineChange, error) {
 		}
 		change.Diff = "--- " + from + "\n+++ b/" + rel + diff[at:]
 		change.ByHand = !utf8.ValidString(change.Diff) // it travels as JSON, which would replace those bytes
+		now, err := gitEnv(work.Dir, env, "show", ":"+rel)
+		if err != nil {
+			return nil, err
+		}
+		change.data = []byte(now)
 		changes = append(changes, change)
 	}
 	return changes, nil
@@ -487,7 +493,7 @@ func (l *Link) sinceSent(ctx context.Context, work *OfflineWork) ([]OfflineChang
 			return nil, err
 		case !bytes.Equal(data, base):
 			diff := resultDiff(rel, string(base), string(data), true)
-			out = append(out, OfflineChange{Path: rel, BaseHash: hash, Diff: diff, ByHand: diff == "" || binary(data) || !utf8.ValidString(diff), ExecBit: now[rel].ExecBit})
+			out = append(out, OfflineChange{Path: rel, BaseHash: hash, Diff: diff, ByHand: diff == "" || binary(data) || !utf8.ValidString(diff), ExecBit: now[rel].ExecBit, data: data})
 		case now[rel].ExecBit: // the host has the text, but an edit can't carry the bit
 			out = append(out, OfflineChange{Path: rel, ByHand: true, ExecBit: true})
 		}
@@ -505,12 +511,8 @@ func (work *OfflineWork) keepSent(changes []OfflineChange) error {
 		if change.Deleted || change.ByHand {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(work.Dir, filepath.FromSlash(change.Path)))
-		if err != nil {
-			return err
-		}
-		hash := HashBytes(data)
-		if err := os.WriteFile(work.sentFile(hash), data, 0o600); err != nil {
+		hash := HashBytes(change.data)
+		if err := os.WriteFile(work.sentFile(hash), change.data, 0o600); err != nil {
 			return err
 		}
 		sent[change.Path] = hash

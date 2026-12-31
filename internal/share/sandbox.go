@@ -339,11 +339,13 @@ func SandboxProfile(spec RunSpec, home, tmp string) string {
 	if len(spec.Hide) > 0 {
 		b.WriteString("(deny file-read* file-write*")
 		for _, rel := range spec.Hide {
-			full := filepath.Join(spec.Source, filepath.FromSlash(strings.TrimSuffix(rel, "/")))
-			if strings.HasSuffix(rel, "/") {
-				fmt.Fprintf(&b, " (subpath %s)", quote(full))
-			} else {
-				fmt.Fprintf(&b, " (literal %s)", quote(full))
+			for _, root := range []string{spec.Source, spec.Root} { // (Deps are read where the project is)
+				full := filepath.Join(root, filepath.FromSlash(strings.TrimSuffix(rel, "/")))
+				if strings.HasSuffix(rel, "/") {
+					fmt.Fprintf(&b, " (subpath %s)", quote(full))
+				} else {
+					fmt.Fprintf(&b, " (literal %s)", quote(full))
+				}
 			}
 		}
 		b.WriteString(")\n")
@@ -506,7 +508,11 @@ func (c *call) runNamed(ctx context.Context, args map[string]any) error {
 	if err != nil {
 		return err
 	}
-	spec.Deps = h.dependencies()
+	deps, hide, err := h.dependencies(cfg)
+	if err != nil {
+		return err
+	}
+	spec.Deps, spec.Hide = deps, append(spec.Hide, hide...)
 	result, err := h.runner.Run(ctx, spec)
 	if err != nil {
 		return err

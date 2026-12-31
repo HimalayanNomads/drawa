@@ -26,7 +26,8 @@ import { onFeed, onShareChange, refreshShare, shareState } from './state';
 // Transports are tried in order: the WebRTC data channel, then the host's tailnet address. Each failure is
 // recorded on the guest's server, so the final error names what was tried and why each one failed.
 
-const CONNECT_WAIT_MS = 120_000; // after the reply code is shown: long enough to send it and have it pasted
+const TAILNET_AFTER_MS = 120_000; // after the reply code is shown: Tailscale needs no paste, so it's tried by then
+const CONNECT_WAIT_MS = 30 * 60_000; // people paste a code when they read it, and an invite is good this long
 
 /** What the dialog shows for one connection being set up: the code to send, and the box to paste the answer in. */
 export interface CodeView {
@@ -93,10 +94,13 @@ export async function join(pasted: string, show: (code: string) => void) {
   if (!sdp) return;
   await copyPaste(show, () => Promise.reject()).answer({ v: 1, kind: 'reply', guest: code.guest, sdp });
   clearTimeout(waiting);
-  waiting = window.setTimeout(
-    () => failed('no connection within 2 minutes of showing the reply code'),
-    CONNECT_WAIT_MS,
-  );
+  waiting = window.setTimeout(() => {
+    waiting = window.setTimeout(
+      () => failed('no connection within 30 minutes of showing the reply code'),
+      CONNECT_WAIT_MS - TAILNET_AFTER_MS,
+    );
+    void tailnetMeanwhile();
+  }, TAILNET_AFTER_MS);
   void refreshShare();
 }
 

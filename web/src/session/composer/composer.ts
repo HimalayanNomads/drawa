@@ -274,6 +274,11 @@ function commandMenu(S: Session, form: HTMLFormElement) {
     typing = 0;
   /** Ask for project files matching what's typed after "@", once typing pauses. */
   const searchFiles = (q: string) => {
+    if (S.shared || S.offline) {
+      found = []; // its files are the host's (or an offline copy's), not the ones in this folder
+      fileQ = null;
+      return;
+    }
     if (q === fileQ) return;
     fileQ = q;
     clearTimeout(typing); // ask once typing pauses, not per keystroke (each ask scans every project file)

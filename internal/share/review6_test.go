@@ -65,7 +65,7 @@ func TestReturnAfterAFileBecameAFolder(t *testing.T) {
 	_, link, work := offlineWork(t, root)
 	sent := []byte("u2\n")
 	os.WriteFile(filepath.Join(work.Dir, "util.go"), sent, 0o644)
-	if err := work.keepSent([]OfflineChange{{Path: "util.go"}}); err != nil {
+	if err := work.keepSent([]OfflineChange{{Path: "util.go", data: sent}}); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(root, "util.go"), sent, 0o644) // the host took it
