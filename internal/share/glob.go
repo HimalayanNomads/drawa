@@ -70,9 +70,11 @@ func matchSegments(want, parts []string) bool {
 	return reach[len(parts)]
 }
 
-func matchAny(patterns []string, rel string, fold bool) bool {
+// matchAny: does any pattern match rel? With deny, case is ignored and a pattern that names a folder ("data/customers")
+// covers everything in it, as in .gitignore: a denylist that hides a folder but not its files would only look safe.
+func matchAny(patterns []string, rel string, deny bool) bool {
 	for _, pattern := range patterns {
-		if Match(pattern, rel, fold) {
+		if Match(pattern, rel, deny) || (deny && Match(strings.TrimSuffix(pattern, "/")+"/", rel, true)) {
 			return true
 		}
 	}

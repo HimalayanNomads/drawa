@@ -269,10 +269,14 @@ func (c *call) changedOnHost() string {
 		return ""
 	}
 	counts := map[string]string{}
-	if out, err := h.git(256<<10, "diff", "--relative", "--numstat", "HEAD"); err == nil {
+	for _, repo := range h.repos() {
+		out, err := h.git(256<<10, "-C", h.at(repo), "diff", "--relative", "--numstat", "HEAD")
+		if err != nil {
+			continue
+		}
 		for _, line := range strings.Split(out, "\n") {
 			if fields := strings.SplitN(line, "\t", 3); len(fields) == 3 {
-				counts[fields[2]] = "+" + fields[0] + " -" + fields[1]
+				counts[path.Join(repo, fields[2])] = "+" + fields[0] + " -" + fields[1]
 			}
 		}
 	}
@@ -352,12 +356,14 @@ func (h *Host) Handback() error {
 	}
 	h.returnTo, h.deadline = h.active, time.Now().Add(releaseGrace)
 	h.active, h.brief, h.transcript, h.snapshotTar = "", "", "", nil
-	h.pushLocked(guest, Event{Type: "release", Handoff: h.id, Reason: "The host is taking the work back."})
+	h.pushLocked(guest, Event{Type: "release", Handoff: h.id, Reason: takingBack})
 	h.changed()
 	return nil
 }
 
 const maxRepoDepth = 5
+
+const takingBack = "The host is taking the work back."
 
 // snapshotFiles lists the files under dir (relative to the root, "" for all of it) that git doesn't ignore, those of the repositories
 // and submodules inside it too, and the repositories it leaves out: ignored ones, linked worktrees (the same project

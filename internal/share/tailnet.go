@@ -152,6 +152,7 @@ func (h *Host) tailnetHandler(addr string) http.Handler {
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/events":
 			after, _ := strconv.Atoi(r.URL.Query().Get("after"))
+			h.Polled(token)
 			events, err := h.Events(r.Context(), token, after, 25*time.Second)
 			if err != nil && !errors.Is(err, context.Canceled) {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})

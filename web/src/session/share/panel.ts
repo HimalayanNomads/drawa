@@ -36,7 +36,7 @@ export async function openShare() {
   dialog?.close();
   dialog = hostDialog('Multiplayer', 'share-dialog');
   dialog.addEventListener('close', () => {
-    dialog = live = joinFlow = undefined;
+    dialog = live = undefined; // codes being exchanged stay: the reply comes minutes later, by chat
     mode = '';
     forgetPickers();
   });
@@ -59,13 +59,14 @@ function draw() {
     actions.append(button('Close', '', () => dialog?.close()));
     dialog.append(actions);
   }
-  if (shareState.guest?.transport) joinFlow?.replaceChildren(); // connected: the reply code did its job
+  if (shareState.guest?.transport || shareState.guest?.failures?.length) joinFlow?.replaceChildren(); // connected, or given up: the reply code is done
   live!.replaceChildren(...(now === 'host' ? hostLive() : now === 'guest' ? guestLive() : []));
 }
 
 /* ---------- before sharing or joining ---------- */
 
 function idleForms() {
+  inviteFlow = undefined;
   const share = make('section', 'share-section');
   share.append(
     make('h3', '', 'Share this project'),
@@ -136,8 +137,8 @@ function hostForms() {
   const role = make('select');
   for (const each of shareState?.host.roles ?? []) role.append(new Option(each, each));
   role.value = (shareState?.host.roles ?? []).includes('editor') ? 'editor' : role.value;
-  const flow = make('div', 'share-flow');
-  inviteFlow = flow;
+  inviteFlow ??= make('div', 'share-flow');
+  const flow = inviteFlow;
   const fields = make('div', 'row share-invite');
   fields.append(
     name,
@@ -284,6 +285,8 @@ interface OfflineWork {
   created: number;
 }
 
+const sendingBack = new Set<string>(); // offline works on their way: the panel redraws its buttons meanwhile
+
 /** Offline handoffs taken on this machine: carried on here, and once connected again, sent back as proposals. */
 function offlineWorks(connected: boolean) {
   const box = make('div', 'share-offline');
@@ -294,6 +297,8 @@ function offlineWorks(connected: boolean) {
       for (const work of works) {
         const row = make('div', 'row share-tools');
         const send = button('Send changes back', '', async () => {
+          if (sendingBack.has(work.id)) return;
+          sendingBack.add(work.id);
           send.disabled = true;
           try {
             const { sent, deleted, byHand } = await post('share', { op: 'offline-return', id: work.id });
@@ -312,9 +317,11 @@ function offlineWorks(connected: boolean) {
           } catch (error) {
             toast((error as Error).message);
           } finally {
-            send.disabled = false;
+            sendingBack.delete(work.id);
+            draw();
           }
         });
+        send.disabled = sendingBack.has(work.id);
         const open = button('Open', '', () => {
           dialog?.close();
           void openOffline(work).catch(error => toast((error as Error).message));

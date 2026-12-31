@@ -5,16 +5,20 @@ import (
 	"sync"
 )
 
-const feedKeep = 2000
+const (
+	feedKeep      = 2000
+	feedKeepBytes = 16_000_000 // and at most this much text: a line can hold a whole paste or conversation
+)
 
 // Feed is an append-only list of JSON lines for this Drawa's own page, read by offset on the page's one
 // /api/events stream (the `s=` part): the host's state changes and events to forward to WebRTC guests, or on a
-// guest, calls to forward to the host and takeovers to offer. Old lines are dropped past feedKeep; a page that
+// guest, calls to forward to the host and takeovers to offer. Old lines are dropped past feedKeep and feedKeepBytes; a page that
 // fell that far behind refetches the state instead.
 type Feed struct {
 	mu     sync.Mutex
 	lines  []string
 	base   int
+	size   int
 	notify func()
 }
 
@@ -34,7 +38,13 @@ func (f *Feed) Push(line map[string]any) {
 	}
 	f.mu.Lock()
 	f.lines = append(f.lines, string(raw)+"\n")
-	if over := len(f.lines) - feedKeep; over > 0 {
+	f.size += len(raw) + 1
+	over := 0
+	for over < len(f.lines)-1 && (len(f.lines)-over > feedKeep || f.size > feedKeepBytes) {
+		f.size -= len(f.lines[over])
+		over++
+	}
+	if over > 0 {
 		f.lines = append([]string(nil), f.lines[over:]...)
 		f.base += over
 	}

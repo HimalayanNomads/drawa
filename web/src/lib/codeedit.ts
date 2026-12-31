@@ -29,7 +29,7 @@ export interface Editor {
  *  lines wrap (prose, as a scratchpad holds; code keeps its lines and scrolls sideways). `extensions`: added last. */
 interface Opts {
   path: string;
-  text: string;
+  text: string | (() => string); // a function: read once everything is loaded, for a text others are changing
   vim: boolean;
   save(): Promise<boolean>;
   quit(force?: boolean): void;
@@ -322,11 +322,14 @@ const vimExt = async (on: boolean, o: Opts): Promise<Extension> =>
 export async function codeEditor(parent: HTMLElement, o: Opts): Promise<Editor> {
   const lang = LanguageDescription.matchFilename(languages, o.path),
     vimSlot = new Compartment();
+  const vim = await vimExt(o.vim, o);
+  const language = lang ? await lang.load() : [];
+  const start = typeof o.text === 'function' ? o.text() : o.text;
   const view = new EditorView({
     parent,
-    doc: o.text,
+    doc: start,
     extensions: [
-      vimSlot.of(await vimExt(o.vim, o)), // before the other keymaps, so Vim sees keys first
+      vimSlot.of(vim), // before the other keymaps, so Vim sees keys first
       basicSetup,
       Prec.high(
         keymap.of([
@@ -353,8 +356,8 @@ export async function codeEditor(parent: HTMLElement, o: Opts): Promise<Editor> 
           indentWithTab,
         ]),
       ),
-      tabbed(o.path, o.text) ? indentUnit.of('\t') : [], // before the language's own: the first one counts
-      lang ? await lang.load() : [],
+      tabbed(o.path, start) ? indentUnit.of('\t') : [], // before the language's own: the first one counts
+      language,
       syntaxHighlighting(colors),
       yanked,
       EditorView.contentAttributes.of({ 'aria-label': o.label ?? `Editing ${o.path}` }),
@@ -393,7 +396,7 @@ export async function codeEditor(parent: HTMLElement, o: Opts): Promise<Editor> 
   const dirty = () => !view.state.doc.eq(saved);
   // a CRLF file stays CRLF, pasted lines included: the editor works in \n and every line gets \r\n back on the way
   // out (the server only opens files with one kind of line ending, so this gives back exactly what was read)
-  const crlf = o.text.includes('\r\n'),
+  const crlf = start.includes('\r\n'),
     text = () => (crlf ? view.state.sliceDoc().replace(/\n/g, '\r\n') : view.state.sliceDoc());
   owners.set(view, { o, dirty });
   parent.dataset.keepFocus = ''; // the canvas keeps the keys here when its window is dragged

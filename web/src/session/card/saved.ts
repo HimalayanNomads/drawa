@@ -161,13 +161,14 @@ persist(
 persist('focus', () => cur?.cid ?? undefined);
 
 /* ---------- a card also open in its own tab (alone.ts): what's done to it in one is done in the other ---------- */
-const settingsOf = ({ title, backend, mode, model, effort, fallback }: Session): CardSettings => ({
+const settingsOf = ({ title, backend, mode, model, effort, fallback, guestFallback }: Session): CardSettings => ({
   title,
   backend,
   mode,
   model,
   effort,
   fallback,
+  guestFallback,
 });
 const told = new WeakMap<Session, CardSettings>(); // the settings the other tab has, as far as this one knows
 onSave(() => {
@@ -198,6 +199,7 @@ onCardNews(news => {
   if (model !== undefined) setModel(S, model);
   if (effort !== undefined) setEffort(S, effort);
   if ('fallback' in settings) S.fallback = settings.fallback;
+  if ('guestFallback' in settings) S.guestFallback = settings.guestFallback;
   told.set(S, settingsOf(S));
   refreshFallbackPicker(S);
   renderCard(S);

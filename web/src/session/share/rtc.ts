@@ -171,7 +171,8 @@ export async function offerFor(guest: string, token: string, events: PeerEvents)
       peer.token = answer.token;
       peer.ready = true;
       sendFrame(channel, { welcome: { project: answer.project, role: answer.role, token: answer.token } });
-      if (answer.takeover) deliver(guest, answer.takeover); // back with a new code while holding the work
+      // back with a new code: what they'd otherwise have missed (the work they hold, a decision)
+      for (const event of Array.isArray(answer.held) ? answer.held : []) deliver(guest, event);
       events.ready();
       return;
     }

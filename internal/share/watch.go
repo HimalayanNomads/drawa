@@ -43,6 +43,7 @@ func (h *Host) watch() {
 		h.mu.Lock()
 		anyone := len(h.guests) > 0
 		h.mu.Unlock()
+		h.dropQuiet()
 		if anyone {
 			h.scan()
 		}

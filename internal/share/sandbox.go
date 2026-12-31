@@ -583,6 +583,9 @@ func (c *call) runNamed(ctx context.Context, args map[string]any) error {
 		c.guest.running--
 		h.mu.Unlock()
 	}()
+	if command.Write {
+		defer h.holdRepos()()
+	}
 	spec, err := runSpecFor(c.host.Root(), c.host.Root(), command, cfg)
 	if err != nil {
 		return err

@@ -5,7 +5,10 @@
 import type { Session } from '../../types/session';
 
 /** A card's settings that the layout keeps. */
-export type CardSettings = Pick<Session, 'title' | 'backend' | 'mode' | 'model' | 'effort' | 'fallback'>;
+export type CardSettings = Pick<
+  Session,
+  'title' | 'backend' | 'mode' | 'model' | 'effort' | 'fallback' | 'guestFallback'
+>;
 export type CardNews = { cid: string } & (
   | { ended: 'closed' | 'cleared' }
   | { backend: string; settings: Partial<CardSettings> } // backend: the agent they're for; settings: the ones that changed

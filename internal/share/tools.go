@@ -11,11 +11,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"drawa/internal/procx"
@@ -338,30 +341,132 @@ func (h *Host) readSmall(role Role, rel, abs string, limit int64) ([]byte, error
 	return io.ReadAll(io.LimitReader(f, limit))
 }
 
-// git runs git in the root, never reading the user's pager or external diff tools.
+// git runs git in the root, never reading the user's pager or external diff tools, nor starting a repository's fsmonitor
+// (a command its config names): the watcher runs status with no one asking.
 func (h *Host) git(limit int, args ...string) (string, error) {
-	argv := append([]string{"git", "--no-optional-locks", "-c", "core.quotepath=off", "-c", "color.ui=never"}, args...)
+	argv := append([]string{"git", "--no-optional-locks", "-c", "core.quotepath=off", "-c", "color.ui=never", "-c", "core.fsmonitor=false"}, args...)
 	result, err := procx.RunLimitIn(h.guard.Root(), gitTimeout, limit, "", nil, argv...)
 	if err != nil {
 		return "", err
 	}
 	if result.Code != 0 && !result.Truncated {
+		if args[0] == "-C" {
+			args = args[2:]
+		}
 		return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(limitText(result.Stderr, 500)))
 	}
 	return result.Stdout, nil
 }
 
+// repoList is where the project's repositories are, looked for again every repoEvery.
+type repoList struct {
+	mu    sync.Mutex
+	at    time.Time
+	repos []string
+	held  int // writable guest commands running now
+}
+
+const (
+	repoEvery = 30 * time.Second
+	maxRepos  = 40 // each one is a git status per scan
+	repoDepth = 4
+)
+
+// repos lists the project's own repository ("", also when the shared folder is inside one) and those in its folders,
+// submodules included: git asked at the top sees none of what's in them. Linked worktrees are the same project again.
+func (h *Host) repos() []string {
+	l := &h.repoList
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.at.IsZero() && (l.held > 0 || time.Since(l.at) < repoEvery) {
+		return l.repos
+	}
+	l.at, l.repos = time.Now(), h.findRepos()
+	return l.repos
+}
+
+// holdRepos keeps the list as it is until the returned func runs: a repository a guest's command makes while it runs
+// could name programs in its config that git would start here, outside the sandbox (setAside removes it at the end).
+func (h *Host) holdRepos() (release func()) {
+	h.repos() // so there is a list from before
+	l := &h.repoList
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.held++
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.held--
+	}
+}
+
+func (h *Host) findRepos() []string {
+	var found []string
+	if _, err := h.git(4<<10, "rev-parse", "--git-dir"); err == nil {
+		found = append(found, "")
+	}
+	root := h.guard.Root()
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() || p == root {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil || strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || strings.Count(rel, string(filepath.Separator)) >= repoDepth {
+			return filepath.SkipDir
+		}
+		if ownRepo(p) {
+			if found = append(found, filepath.ToSlash(rel)); len(found) >= maxRepos {
+				return filepath.SkipAll
+			}
+		}
+		return nil
+	})
+	return found
+}
+
+// at is the absolute folder of a repository repos listed.
+func (h *Host) at(repo string) string { return filepath.Join(h.guard.Root(), filepath.FromSlash(repo)) }
+
 // statusEntry is one line of `git status --porcelain -z`: its two status letters and path (and a rename's source).
 type statusEntry struct{ code, path, from string }
 
+// status is the changed files of the project's own repository and of the ones in its folders.
 func (h *Host) status() ([]statusEntry, error) {
-	out, err := h.git(4<<20, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
+	repos := h.repos()
+	if len(repos) == 0 {
+		return h.statusOf("") // git says why
+	}
+	var all []statusEntry
+	for _, repo := range repos {
+		entries, err := h.statusOf(repo)
+		if err != nil {
+			if repo == "" {
+				return nil, err
+			}
+			continue // one broken repository doesn't hide the others
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.path, "/") { // a repository in there: listed by itself
+				continue
+			}
+			entry.path = path.Join(repo, entry.path)
+			if entry.from != "" {
+				entry.from = path.Join(repo, entry.from)
+			}
+			all = append(all, entry)
+		}
+	}
+	return all, nil
+}
+
+func (h *Host) statusOf(repo string) ([]statusEntry, error) {
+	out, err := h.git(4<<20, "-C", h.at(repo), "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
 	if err != nil {
 		return nil, err
 	}
 	entries := parseStatus(out)
 	// status names paths from the repository's top, which is above the shared folder when that's a subfolder
-	prefix, err := h.git(16<<10, "rev-parse", "--show-prefix")
+	prefix, err := h.git(16<<10, "-C", h.at(repo), "rev-parse", "--show-prefix")
 	if err != nil {
 		return nil, err
 	}
@@ -396,13 +501,19 @@ func parseStatus(out string) []statusEntry {
 
 // gitStatus: the branch and the changed files the role may see.
 func (c *call) gitStatus(map[string]any) error {
-	branch, _ := c.host.git(4096, "rev-parse", "--abbrev-ref", "HEAD")
 	entries, err := c.host.status()
 	if err != nil {
 		return err
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "branch: %s\n", strings.TrimSpace(branch))
+	for _, repo := range c.host.repos() {
+		branch, _ := c.host.git(4096, "-C", c.host.at(repo), "rev-parse", "--abbrev-ref", "HEAD")
+		if repo == "" {
+			fmt.Fprintf(&out, "branch: %s\n", strings.TrimSpace(branch))
+		} else if c.host.guard.Readable(c.role, repo+"/x") {
+			fmt.Fprintf(&out, "branch in %s: %s\n", repo, strings.TrimSpace(branch))
+		}
+	}
 	hidden := 0
 	for _, entry := range entries {
 		if !c.host.guard.Readable(c.role, entry.path) || (entry.from != "" && !c.host.guard.Readable(c.role, entry.from)) {
@@ -429,7 +540,9 @@ func (c *call) gitStatus(map[string]any) error {
 // can't pull in files the denylist or the role keep from the guest. Paths go to git as literal pathspecs, so a
 // name can't act as a glob or a flag.
 func (c *call) gitDiff(args map[string]any) error {
-	base := []string{"diff", "--no-ext-diff", "--no-textconv", "--relative"} // relative: the shared folder may be a repository's subfolder
+	// relative: the shared folder may be a repository's subfolder. submodule: the host's own setting could show the
+	// changes inside one under its folder's name, past the check of each file
+	base := []string{"diff", "--no-ext-diff", "--no-textconv", "--relative", "--submodule=short"}
 	if args["staged"] == true {
 		base = append(base, "--cached")
 	}
@@ -443,30 +556,39 @@ func (c *call) gitDiff(args map[string]any) error {
 			under = rel
 		}
 	}
-	names, err := c.host.git(4<<20, append(append([]string{}, base...), "--name-only", "-z")...)
-	if err != nil {
-		return err
+	repos := c.host.repos()
+	if len(repos) == 0 {
+		repos = []string{""} // git says why
 	}
-	var paths []string
-	for _, name := range strings.Split(names, "\x00") {
-		if name == "" || !c.host.guard.Readable(c.role, name) {
+	out := ""
+	for _, repo := range repos {
+		in := append([]string{"-C", c.host.at(repo)}, base...)
+		names, err := c.host.git(4<<20, append(slices.Clone(in), "--name-only", "-z")...)
+		if err != nil {
+			if repo == "" {
+				return err
+			}
 			continue
 		}
-		if under != "" && name != under && !strings.HasPrefix(name, under+"/") {
+		var paths []string
+		for _, name := range strings.Split(names, "\x00") {
+			rel := path.Join(repo, name)
+			if name == "" || !c.host.guard.Readable(c.role, rel) || (under != "" && rel != under && !strings.HasPrefix(rel, under+"/")) {
+				continue
+			}
+			paths = append(paths, ":(literal)"+name)
+		}
+		if len(paths) == 0 || len(out) >= maxDiffBytes {
 			continue
 		}
-		paths = append(paths, name)
-	}
-	if len(paths) == 0 {
-		return c.say("no differences\n")
-	}
-	argv := append(base, "--")
-	for _, p := range paths {
-		argv = append(argv, ":(literal)"+p)
-	}
-	out, err := c.host.git(maxDiffBytes, argv...)
-	if err != nil {
-		return err
+		if repo != "" {
+			in = append(in, "--src-prefix=a/"+repo+"/", "--dst-prefix=b/"+repo+"/")
+		}
+		diff, err := c.host.git(maxDiffBytes-len(out), append(append(in, "--"), paths...)...)
+		if err != nil {
+			return err
+		}
+		out += diff
 	}
 	if out == "" {
 		out = "no differences\n"
@@ -481,17 +603,19 @@ func (c *call) gitDiff(args map[string]any) error {
 
 // files lists the project's files as git sees them (so .gitignore applies), or by walking a folder that isn't a repo.
 func (h *Host) files() []string {
-	if out, err := h.git(32<<20, "ls-files", "-co", "--exclude-standard", "-z"); err == nil {
-		var files []string
-		for _, f := range strings.Split(out, "\x00") {
-			if f != "" {
-				files = append(files, f)
+	var files []string
+	if repos := h.repos(); len(repos) > 0 && repos[0] == "" {
+		for _, repo := range repos {
+			out, _ := h.git(32<<20, "-C", h.at(repo), "ls-files", "-co", "--exclude-standard", "-z")
+			for _, f := range strings.Split(out, "\x00") {
+				if f != "" && !strings.HasSuffix(f, "/") { // (a repository in there: listed by itself)
+					files = append(files, path.Join(repo, f))
+				}
 			}
 		}
 		sort.Strings(files)
 		return files
 	}
-	var files []string
 	root := h.guard.Root()
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || len(files) > 50_000 {

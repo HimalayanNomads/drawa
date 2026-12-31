@@ -159,7 +159,7 @@ async function openEditor(el: HTMLElement) {
     const binding = collab(copy, loaded.editable(copy));
     const editor = await codeEditor(box, {
       path: 'shared.md',
-      text: copy.text.toString(),
+      text: () => copy.text.toString(),
       vim: prefs().vim === 'on',
       leave: true,
       wrap: true,

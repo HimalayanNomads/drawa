@@ -110,8 +110,11 @@ export function openCopy(o: {
 }) {
   const had = copies.get(o.id);
   if (had) {
+    const unsent = had.pending.length > 0 || !!had.inflight;
     had.right = o.right;
-    return had;
+    // what was typed and not sent yet never will be: show what everyone else has
+    if (o.side === SharedSide.Guest && o.right !== SharedRight.Edit && unsent) reset(had);
+    return copies.get(o.id) ?? had;
   }
   const doc = new Y.Doc();
   if (o.state) Y.applyUpdate(doc, o.state, REMOTE);

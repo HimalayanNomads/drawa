@@ -830,3 +830,263 @@ func TestMacProfileProtectsWhereLinksLead(t *testing.T) {
 		t.Fatalf("lacks %s:\n%s", want, denied)
 	}
 }
+
+func TestDeniedFolderCoversItsFiles(t *testing.T) {
+	root := gitProject(t, map[string]string{"data/customers/list.csv": "secret,1\n", "private/x/y.txt": "secret\n", "data/ok.txt": "fine\n",
+		ConfigFile: `{"roles":{"editor":{"read":["**"]}},"deny":["data/customers","/private"]}`})
+	h := newHost(t, root)
+	_, token := invite(t, h, "Sam", "editor")
+	for _, rel := range []string{"data/customers/list.csv", "private/x/y.txt"} {
+		if text, failed := run(t, h, token, "read_file", map[string]any{"path": rel}); !failed {
+			t.Errorf("%s: %q", rel, text)
+		}
+	}
+	if text, _ := run(t, h, token, "grep", map[string]any{"pattern": "secret"}); strings.Contains(text, "list.csv") || strings.Contains(text, "y.txt") {
+		t.Errorf("grep: %q", text)
+	}
+	if text, failed := run(t, h, token, "read_file", map[string]any{"path": "data/ok.txt"}); failed {
+		t.Errorf("data/ok.txt: %q", text)
+	}
+}
+
+// workspace is a repository holding a repository in a folder (which it ignores) and a submodule, both with changes.
+func workspace(t *testing.T) string {
+	t.Helper()
+	root := gitProject(t, map[string]string{"a.txt": "needle\n", ".gitignore": "api/\n"})
+	lib := gitProject(t, map[string]string{"lib.txt": "needle\n", ".env": "KEY=old\n"})
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	git(root, "submodule", "--quiet", "add", lib, "sub")
+	git(root, "commit", "-qam", "sub")
+	git(root, "clone", "-q", lib, "api")
+	for _, repo := range []string{"api", "sub"} {
+		os.WriteFile(filepath.Join(root, repo, "lib.txt"), []byte("needle changed\n"), 0o644)
+		os.WriteFile(filepath.Join(root, repo, ".env"), []byte("KEY=leaked\n"), 0o644)
+	}
+	return root
+}
+
+// The tools see into repositories in the project's folders, and no file in one gets past the denylist.
+func TestToolsSeeNestedRepositories(t *testing.T) {
+	root := workspace(t)
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	os.WriteFile(global, []byte("[diff]\n\tsubmodule = diff\n"), 0o644)
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	h := newHost(t, root)
+	_, token := invite(t, h, "Sam", "reader")
+	for tool, args := range map[string]map[string]any{"grep": {"pattern": "needle"}, "git_status": nil, "git_diff": nil} {
+		text, failed := run(t, h, token, tool, args)
+		if failed || !strings.Contains(text, "api/lib.txt") || !strings.Contains(text, "sub/lib.txt") || strings.Contains(text, "leaked") || strings.Contains(text, ".env") {
+			t.Errorf("%s: %s", tool, text)
+		}
+	}
+	if text, _ := run(t, h, token, "git_diff", map[string]any{"path": "api"}); !strings.Contains(text, "+++ b/api/lib.txt") || strings.Contains(text, "sub/") {
+		t.Errorf("one folder's diff: %s", text)
+	}
+	h.scan()
+	os.WriteFile(filepath.Join(root, "api", "lib.txt"), []byte("again, and longer\n"), 0o644)
+	h.scan()
+	if events, _ := h.Events(context.Background(), token, 0, 0); len(events) != 1 || events[0].Path != "api/lib.txt" {
+		t.Errorf("%+v", events)
+	}
+}
+
+// A submodule deeper than the tools look: the host's own diff.submodule setting must not show its files.
+func TestDiffNeverShowsInsideASubmodule(t *testing.T) {
+	root := workspace(t)
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	os.WriteFile(global, []byte("[diff]\n\tsubmodule = diff\n"), 0o644)
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	h := newHost(t, root)
+	h.repoList.at, h.repoList.repos = time.Now(), []string{""}
+	_, token := invite(t, h, "Sam", "reader")
+	if text, _ := run(t, h, token, "git_diff", nil); strings.Contains(text, "leaked") {
+		t.Fatal(text)
+	}
+}
+
+// A guest who comes back with a new code hears that the host wants the work back, and what was decided meanwhile.
+func TestReturningGuestHearsWhatTheyMissed(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	sam, token := invite(t, h, "Sam", "editor")
+	propose(t, h, token, map[string]any{"path": "n.txt", "diff": "@@ -0,0 +1 @@\n+x\n"})
+	p := waitPending(t, h, 1)[0]
+	id, err := h.Handoff(sam.ID, HandoffDoc{Brief: "# Task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.guests[sam.ID].Transport = "webrtc"
+	h.mu.Unlock()
+	h.Dropped(sam.ID)
+	h.Decide(p.ID, false)
+	if err := h.Handback(); err != nil {
+		t.Fatal(err)
+	}
+	_, code, _ := h.Reinvite(sam.ID)
+	if _, _, err := h.Connected(code, "webrtc"); err != nil {
+		t.Fatal(err)
+	}
+	held := h.Held(sam.ID)
+	if len(held) != 2 || held[0].Type != "proposal" || held[0].State != StateRejected || held[1].Type != "release" || held[1].Handoff != id {
+		t.Fatalf("%+v", held)
+	}
+	if again := h.Held(sam.ID); len(again) != 1 {
+		t.Fatalf("a decision is told twice: %+v", again)
+	}
+}
+
+// A Tailscale guest who stops asking for events counts as gone, and is back with the next one.
+func TestQuietTailnetGuestIsGone(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	link, guest := joinOverTailnet(t, h, "editor")
+	transport := func() string {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.guests[guest.ID].Transport
+	}
+	h.dropQuiet()
+	if transport() != "tailnet" {
+		t.Fatal("dropped while there")
+	}
+	link.mu.Lock()
+	token := link.token
+	link.mu.Unlock()
+	link.Leave()
+	h.mu.Lock()
+	h.guests[guest.ID].Seen -= 100
+	h.mu.Unlock()
+	h.dropQuiet()
+	if _, err := h.Handoff(guest.ID, HandoffDoc{Brief: "# Task"}); err == nil || transport() != "" {
+		t.Fatal("work can be handed to someone who left")
+	}
+	h.Polled(token)
+	if transport() != "tailnet" {
+		t.Fatal("not back after asking again")
+	}
+}
+
+// A send that started before the copy was opened in another card doesn't bind it back, nor lose what was sent.
+func TestSendAndOpenDontUndoEachOther(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	guest, link := relayed(t, h, "Sam")
+	offlineDir(t)
+	id, _ := h.Handoff(guest.ID, HandoffDoc{Brief: "# Task", Offline: true})
+	work, err := link.TakeOffline(context.Background(), id, "6f2b8c1e-0000-4000-8000-0000000000f1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(work.Dir, "a.txt"), []byte("b\n"), 0o644)
+	const card = "6f2b8c1e-0000-4000-8000-0000000000f2"
+	if _, _, err := OpenOffline(id, card); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := link.ReturnOffline(context.Background(), work); err != nil { // with the record read before
+		t.Fatal(err)
+	}
+	if OfflineCardDir(card) != work.Dir || len(OfflineWorks()[0].Sent["a.txt"]) != 1 {
+		t.Fatalf("%+v", OfflineWorks()[0])
+	}
+}
+
+func TestInterruptedUnpackStartsAgain(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	guest, link := relayed(t, h, "Sam")
+	offlineDir(t)
+	id, _ := h.Handoff(guest.ID, HandoffDoc{Brief: "# Task", Offline: true})
+	half := filepath.Join(OfflineDir(), id, "project")
+	os.MkdirAll(half, 0o700)
+	os.WriteFile(filepath.Join(half, "stale.txt"), nil, 0o600)
+	work, err := link.TakeOffline(context.Background(), id, "6f2b8c1e-0000-4000-8000-0000000000f3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(work.Dir, "stale.txt")); err == nil {
+		t.Fatal("holds what the interrupted try left")
+	}
+}
+
+func TestFeedIsBoundedByBytes(t *testing.T) {
+	f := NewFeed(nil)
+	big := strings.Repeat("x", 1_000_000)
+	for range 40 {
+		f.Push(map[string]any{"type": "relay", "data": big})
+	}
+	size := 0
+	for _, line := range f.lines {
+		size += len(line)
+	}
+	if size > feedKeepBytes || size != f.size || f.End() != 40 {
+		t.Fatalf("%d bytes kept, counted %d, end %d", size, f.size, f.End())
+	}
+	f.Push(map[string]any{"type": "relay", "data": strings.Repeat("x", feedKeepBytes+1)})
+	if lines, _ := f.Since(40); len(lines) != 1 {
+		t.Fatal("the newest line is dropped for its size")
+	}
+}
+
+// Decisions a sleeping Tailscale guest never fetched are told once to the new connection, and not again after that.
+func TestSleepingGuestHearsDecisionsOnce(t *testing.T) {
+	h := newHost(t, gitProject(t, map[string]string{"a.txt": "a\n"}))
+	sam, code := invite(t, h, "Sam", "editor")
+	_, token, err := h.Connected(code, "tailnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decided := func(token string) (n int) {
+		events, _ := h.Events(context.Background(), token, 0, 0)
+		for _, event := range events {
+			if event.Type == "proposal" {
+				n++
+			}
+		}
+		return n
+	}
+	propose(t, h, token, map[string]any{"path": "n.txt", "diff": "@@ -0,0 +1 @@\n+x\n"})
+	h.Decide(waitPending(t, h, 1)[0].ID, false)
+	for back := range 2 {
+		_, code, _ = h.Reinvite(sam.ID)
+		if _, token, err = h.Connected(code, "tailnet"); err != nil {
+			t.Fatal(err)
+		}
+		if n := decided(token); n != 1-back {
+			t.Fatalf("time %d back: %d decisions", back+1, n)
+		}
+		h.Events(context.Background(), token, 1<<30, 0) // all fetched
+	}
+}
+
+// A repository a guest's writable command makes while it runs is never opened with git on the host, and a repository's
+// fsmonitor never runs.
+func TestRepositoriesAreHeldDuringACommand(t *testing.T) {
+	root := gitProject(t, map[string]string{"a.txt": "a\n"})
+	h := newHost(t, root)
+	ran := filepath.Join(t.TempDir(), "ran")
+	plant := func(dir string) {
+		for _, args := range [][]string{{"init", "-q", dir}, {"-C", dir, "config", "core.fsmonitor", "touch " + ran + "; false"}} {
+			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+				t.Fatalf("%s", out)
+			}
+		}
+		os.WriteFile(filepath.Join(dir, "x.txt"), []byte("x\n"), 0o644)
+	}
+	release := h.holdRepos()
+	h.repoList.at = time.Now().Add(-time.Hour)
+	plant(filepath.Join(root, "planted"))
+	h.scan()
+	if len(h.repos()) != 1 {
+		t.Fatalf("while the command runs: %q", h.repos())
+	}
+	release()
+	if len(h.repos()) != 2 {
+		t.Fatalf("after it: %q", h.repos())
+	}
+	h.scan()
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("ran what a repository's config names")
+	}
+}

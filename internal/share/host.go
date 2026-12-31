@@ -57,6 +57,7 @@ type Guest struct {
 	hash    [32]byte
 	bound   bool // the invite code was swapped for the connected agent's own token at its first hello
 	events  []Event
+	missed  []Event // decisions on their edits while they were gone, for a new connection
 	seq     int
 	wake    chan struct{}
 }
@@ -101,14 +102,15 @@ type Host struct {
 	dirs     dirCache
 
 	// each part's own state, kept in its file
-	watchState    // watch.go
-	proposalState // proposals.go
-	approvalState // approval.go
-	commandState  // sandbox.go
-	handoffState  // handoff.go
-	returnedState // handoff.go
-	listenState   // tailnet.go
-	sharedState   // shared.go
+	watchState             // watch.go
+	proposalState          // proposals.go
+	approvalState          // approval.go
+	commandState           // sandbox.go
+	handoffState           // handoff.go
+	returnedState          // handoff.go
+	listenState            // tailnet.go
+	sharedState            // shared.go
+	repoList      repoList // tools.go
 }
 
 // Each part of a sharing session hooks in from its own file: what it sets up on a new Host, and what it does when a
@@ -262,29 +264,68 @@ func (h *Host) Reinvite(id string) (Guest, string, error) {
 	}
 	token := randomHex(maxTokenBytes)
 	guest.hash, guest.bound = sha256.Sum256([]byte(token)), false
+	if guest.Transport == "tailnet" { // still queued: not fetched yet
+		guest.miss(guest.events...)
+	}
 	guest.Transport, guest.invited = "", time.Now()
 	guest.events = nil // for the connection that's gone; what still matters is told again (Held)
 	h.changed()
 	return *guest, token, nil
 }
 
-// heldLocked is the takeover to offer a guest again who holds the work and has just come back with a new code, or nil. Callers hold
-// h.mu.
-func (h *Host) heldLocked(guest *Guest) *Event {
-	if h.active != guest.ID || (h.offline && h.taken) {
-		return nil
+// heldLocked is what to tell a guest who has just come back with a new code: the work they hold, or that the host wants
+// it back, and what was decided on their edits meanwhile. Callers hold h.mu.
+func (h *Host) heldLocked(guest *Guest) []Event {
+	events := guest.missed
+	guest.missed = nil
+	switch {
+	case h.active == guest.ID && !(h.offline && h.taken):
+		events = append(events, Event{Type: "takeover", Handoff: h.id, Offline: h.offline})
+	case h.returnTo == guest.ID && time.Now().Before(h.deadline):
+		events = append(events, Event{Type: "release", Handoff: h.id, Reason: takingBack})
 	}
-	return &Event{Type: "takeover", Handoff: h.id, Offline: h.offline}
+	return events
 }
 
 // Held is heldLocked for the page, which passes it on to a WebRTC guest once their channel is up.
-func (h *Host) Held(id string) *Event {
+func (h *Host) Held(id string) []Event {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if guest := h.guests[id]; guest != nil {
 		return h.heldLocked(guest)
 	}
 	return nil
+}
+
+// Polled notes that a Tailscale guest is asking for events, which one counted as gone (dropQuiet) does once it's awake again.
+func (h *Host) Polled(token string) {
+	guest, err := h.Auth(token)
+	if err != nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	guest.Seen = time.Now().Unix()
+	if guest.Transport == "" {
+		guest.Transport, guest.missed = "tailnet", nil // (still queued in its events)
+		h.changed()
+	}
+}
+
+// tailnetQuiet is how long a Tailscale guest may go without asking for events (it does every 25s at the latest) before
+// it counts as gone: it left, quit or sleeps, and work handed to it would wait for nobody.
+const tailnetQuiet = 90 * time.Second
+
+func (h *Host) dropQuiet() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, guest := range h.guests {
+		if guest.Transport == "tailnet" && time.Since(time.Unix(guest.Seen, 0)) > tailnetQuiet {
+			guest.Transport = ""
+			guest.miss(guest.events...)
+			h.changed()
+		}
+	}
 }
 
 // Auth finds the guest a token belongs to, comparing hashes in constant time. Only a connected agent's token
@@ -332,14 +373,18 @@ func (h *Host) Connected(token, transport string) (Guest, string, error) {
 	if h.guests[guest.ID] != guest { // kicked meanwhile
 		return Guest{}, "", ErrUnknown
 	}
+	guest.Transport, guest.Seen = transport, time.Now().Unix()
 	if !guest.bound {
 		token = randomHex(maxTokenBytes)
 		guest.hash, guest.bound = sha256.Sum256([]byte(token)), true
-		if held := h.heldLocked(guest); held != nil && transport == "tailnet" {
-			h.pushLocked(guest, *held)
+		if transport == "tailnet" {
+			for _, event := range h.heldLocked(guest) {
+				h.pushLocked(guest, event)
+			}
 		}
+	} else if transport == "tailnet" {
+		guest.missed = nil // the same connection back: they're still queued in its events
 	}
-	guest.Transport, guest.Seen = transport, time.Now().Unix()
 	snapshot := *guest
 	h.changed()
 	return snapshot, token, nil
@@ -454,6 +499,9 @@ func (h *Host) pushLocked(guest *Guest, event Event) {
 	guest.seq++
 	event.Seq = guest.seq
 	guest.events = append(guest.events, event)
+	if guest.Transport == "" {
+		guest.miss(event)
+	}
 	if len(guest.events) > maxEvents {
 		// typing and file changes go first: a guest who missed those reads again, but a handoff or a decision is told once
 		drop := max(0, slices.IndexFunc(guest.events, func(e Event) bool {
@@ -466,6 +514,16 @@ func (h *Host) pushLocked(guest *Guest, event Event) {
 	default:
 	}
 	h.feed.Push(map[string]any{"type": "deliver", "guest": guest.ID, "event": event})
+}
+
+// miss keeps a decision nobody was there to hear, for when the guest is back with a new code (heldLocked).
+func (guest *Guest) miss(events ...Event) {
+	for _, event := range events {
+		if event.Type == "proposal" && len(guest.missed) < maxOpenPerGuest {
+			event.Seq = 0 // it gets a new one
+			guest.missed = append(guest.missed, event)
+		}
+	}
 }
 
 // broadcast sends an event to every guest.

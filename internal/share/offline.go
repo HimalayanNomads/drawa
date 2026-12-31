@@ -55,7 +55,31 @@ type OfflineWork struct {
 	Sent map[string][]string `json:"sent,omitempty"` // by path: the hashes of the versions already sent back
 }
 
-var offlineMu sync.Mutex
+var (
+	offlineMu sync.Mutex // the meta.json files
+	unpackMu  sync.Mutex // one copy unpacked at a time
+)
+
+func readOffline(id string) (*OfflineWork, bool) {
+	raw, err := os.ReadFile(filepath.Join(OfflineDir(), id, "meta.json"))
+	var work OfflineWork
+	if err != nil || json.Unmarshal(raw, &work) != nil || work.ID != id {
+		return nil, false
+	}
+	return &work, true
+}
+
+// updateOffline changes a copy's record as it is now: a send and an Open can overlap, and neither may undo the other.
+func updateOffline(id string, change func(*OfflineWork)) (*OfflineWork, error) {
+	offlineMu.Lock()
+	defer offlineMu.Unlock()
+	work, ok := readOffline(id)
+	if !ok {
+		return nil, errors.New("no such offline handoff on this machine")
+	}
+	change(work)
+	return work, saveOffline(work)
+}
 
 // TakeOffline fetches an offline handoff's snapshot from the host and unpacks it for card.
 func (l *Link) TakeOffline(ctx context.Context, id, card string) (*OfflineWork, error) {
@@ -95,9 +119,12 @@ func (l *Link) TakeOffline(ctx context.Context, id, card string) (*OfflineWork, 
 func unpackOffline(archive []byte, id, card, host string) (*OfflineWork, error) {
 	root := filepath.Join(OfflineDir(), id)
 	dir := filepath.Join(root, "project")
-	if _, err := os.Stat(root); err == nil {
+	unpackMu.Lock()
+	defer unpackMu.Unlock()
+	if _, err := os.Stat(filepath.Join(root, "meta.json")); err == nil {
 		return nil, errors.New("this handoff was already taken on this machine")
 	}
+	os.RemoveAll(root) // Drawa stopped while unpacking it: the record is written last, so nobody worked in there
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -255,12 +282,9 @@ func OfflineWorks() []*OfflineWork {
 	entries, _ := os.ReadDir(OfflineDir())
 	var works []*OfflineWork
 	for _, entry := range entries {
-		raw, err := os.ReadFile(filepath.Join(OfflineDir(), entry.Name(), "meta.json"))
-		var work OfflineWork
-		if err != nil || json.Unmarshal(raw, &work) != nil || work.ID != entry.Name() {
-			continue
+		if work, ok := readOffline(entry.Name()); ok {
+			works = append(works, work)
 		}
-		works = append(works, &work)
 	}
 	for i := 1; i < len(works); i++ {
 		for j := i; j > 0 && works[j].Created > works[j-1].Created; j-- {
@@ -460,9 +484,7 @@ func (work *OfflineWork) keepSent(changes []OfflineChange) error {
 	if err := os.MkdirAll(filepath.Join(filepath.Dir(work.Dir), "sent"), 0o700); err != nil {
 		return err
 	}
-	if work.Sent == nil {
-		work.Sent = map[string][]string{}
-	}
+	sent := map[string]string{}
 	for _, change := range changes {
 		if change.Deleted || change.ByHand {
 			continue
@@ -472,15 +494,22 @@ func (work *OfflineWork) keepSent(changes []OfflineChange) error {
 			return err
 		}
 		hash := HashBytes(data)
-		if contains(work.Sent[change.Path], hash) {
-			continue
-		}
 		if err := os.WriteFile(work.sentFile(hash), data, 0o600); err != nil {
 			return err
 		}
-		work.Sent[change.Path] = append(work.Sent[change.Path], hash)
+		sent[change.Path] = hash
 	}
-	return saveOffline(work)
+	_, err := updateOffline(work.ID, func(now *OfflineWork) {
+		if now.Sent == nil {
+			now.Sent = map[string][]string{}
+		}
+		for rel, hash := range sent {
+			if !contains(now.Sent[rel], hash) {
+				now.Sent[rel] = append(now.Sent[rel], hash)
+			}
+		}
+	})
+	return err
 }
 
 var returnRetry = 5 * time.Second
@@ -517,28 +546,25 @@ func (l *Link) awaitDecision(proposal, handoff string) {
 // OpenOffline binds an offline copy to another card (the one it had was closed) and returns the copy with its newest
 // conversation's transcript id ("": none yet).
 func OpenOffline(id, card string) (*OfflineWork, string, error) {
-	for _, work := range OfflineWorks() {
-		if work.ID != id {
-			continue
-		}
-		work.Card = card
-		if err := saveOffline(work); err != nil {
-			return nil, "", err
-		}
-		dir, err := filepath.EvalSymlinks(work.Dir)
-		if err != nil {
-			return nil, "", err
-		}
-		sid, newest := "", time.Time{}
-		transcripts, _ := filepath.Glob(filepath.Join(config.SessionsOf(dir), "*.jsonl"))
-		for _, file := range transcripts {
-			if info, err := os.Stat(file); err == nil && info.ModTime().After(newest) {
-				sid, newest = strings.TrimSuffix(filepath.Base(file), ".jsonl"), info.ModTime()
-			}
-		}
-		return work, sid, nil
+	if !handoffIDRe.MatchString(id) {
+		return nil, "", errors.New("bad handoff id")
 	}
-	return nil, "", errors.New("no such offline handoff on this machine")
+	work, err := updateOffline(id, func(work *OfflineWork) { work.Card = card })
+	if err != nil {
+		return nil, "", err
+	}
+	dir, err := filepath.EvalSymlinks(work.Dir)
+	if err != nil {
+		return nil, "", err
+	}
+	sid, newest := "", time.Time{}
+	transcripts, _ := filepath.Glob(filepath.Join(config.SessionsOf(dir), "*.jsonl"))
+	for _, file := range transcripts {
+		if info, err := os.Stat(file); err == nil && info.ModTime().After(newest) {
+			sid, newest = strings.TrimSuffix(filepath.Base(file), ".jsonl"), info.ModTime()
+		}
+	}
+	return work, sid, nil
 }
 
 // ReturnOffline sends an offline handoff's changes to the host as proposals, one per file, and returns at once:

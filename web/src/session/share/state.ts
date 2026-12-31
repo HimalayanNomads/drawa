@@ -1,5 +1,6 @@
 import { api } from '../../lib/api';
 import { toast } from '../../lib/dom';
+import { only } from '../../lib/only';
 import { ownsServer } from '../../lib/tabs';
 import type { FeedLine, ShareState } from '../../types/share';
 import { restream, streamWith } from '../card/live';
@@ -45,6 +46,7 @@ export const connectedGuests = () => (shareState?.host.guests ?? []).filter(gues
 
 /** Re-read the state; lines that arrive meanwhile wait for one more read, not one each. */
 export function refreshShare() {
+  if (only) return Promise.resolve(); // a window's own tab isn't a second multiplayer page: the canvas tab answers
   if (loading) {
     again = true;
     return loading;
